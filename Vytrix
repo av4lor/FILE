@@ -16,8 +16,8 @@ local function waitLoaded()
 		task.wait(0.25)
 	end
 end
-waitLoaded()
 
+waitLoaded()
 local Services = {
 	Players = game:GetService("Players"),
 	ReplicatedStorage = game:GetService("ReplicatedStorage"),
@@ -7222,226 +7222,184 @@ local StopAllBtn = Utils.new("TextButton", {
 bindTheme(StopAllBtn, "BackgroundColor3", "am")
 Utils.corner(StopAllBtn, 8)
 
-local function mkWidget(defaultPos, height)
-	local w = Utils.new("Frame", {
+local function mkCard(defaultPos, w, h)
+	local c = Utils.new("Frame", {
 		Position = defaultPos,
-		Size = UDim2.fromOffset(64, height),
-		BackgroundTransparency = 0.05,
+		Size = UDim2.fromOffset(w, h),
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		BackgroundTransparency = 0.03,
 		Active = true,
-		ZIndex = 5,
-	}, ScreenGui)
-	w.BackgroundColor3 = Color3.new(1, 1, 1)
-	Utils.corner(w, 24)
-	local ws = Utils.stroke(w, accentColor(), 1, 0.55)
-	bindTheme(ws, "Color", "ln")
-	Utils.pad(w, 5, 5, 7, 7)
-	local grip = Utils.new("Frame", {
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 0),
-		Size = UDim2.fromOffset(20, 10),
-		BackgroundTransparency = 1,
-		Active = true,
-		ZIndex = 6,
-	}, w)
-	for r = 0, 1 do
-		for c = 0, 2 do
-			local d = Utils.new("Frame", {
-				AnchorPoint = Vector2.new(0.5, 0.5),
-				Position = UDim2.fromOffset(5 + c * 5, 3 + r * 4),
-				Size = UDim2.fromOffset(2, 2),
-				BackgroundTransparency = 0.15,
-				BorderSizePixel = 0,
-				ZIndex = 7,
-			}, grip)
-			Utils.corner(d, 2)
-			bindTheme(d, "BackgroundColor3", "mu")
-		end
-	end
-	local comb = Utils.new("Frame", {
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromOffset(64, height),
-		BackgroundTransparency = 1,
 		ClipsDescendants = true,
 		ZIndex = 5,
-	}, w)
-	local hexParts = {}
-	local L, gap = 15, 2
-	local colStep = 0.75 * (L + gap)
-	local rowStep = 0.866 * (L + gap)
-	local cornerR = 22
-	local function insideShape(cx, cy)
-		local half = L * 0.5
-		local px = math.clamp(cx, cornerR, 64 - cornerR)
-		local py = math.clamp(cy, cornerR, height - cornerR)
-		local dx, dy = cx - px, cy - py
-		return (dx * dx + dy * dy) <= (cornerR - half - 1) ^ 2
-	end
-	local col = 0
-	local cx = L * 0.5 + 3
-	while cx < 64 - 2 do
-		local cy = L * 0.433 + 3 + ((col % 2 == 1) and rowStep * 0.5 or 0)
-		while cy < height - 2 do
-			if insideShape(cx, cy) then
-				for r = 0, 2 do
-					local part = Instance.new("Frame")
-					part.AnchorPoint = Vector2.new(0.5, 0.5)
-					part.Position = UDim2.fromOffset(cx, cy)
-					part.Size = UDim2.fromOffset(L, L * 0.5774)
-					part.Rotation = r * 60
-					part.BorderSizePixel = 0
-					part.ZIndex = 5
-					part.Parent = comb
-					table.insert(hexParts, part)
-				end
-			end
-			cy = cy + rowStep
+	}, ScreenGui)
+	Utils.corner(c, 14)
+	Utils.stroke(c, Color3.new(1, 1, 1), 1, 0.88)
+	local g = Utils.new("UIGradient", { Rotation = 125, Color = ColorSequence.new(Color3.fromRGB(40, 40, 46), Color3.fromRGB(11, 11, 13)) }, c)
+	local sheen = Utils.new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 6 }, c)
+	local sg = Utils.new("UIGradient", { Rotation = 20, Offset = Vector2.new(-1.2, 0), Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.45, 1), NumberSequenceKeypoint.new(0.5, 0.93), NumberSequenceKeypoint.new(0.55, 1), NumberSequenceKeypoint.new(1, 1) }) }, sheen)
+	sheen.BackgroundTransparency = 0
+	task.spawn(function()
+		while c.Parent do
+			task.wait(6 + math.random() * 4)
+			if not c.Parent then break end
+			sg.Offset = Vector2.new(-1.2, 0)
+			Services.TweenService:Create(sg, TweenInfo.new(1.4, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), { Offset = Vector2.new(1.2, 0) }):Play()
 		end
-		cx = cx + colStep
-		col = col + 1
-	end
-	local function paintComb()
-		local base = Utils.hex(UI.theme.bg0)
-		local tint = Utils.hex(UI.theme.am):Lerp(base, 0.84)
-		for _, part in ipairs(hexParts) do
-			part.BackgroundColor3 = tint
-		end
-	end
-	paintComb()
-	UI.themeRefreshCallbacks = UI.themeRefreshCallbacks or {}
-	table.insert(UI.themeRefreshCallbacks, function()
-		if not w.Parent then
-			error("gone")
-		end
-		paintComb()
 	end)
-	local gloss = Utils.new("Frame", {
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromOffset(64, height),
-		BackgroundColor3 = Color3.new(1, 1, 1),
-		BorderSizePixel = 0,
-		ZIndex = 6,
-	}, w)
-	Utils.corner(gloss, 24)
-	Utils.new("UIGradient", {
-		Rotation = 90,
-		Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 0.7),
-			NumberSequenceKeypoint.new(0.18, 0.88),
-			NumberSequenceKeypoint.new(0.46, 0.96),
-			NumberSequenceKeypoint.new(0.5, 1),
-			NumberSequenceKeypoint.new(1, 0.93),
-		}),
-	}, gloss)
-	local rim = Utils.stroke(gloss, Color3.new(1, 1, 1), 1, 0.7)
-	Utils.new("UIGradient", {
-		Rotation = 90,
-		Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 0.2),
-			NumberSequenceKeypoint.new(0.5, 0.85),
-			NumberSequenceKeypoint.new(1, 0.6),
-		}),
-	}, rim)
-	makeDraggable(w, grip)
-	makeDraggable(w, w)
-	return w
+	local sc = Utils.new("UIScale", { Scale = 0.9 }, c)
+	Services.TweenService:Create(sc, TweenInfo.new(0.55, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+	c.MouseEnter:Connect(function()
+		Services.TweenService:Create(sc, TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Scale = 1.04 }):Play()
+	end)
+	c.MouseLeave:Connect(function()
+		Services.TweenService:Create(sc, TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+	end)
+	makeDraggable(c, c)
+	return c
 end
 
-FPSWidget = mkWidget(UDim2.new(1, -152, 0, 74), 192)
-local fwGrad = Utils.new("UIGradient", { Rotation = 35, Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, Utils.hex(UI.theme.bg0)), ColorSequenceKeypoint.new(0.5, Utils.hex(UI.theme.c3)), ColorSequenceKeypoint.new(1, Utils.hex(UI.theme.bg0)) }) }, FPSWidget)
-UI.fwAnimGrad = fwGrad
-pcall(function() Services.TweenService:Create(fwGrad, TweenInfo.new(8, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Offset = Vector2.new(0.6, 0.4) }):Play() end)
-local FWLogo = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 12), Size = UDim2.fromOffset(24, 24), BackgroundTransparency = 1, ZIndex = 7 }, FPSWidget)
-registerLogo(FWLogo, 24)
-FWDotHalo = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0, 44), Size = UDim2.fromOffset(10, 10), BackgroundTransparency = 0.65, BorderSizePixel = 0, ZIndex = 6 }, FPSWidget)
-Utils.corner(FWDotHalo, 10)
-bindTheme(FWDotHalo, "BackgroundColor3", "am")
-local FWDot = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0, 44), Size = UDim2.fromOffset(6, 6), BorderSizePixel = 0, ZIndex = 7 }, FPSWidget)
-Utils.corner(FWDot, 6)
-bindTheme(FWDot, "BackgroundColor3", "am")
-local FWTitle = Utils.new("TextLabel", { Position = UDim2.fromOffset(0, 51), Size = UDim2.new(1, 0, 0, 12), BackgroundTransparency = 1, Font = Enum.Font.GothamMedium, TextSize = 9, Text = "Monitor", ZIndex = 7 }, FPSWidget)
-bindTheme(FWTitle, "TextColor3", "tx")
-local FWDiv = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 66), Size = UDim2.new(0.6, 0, 0, 1), BackgroundTransparency = 0.55, BorderSizePixel = 0, ZIndex = 7 }, FPSWidget)
-bindTheme(FWDiv, "BackgroundColor3", "bd")
-local function fwMetric(y, label)
-	local l = Utils.new("TextLabel", { Position = UDim2.fromOffset(0, y), Size = UDim2.new(1, 0, 0, 10), BackgroundTransparency = 1, Font = Enum.Font.Gotham, TextSize = 8, Text = label, ZIndex = 7 }, FPSWidget)
-	bindTheme(l, "TextColor3", "mu")
-	local v = Utils.new("TextLabel", { Position = UDim2.fromOffset(0, y + 9), Size = UDim2.new(1, 0, 0, 13), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 11, Text = "0", ZIndex = 7 }, FPSWidget)
-	bindTheme(v, "TextColor3", "tx")
-	return v
+local function cLabel(parent, x, y, w, text, size, bold, align, z)
+	local l = Utils.new("TextLabel", {
+		Position = UDim2.fromOffset(x, y),
+		Size = UDim2.fromOffset(w, size + 4),
+		BackgroundTransparency = 1,
+		Font = bold and Enum.Font.GothamBold or Enum.Font.Gotham,
+		TextSize = size,
+		TextXAlignment = align or Enum.TextXAlignment.Left,
+		Text = text,
+		RichText = true,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		ZIndex = z or 8,
+	}, parent)
+	bindTheme(l, "TextColor3", bold and "tx" or "mu")
+	return l
 end
-FWFps = fwMetric(71, "FPS")
-FWAvg = fwMetric(93, "AVG")
-FWMin = fwMetric(115, "Min")
-FWMax = fwMetric(137, "Max")
-local FWReset = Utils.new("TextButton", {
-	AnchorPoint = Vector2.new(0.5, 1),
-	Position = UDim2.new(0.5, 0, 1, 0),
-	Size = UDim2.new(1, 0, 0, 22),
-	Font = Enum.Font.GothamBold,
-	TextSize = 10,
-	Text = "Reset",
-	AutoButtonColor = false,
-	ZIndex = 7,
-}, FPSWidget)
-bindTheme(FWReset, "BackgroundColor3", "c4")
-bindTheme(FWReset, "TextColor3", "tx")
-Utils.corner(FWReset, 12)
 
-StatusWidget = mkWidget(UDim2.new(1, -78, 0, 74), 192)
-local swGrad = Utils.new("UIGradient", { Rotation = 35, Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, Utils.hex(UI.theme.bg0)), ColorSequenceKeypoint.new(0.5, Utils.hex(UI.theme.c3)), ColorSequenceKeypoint.new(1, Utils.hex(UI.theme.bg0)) }) }, StatusWidget)
-UI.swAnimGrad = swGrad
-pcall(function() Services.TweenService:Create(swGrad, TweenInfo.new(8, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Offset = Vector2.new(0.6, 0.4) }):Play() end)
-local SWLogo = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 12), Size = UDim2.fromOffset(24, 24), BackgroundTransparency = 1, ZIndex = 7 }, StatusWidget)
-registerLogo(SWLogo, 24)
-SWDotHalo = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0, 44), Size = UDim2.fromOffset(10, 10), BackgroundTransparency = 0.65, BorderSizePixel = 0, ZIndex = 6 }, StatusWidget)
-Utils.corner(SWDotHalo, 10)
-bindTheme(SWDotHalo, "BackgroundColor3", "am")
-local SWDot = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0, 44), Size = UDim2.fromOffset(6, 6), BorderSizePixel = 0, ZIndex = 7 }, StatusWidget)
-Utils.corner(SWDot, 6)
-bindTheme(SWDot, "BackgroundColor3", "am")
-SWState = Utils.new("TextLabel", { Position = UDim2.fromOffset(0, 51), Size = UDim2.new(1, 0, 0, 12), BackgroundTransparency = 1, Font = Enum.Font.GothamMedium, TextSize = 9, Text = "Farming", TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 7 }, StatusWidget)
+local function cDivider(parent, y, w)
+	local d = Utils.new("Frame", { Position = UDim2.fromOffset(12, y), Size = UDim2.fromOffset(w - 24, 1), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.9, BorderSizePixel = 0, ZIndex = 8 }, parent)
+	return d
+end
+
+local function cDot(parent, x, y)
+	local halo = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(11, 11), BackgroundTransparency = 0.65, BorderSizePixel = 0, ZIndex = 7 }, parent)
+	Utils.corner(halo, 11)
+	bindTheme(halo, "BackgroundColor3", "am")
+	local dot = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(6, 6), BorderSizePixel = 0, ZIndex = 8 }, parent)
+	Utils.corner(dot, 6)
+	bindTheme(dot, "BackgroundColor3", "am")
+	return halo, dot
+end
+
+local CW = 176
+
+-- STATUS card
+StatusWidget = mkCard(UDim2.new(1, -CW - 12, 0, 70), CW, 102)
+SWDotHalo, UI.SWDot = cDot(StatusWidget, 18, 19)
+SWState = cLabel(StatusWidget, 30, 11, 78, "Farming", 11, false)
 bindTheme(SWState, "TextColor3", "tx")
-local SWDiv = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 66), Size = UDim2.new(0.6, 0, 0, 1), BackgroundTransparency = 0.55, BorderSizePixel = 0, ZIndex = 7 }, StatusWidget)
-bindTheme(SWDiv, "BackgroundColor3", "bd")
-local function swMetric(y, label)
-	local l = Utils.new("TextLabel", { Position = UDim2.fromOffset(0, y), Size = UDim2.new(1, 0, 0, 10), BackgroundTransparency = 1, Font = Enum.Font.Gotham, TextSize = 8, Text = label, ZIndex = 7 }, StatusWidget)
-	bindTheme(l, "TextColor3", "mu")
-	local v = Utils.new("TextLabel", { Position = UDim2.fromOffset(0, y + 9), Size = UDim2.new(1, 0, 0, 13), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 10, Text = "0", ZIndex = 7 }, StatusWidget)
-	bindTheme(v, "TextColor3", "tx")
-	return v
-end
-SWHoneyH = swMetric(74, "Honey/h")
-SWSessH = swMetric(102, "Total")
-SWUptime = swMetric(130, "Uptime")
-local SWBtn = Utils.new("TextButton", {
-	AnchorPoint = Vector2.new(0.5, 1),
-	Position = UDim2.new(0.5, 0, 1, 0),
-	Size = UDim2.new(1, 0, 0, 22),
+UI.SWBtn = Utils.new("TextButton", {
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.new(1, -10, 0, 8),
+	Size = UDim2.fromOffset(60, 22),
+	BackgroundColor3 = Color3.fromRGB(236, 236, 240),
+	TextColor3 = Color3.fromRGB(14, 14, 18),
 	Font = Enum.Font.GothamBold,
 	TextSize = 10,
 	Text = Config.running and "Stop" or "Resume",
 	AutoButtonColor = false,
-	ZIndex = 7,
+	ZIndex = 9,
 }, StatusWidget)
-bindTheme(SWBtn, "BackgroundColor3", "c4")
-bindTheme(SWBtn, "TextColor3", "tx")
-Utils.corner(SWBtn, 12)
-FWReset.MouseButton1Click:Connect(function()
+Utils.corner(UI.SWBtn, 8)
+UI.SWBtn.MouseEnter:Connect(function() Services.TweenService:Create(UI.SWBtn, TweenInfo.new(0.15), { BackgroundColor3 = Color3.new(1, 1, 1) }):Play() end)
+UI.SWBtn.MouseLeave:Connect(function() Services.TweenService:Create(UI.SWBtn, TweenInfo.new(0.2), { BackgroundColor3 = Color3.fromRGB(236, 236, 240) }):Play() end)
+SWHoneyH = cLabel(StatusWidget, 12, 34, 104, "0", 24, true)
+SWHoneyH.TextTruncate = Enum.TextTruncate.None
+local SWLogo = Utils.new("Frame", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -10, 0, 34), Size = UDim2.fromOffset(32, 32), BackgroundTransparency = 1, ZIndex = 8 }, StatusWidget)
+registerLogo(SWLogo, 32)
+cDivider(StatusWidget, 68, CW)
+cLabel(StatusWidget, 12, 74, 70, "Total honey", 9, false)
+SWSessH = cLabel(StatusWidget, 12, 85, 76, "0", 12, true)
+cLabel(StatusWidget, CW / 2 + 4, 74, 70, "Uptime", 9, false)
+SWUptime = cLabel(StatusWidget, CW / 2 + 4, 85, 76, "00:00:00", 12, true)
+
+-- MONITOR card
+FPSWidget = mkCard(UDim2.new(1, -CW - 12, 0, 184), CW, 118)
+FWDotHalo, UI.FWDot = cDot(FPSWidget, 18, 19)
+bindTheme(cLabel(FPSWidget, 30, 11, 70, "FPS monitor", 11, false), "TextColor3", "tx")
+UI.sparkBars = {}
+local spark = Utils.new("Frame", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -10, 0, 8), Size = UDim2.fromOffset(64, 20), BackgroundTransparency = 1, ZIndex = 8 }, FPSWidget)
+for i = 1, 40 do
+	local bar = Utils.new("Frame", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromOffset((i - 1) * 1.6, 20), Size = UDim2.fromOffset(1, 2), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.45, BorderSizePixel = 0, ZIndex = 8 }, spark)
+	UI.sparkBars[i] = bar
+end
+function UI.updateSpark()
+	local hist = Stats.fpsHistory
+	if not hist or #hist == 0 then return end
+	local hi = 1
+	for _, v in ipairs(hist) do if v > hi then hi = v end end
+	local off = 40 - #hist
+	for i = 1, 40 do
+		local v = hist[i - off]
+		local bar = UI.sparkBars[i]
+		if v then
+			Services.TweenService:Create(bar, TweenInfo.new(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(1, math.max(2, math.floor(v / hi * 20))) }):Play()
+		end
+	end
+end
+local colW = (CW - 24) / 4
+local names = { "Current", "Avg", "Min", "Max" }
+local vals = {}
+for i, n in ipairs(names) do
+	cLabel(FPSWidget, 12 + (i - 1) * colW, 36, colW, n, 8, false)
+	vals[i] = cLabel(FPSWidget, 12 + (i - 1) * colW, 47, colW, "0", 12, true)
+end
+FWFps, FWAvg, FWMin, FWMax = vals[1], vals[2], vals[3], vals[4]
+cDivider(FPSWidget, 70, CW)
+cLabel(FPSWidget, 12, 76, 70, "Ping", 9, false)
+UI.FWPing = cLabel(FPSWidget, 12, 87, 76, "0 <font size='9' color='rgb(150,150,160)'>ms</font>", 12, true)
+cLabel(FPSWidget, CW / 2 + 4, 76, 70, "Avg ping", 9, false)
+UI.FWPingAvg = cLabel(FPSWidget, CW / 2 + 4, 87, 76, "0 <font size='9' color='rgb(150,150,160)'>ms</font>", 12, true)
+UI.FWReset = Utils.new("TextButton", {
+	AnchorPoint = Vector2.new(1, 1),
+	Position = UDim2.new(1, -8, 1, -6),
+	Size = UDim2.fromOffset(34, 14),
+	BackgroundTransparency = 1,
+	Font = Enum.Font.GothamMedium,
+	TextSize = 9,
+	Text = "Reset",
+	AutoButtonColor = false,
+	ZIndex = 9,
+}, FPSWidget)
+bindTheme(UI.FWReset, "TextColor3", "mu")
+UI.FWReset.MouseEnter:Connect(function() UI.FWReset.TextColor3 = Color3.new(1, 1, 1) end)
+UI.FWReset.MouseLeave:Connect(function() bindTheme(UI.FWReset, "TextColor3", "mu") end)
+UI.FWReset.MouseButton1Click:Connect(function()
 	Stats.resetFPS()
 	showToast("FPS stats reset")
 end)
+
+function UI.updatePing()
+	local item = game:GetService("Stats").Network.ServerStatsItem["Data Ping"]
+	local ms = math.floor(item:GetValue() + 0.5)
+	UI.pingSamples = UI.pingSamples or {}
+	table.insert(UI.pingSamples, ms)
+	while #UI.pingSamples > 60 do table.remove(UI.pingSamples, 1) end
+	local sum = 0
+	for _, v in ipairs(UI.pingSamples) do sum = sum + v end
+	local unit = " <font size='9' color='rgb(150,150,160)'>ms</font>"
+	UI.FWPing.Text = tostring(ms) .. unit
+	UI.FWPingAvg.Text = tostring(math.floor(sum / #UI.pingSamples + 0.5)) .. unit
+end
 
 function setRunning(v)
 	Config.running = v
 	saveConfig()
 	StopAllBtn.Text = v and "Stop all" or "Start all"
-	SWBtn.Text = v and "Stop" or "Resume"
+	UI.SWBtn.Text = v and "Stop" or "Resume"
 	local c = Utils.hex(v and UI.theme.am or UI.theme.rd)
 	StatusDot.BackgroundColor3 = c
 	StatusDotHalo.BackgroundColor3 = c
-	SWDot.BackgroundColor3 = c
+	UI.SWDot.BackgroundColor3 = c
 	SWDotHalo.BackgroundColor3 = c
 	showToast(v and "Farming started" or "Farming stopped")
 	if not v then
@@ -7449,8 +7407,13 @@ function setRunning(v)
 		Runtime.generation = Runtime.generation + 1
 		local oldPlat = workspace:FindFirstChild("VYTRIX_AvoidPlatform")
 if oldPlat then pcall(function() oldPlat:Destroy() end) end
+Coordinator.startLoop()
+	end
+end
+
+-- ===== dashboard + webhook (top level: runs from launch, not only after Stop) =====
 local function httpRequest(opts)
-	local fn = (syn and syn.request) or (http and http.request) or http_request or request or (fluxus and fluxus.request)
+	local fn = (type(syn) == "table" and syn.request) or (type(http) == "table" and http.request) or http_request or request or (type(fluxus) == "table" and fluxus.request)
 	if type(fn) ~= "function" then
 		return nil, "no http function in this executor"
 	end
@@ -7462,27 +7425,49 @@ local function httpRequest(opts)
 end
 
 local function dashboardBase()
-	local base = tostring(Config.dashboardUrl or ""):gsub("/+$", "")
+	local base = tostring(Config.dashboardUrl or ""):gsub("%s+", ""):gsub("/+$", "")
+	if base ~= "" and not base:find("^https?://") then
+		base = "https://" .. base
+	end
 	return base
 end
 
+UI.dashHist = UI.dashHist or { hps = {}, bp = {} }
+
 local function syncDashboard()
-	local key = tostring(Config.dashboardKey or "")
+	local key = tostring(Config.dashboardKey or ""):gsub("%s+", "")
 	local base = dashboardBase()
-	if key == "" or base == "" then
-		return
+	if key == "" then
+		return false, "no dashboard key set"
 	end
-	local uptime = Stats.startTime and (os.clock() - Stats.startTime) or 0
+	if base == "" then
+		return false, "no dashboard url set"
+	end
+	local hph = Stats.honeyPerHour or 0
+	local cap = Stats.maxCapacity or 0
 	local body = Services.HttpService:JSONEncode({
 		key = key,
-		honeyPerHour = Stats.honeyPerHour or 0,
-		honeyPerSec = (Stats.honeyPerHour or 0) / 3600,
+		username = LocalPlayer.Name,
+		userId = LocalPlayer.UserId,
+		currentHoney = Stats.currentHoney or 0,
+		honeyPerHour = hph,
+		honeyPerSec = hph / 3600,
 		sessionHoney = Stats.sessionHoney or 0,
 		pollen = Stats.currentPollen or 0,
-		capacity = Stats.maxCapacity or 0,
-		uptime = uptime,
-		field = tostring(Config.selectedField or ""),
+		capacity = cap,
+		uptime = Stats.uptime() or 0,
+		field = tostring(Stats.currentField or Config.selectedField or ""),
+		task = tostring(Stats.currentTask or ""),
 		fps = Stats.fps or 0,
+		tokens = Stats.tokensCollected or 0,
+		plantersHarvested = Stats.plantersHarvested or 0,
+		sproutsDone = Stats.sproutsDone or 0,
+		running = Config.running == true,
+		history = { honeyPerSec = UI.dashHist.hps, backpack = UI.dashHist.bp },
+		theme = {
+			am = tostring(UI.theme.am), am2 = tostring(UI.theme.am2), bg0 = tostring(UI.theme.bg0),
+			pn = tostring(UI.theme.c1), tx = tostring(UI.theme.tx),
+		},
 	})
 	local res, err = httpRequest({
 		Url = base .. "/api/sync",
@@ -7492,61 +7477,96 @@ local function syncDashboard()
 	})
 	if not res then
 		Logger.warn("dashboard sync failed: " .. tostring(err))
-	elseif res.StatusCode ~= 200 then
-		Logger.warn("dashboard sync rejected: HTTP " .. tostring(res.StatusCode) .. " " .. tostring(res.Body))
+		return false, tostring(err)
 	end
+	local code = res.StatusCode or res.status_code
+	if code ~= 200 then
+		Logger.warn("dashboard sync rejected: HTTP " .. tostring(code) .. " " .. tostring(res.Body))
+		return false, "HTTP " .. tostring(code) .. (code == 401 and " (key not accepted)" or "")
+	end
+	if not UI.dashConnected then
+		UI.dashConnected = true
+		Logger.info("dashboard connected")
+	end
+	return true, "synced"
 end
 
-local function sendWebhook()
-	local url = tostring(Config.webhookUrl or "")
-	if not Config.webhookEnabled or url == "" then
-		return
+local function sendWebhook(isTest)
+	local url = tostring(Config.webhookUrl or ""):gsub("%s+", "")
+	if url == "" then
+		return false, "no webhook url set"
 	end
+	if not isTest and not Config.webhookEnabled then
+		return false
+	end
+	local fields = {}
+	if Config.whShowHoney ~= false then
+		table.insert(fields, { name = "Honey / hour", value = Utils.fmtHoney(Stats.honeyPerHour or 0), inline = true })
+		table.insert(fields, { name = "Session honey", value = Utils.fmtHoney(Stats.sessionHoney or 0), inline = true })
+	end
+	if Config.whShowUptime ~= false then
+		table.insert(fields, { name = "Uptime", value = Utils.fmtTime(Stats.uptime()), inline = true })
+	end
+	table.insert(fields, { name = "Pollen", value = Utils.fmtHoney(Stats.currentPollen or 0) .. " / " .. Utils.fmtHoney(Stats.maxCapacity or 0), inline = true })
+	table.insert(fields, { name = "Task", value = tostring(Stats.currentTask or "?") .. " @ " .. tostring(Stats.currentField or "?"), inline = true })
 	local body = Services.HttpService:JSONEncode({
 		username = "VYTRIX",
-		embeds = {
-			{
-				title = "VYTRIX status",
-				color = 16766720,
-				fields = {
-					{ name = "Honey / hour", value = tostring(math.floor(Stats.honeyPerHour or 0)), inline = true },
-					{ name = "Session honey", value = tostring(math.floor(Stats.sessionHoney or 0)), inline = true },
-					{ name = "Pollen", value = tostring(math.floor(Stats.currentPollen or 0)) .. " / " .. tostring(math.floor(Stats.maxCapacity or 0)), inline = true },
-				},
-				footer = { text = "VYTRIX" },
-			},
-		},
+		embeds = { {
+			title = isTest and "VYTRIX webhook test" or "VYTRIX status",
+			description = isTest and "Webhook is connected." or nil,
+			color = 16766720,
+			fields = fields,
+			footer = { text = "VYTRIX | " .. LocalPlayer.Name },
+			timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+		} },
 	})
-	local res, err = httpRequest({
-		Url = url,
-		Method = "POST",
-		Headers = { ["Content-Type"] = "application/json" },
-		Body = body,
-	})
+	local res, err = httpRequest({ Url = url, Method = "POST", Headers = { ["Content-Type"] = "application/json" }, Body = body })
 	if not res then
 		Logger.warn("webhook failed: " .. tostring(err))
-	elseif res.StatusCode ~= 204 and res.StatusCode ~= 200 then
-		Logger.warn("webhook rejected: HTTP " .. tostring(res.StatusCode))
+		return false, tostring(err)
 	end
+	local code = res.StatusCode or res.status_code
+	if code ~= 204 and code ~= 200 then
+		Logger.warn("webhook rejected: HTTP " .. tostring(code))
+		return false, "HTTP " .. tostring(code)
+	end
+	return true, "sent"
 end
+UI.syncNow = syncDashboard
+UI.webhookNow = sendWebhook
 
 task.spawn(function()
+	local n = 0
+	task.wait(3)
 	while true do
-		task.wait(60)
-		local okS, errS = pcall(syncDashboard)
-		if not okS then
-			Logger.warn("dashboard sync error: " .. tostring(errS))
+		local hph = Stats.honeyPerHour or 0
+		table.insert(UI.dashHist.hps, hph / 3600)
+		local cap = Stats.maxCapacity or 0
+		table.insert(UI.dashHist.bp, cap > 0 and math.min(100, math.floor((Stats.currentPollen or 0) / cap * 100)) or 0)
+		while #UI.dashHist.hps > 120 do table.remove(UI.dashHist.hps, 1) end
+		while #UI.dashHist.bp > 120 do table.remove(UI.dashHist.bp, 1) end
+		if n % 4 == 0 then
+			local okS, errS = pcall(syncDashboard)
+			if not okS then
+				Logger.warn("dashboard sync error: " .. tostring(errS))
+			end
 		end
+		n = n + 1
+		task.wait(5)
 	end
 end)
 
 task.spawn(function()
+	local last = os.clock()
 	while true do
-		local mins = tonumber(Config.webhookIntervalMin) or 15
-		task.wait(math.max(1, mins) * 60)
-		local okW, errW = pcall(sendWebhook)
-		if not okW then
-			Logger.warn("webhook error: " .. tostring(errW))
+		task.wait(5)
+		local mins = math.max(1, tonumber(Config.webhookIntervalMin) or 15)
+		if Config.webhookEnabled and os.clock() - last >= mins * 60 then
+			last = os.clock()
+			local okW, errW = pcall(sendWebhook)
+			if not okW then
+				Logger.warn("webhook error: " .. tostring(errW))
+			end
 		end
 	end
 end)
@@ -7561,14 +7581,11 @@ Services.RunService.Heartbeat:Connect(function()
 	end
 end)
 
-Coordinator.startLoop()
-	end
-end
 
 StopAllBtn.MouseButton1Click:Connect(function()
 	setRunning(not Config.running)
 end)
-SWBtn.MouseButton1Click:Connect(function()
+UI.SWBtn.MouseButton1Click:Connect(function()
 	setRunning(not Config.running)
 end)
 
@@ -9415,68 +9432,150 @@ UI.BootText = Utils.new("TextLabel", {
 bindTheme(UI.BootText, "TextColor3", "mu")
 
 playBootIntro = function()
-	UI.bootGrad.Color = ColorSequence.new(accent2Color(), accentColor())
+	local TS = Services.TweenService
+	local function tw(inst, t, props, style, dir)
+		TS:Create(inst, TweenInfo.new(t, style or Enum.EasingStyle.Quint, dir or Enum.EasingDirection.Out), props):Play()
+	end
+	UI.bootGen = (UI.bootGen or 0) + 1
+	local gen = UI.bootGen
+	local function alive() return gen == UI.bootGen and UI.BootOverlay and UI.BootOverlay.Parent end
+
+	-- one-time extras: wordmark clip, ring, glowing bar head, sparkle layer
+	if not UI.BootClip then
+		UI.BootClip = Utils.new("Frame", {
+			AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0.5, -22, 0.5, 0), Size = UDim2.fromOffset(0, 40),
+			BackgroundTransparency = 1, ClipsDescendants = true, ZIndex = 203,
+		}, UI.BootLockup)
+		UI.BootTitle.Parent = UI.BootClip
+		UI.BootTitle.AnchorPoint = Vector2.new(0, 0.5)
+		UI.BootTitle.Position = UDim2.fromScale(0, 0.5)
+		UI.BootTitle.TextTransparency = 0
+		UI.BootRing = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 0), Size = UDim2.fromOffset(40, 40), BackgroundTransparency = 1, ZIndex = 202 }, UI.BootLockup)
+		Utils.corner(UI.BootRing, 100)
+		UI.BootRingStroke = Utils.stroke(UI.BootRing, Color3.new(1, 1, 1), 1, 1)
+		UI.BootHead = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(1, 0.5), Size = UDim2.fromOffset(7, 7), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, ZIndex = 205 }, UI.BootBarFill)
+		Utils.corner(UI.BootHead, 7)
+		UI.BootHeadGlow = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(17, 17), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.8, BorderSizePixel = 0, ZIndex = 204 }, UI.BootHead)
+		Utils.corner(UI.BootHeadGlow, 17)
+		UI.BootSparks = Utils.new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 201 }, UI.BootOverlay)
+		UI.BootBarBg.Size = UDim2.fromOffset(200, 2)
+		UI.BootBarBg.Position = UDim2.new(0.5, 0, 0.5, 44)
+		UI.BootBarFill.BackgroundColor3 = Color3.fromRGB(150, 150, 255)
+		UI.BootText.Position = UDim2.new(0.5, 0, 0.5, 62)
+		UI.BootText.Font = Enum.Font.GothamMedium
+		UI.BootText.TextSize = 11
+		UI.BootBarFill:FindFirstChildOfClass("UIGradient"):Destroy()
+		UI.bootGrad = Utils.new("UIGradient", { Color = ColorSequence.new(Color3.fromRGB(99, 102, 241), Color3.new(1, 1, 1)) }, UI.BootBarFill)
+	end
+	UI.BootBarBg.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+
+	-- reset to the opening state
 	UI.BootOverlay.Visible = true
+	UI.BootOverlay.BackgroundColor3 = Color3.fromRGB(6, 8, 20)
 	UI.BootOverlay.BackgroundTransparency = 1
 	MainWindow.Visible = false
 	AppShell.Visible = false
 	BgLayer.Visible = false
-	UI.BootLockup.Position = UDim2.new(0.5, 0, 0.5, -8)
+	UI.BootLockup.Position = UDim2.new(0.5, 0, 0.5, -10)
 	UI.BootLockupScale.Scale = 1
 	UI.BootLogo.Position = UDim2.new(0.5, 0, 0.5, 0)
+	UI.BootLogo.Rotation = -70
 	UI.BootLogoScale.Scale = 0
-	UI.BootTitle.Position = UDim2.new(0.5, -2, 0.5, 0)
-	UI.BootTitle.TextTransparency = 1
+	UI.BootClip.Size = UDim2.fromOffset(0, 40)
+	UI.BootRing.Size = UDim2.fromOffset(40, 40)
+	UI.BootRingStroke.Transparency = 1
 	UI.BootBarBg.BackgroundTransparency = 1
 	UI.BootBarFill.BackgroundTransparency = 1
 	UI.BootBarFill.Size = UDim2.fromScale(0, 1)
+	UI.BootHead.BackgroundTransparency = 1
+	UI.BootHeadGlow.BackgroundTransparency = 1
 	UI.BootText.TextTransparency = 1
-	UI.BootText.Text = "loading modules..."
-	Services.TweenService:Create(UI.BootOverlay, TweenInfo.new(0.42, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = 0.55 }):Play()
-	task.delay(0.22, function()
-		if not UI.BootLogo.Parent then return end
-		Services.TweenService:Create(UI.BootLogoScale, TweenInfo.new(0.55, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+	UI.BootText.Text = "Loading"
+	for _, c in ipairs(UI.BootSparks:GetChildren()) do c:Destroy() end
+
+	-- screen dim + blur
+	local blur = game:GetService("Lighting"):FindFirstChild("VYTRIX_BootBlur") or Instance.new("BlurEffect")
+	blur.Name = "VYTRIX_BootBlur"
+	blur.Size = 0
+	blur.Parent = game:GetService("Lighting")
+	tw(UI.BootOverlay, 0.8, { BackgroundTransparency = 0.42 }, Enum.EasingStyle.Quad)
+	tw(blur, 0.9, { Size = 16 }, Enum.EasingStyle.Quad)
+
+	-- star pops in with a spin and a thin ring
+	task.delay(0.55, function()
+		if not alive() then return end
+		tw(UI.BootLogoScale, 0.65, { Scale = 1 }, Enum.EasingStyle.Back)
+		tw(UI.BootLogo, 0.75, { Rotation = 0 })
+		UI.BootRingStroke.Transparency = 0.45
+		tw(UI.BootRing, 1.1, { Size = UDim2.fromOffset(130, 130) }, Enum.EasingStyle.Sine)
+		tw(UI.BootRingStroke, 1.1, { Transparency = 1 }, Enum.EasingStyle.Sine)
 	end)
-	task.delay(0.85, function()
-		if not UI.BootLogo.Parent then return end
-		Services.TweenService:Create(UI.BootLogo, TweenInfo.new(0.48, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Position = UDim2.new(0.5, -62, 0.5, 0) }):Play()
-		Services.TweenService:Create(UI.BootTitle, TweenInfo.new(0.48, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Position = UDim2.new(0.5, -30, 0.5, 0), TextTransparency = 0 }):Play()
+
+	-- sparkles
+	local function sparkle(x, y, size, delay, dur)
+		local h = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, x, 0.5, y), Size = UDim2.fromOffset(size, size), BackgroundTransparency = 1, ZIndex = 204 }, UI.BootSparks)
+		local sc = Utils.new("UIScale", { Scale = 0 }, h)
+		for _, rot in ipairs({ 0, 90 }) do
+			local bar = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.new(1, 0, 0, math.max(1.5, size * 0.16)), BackgroundColor3 = Color3.fromRGB(235, 235, 255), BorderSizePixel = 0, Rotation = rot, ZIndex = 204 }, h)
+			Utils.corner(bar, 3)
+		end
+		task.delay(delay, function()
+			if not alive() or not h.Parent then return end
+			TS:Create(sc, TweenInfo.new(dur, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Scale = 1 }):Play()
+			TS:Create(h, TweenInfo.new(dur * 3, Enum.EasingStyle.Linear), { Rotation = 90, Position = UDim2.new(0.5, x + (math.random() - 0.5) * 20, 0.5, y - 14) }):Play()
+		end)
+	end
+	local spots = { { -150, -34, 9 }, { 96, -50, 12 }, { 168, 16, 8 }, { -88, 34, 10 }, { 40, 52, 7 }, { -176, 4, 7 }, { 130, -14, 6 }, { -40, -58, 7 } }
+	for i, p in ipairs(spots) do
+		sparkle(p[1], p[2], p[3], 1.2 + i * 0.12, 0.7 + (i % 3) * 0.25)
+	end
+
+	-- wordmark wipes out while the star slides left
+	task.delay(1.25, function()
+		if not alive() then return end
+		tw(UI.BootLogo, 0.8, { Position = UDim2.new(0.5, -74, 0.5, 0) })
+		tw(UI.BootClip, 0.85, { Size = UDim2.fromOffset(148, 40), Position = UDim2.new(0.5, -48, 0.5, 0) })
 	end)
-	task.delay(1.32, function()
-		if not UI.BootBarBg.Parent then return end
-		Services.TweenService:Create(UI.BootBarBg, TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = 0.25 }):Play()
-		Services.TweenService:Create(UI.BootBarFill, TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = 0 }):Play()
-		Services.TweenService:Create(UI.BootText, TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { TextTransparency = 0 }):Play()
-		Services.TweenService:Create(UI.BootBarFill, TweenInfo.new(1.55, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut), { Size = UDim2.fromScale(1, 1) }):Play()
+
+	-- progress line with a glowing head, then "Ready"
+	task.delay(1.9, function()
+		if not alive() then return end
+		tw(UI.BootBarBg, 0.35, { BackgroundTransparency = 0.82 }, Enum.EasingStyle.Quad)
+		tw(UI.BootBarFill, 0.35, { BackgroundTransparency = 0 }, Enum.EasingStyle.Quad)
+		tw(UI.BootHead, 0.35, { BackgroundTransparency = 0 }, Enum.EasingStyle.Quad)
+		tw(UI.BootHeadGlow, 0.35, { BackgroundTransparency = 0.78 }, Enum.EasingStyle.Quad)
+		tw(UI.BootText, 0.35, { TextTransparency = 0.25 }, Enum.EasingStyle.Quad)
+		tw(UI.BootBarFill, 1.5, { Size = UDim2.fromScale(1, 1) }, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+		TS:Create(UI.BootHeadGlow, TweenInfo.new(0.6, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Size = UDim2.fromOffset(24, 24), BackgroundTransparency = 0.9 }):Play()
 	end)
-	task.delay(2.05, function()
-		if UI.BootText.Parent then UI.BootText.Text = "initializing coordinator..." end
+	task.delay(2.9, function()
+		if alive() then UI.BootText.Text = "Ready" end
 	end)
-	task.delay(2.75, function()
-		if UI.BootText.Parent then UI.BootText.Text = "Ready." end
+
+	-- hand off to the main window
+	task.delay(3.7, function()
+		if not alive() then return end
+		tw(UI.BootBarBg, 0.3, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quad)
+		tw(UI.BootBarFill, 0.3, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quad)
+		tw(UI.BootHead, 0.3, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quad)
+		tw(UI.BootHeadGlow, 0.3, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quad)
+		tw(UI.BootText, 0.3, { TextTransparency = 1 }, Enum.EasingStyle.Quad)
+		tw(UI.BootLockupScale, 0.55, { Scale = 1.12 }, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+		tw(UI.BootClip, 0.5, { Size = UDim2.fromOffset(0, 40) }, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+		tw(UI.BootLogoScale, 0.5, { Scale = 0 }, Enum.EasingStyle.Back, Enum.EasingDirection.In)
+		tw(UI.BootOverlay, 0.6, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quad)
+		tw(blur, 0.6, { Size = 0 }, Enum.EasingStyle.Quad)
 	end)
-	task.delay(3.15, function()
-		if not UI.BootBarBg.Parent then return end
-		Services.TweenService:Create(UI.BootBarBg, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = 1 }):Play()
-		Services.TweenService:Create(UI.BootBarFill, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = 1 }):Play()
-		Services.TweenService:Create(UI.BootText, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { TextTransparency = 1 }):Play()
-	end)
-	task.delay(3.52, function()
-		if not UI.BootLockup.Parent then return end
-		local mwW = MainWindow.AbsoluteSize.X > 100 and MainWindow.AbsoluteSize.X or 860
-		local mwH = MainWindow.AbsoluteSize.Y > 100 and MainWindow.AbsoluteSize.Y or 540
-		local targetPos = UDim2.new(0.5, -mwW * 0.5 + 88, 0.5, -mwH * 0.5 + 32)
-		Services.TweenService:Create(UI.BootLockup, TweenInfo.new(0.62, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut), { Position = targetPos }):Play()
-		Services.TweenService:Create(UI.BootLockupScale, TweenInfo.new(0.62, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut), { Scale = 0.72 }):Play()
-		Services.TweenService:Create(UI.BootOverlay, TweenInfo.new(0.62, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = 1 }):Play()
-	end)
-	task.delay(4.12, function()
+	task.delay(4.3, function()
+		pcall(function() blur:Destroy() end)
+		if gen ~= UI.bootGen then return end
 		MainWindow.Visible = true
 		AppShell.Visible = true
 		BgLayer.Visible = true
 		if UI.BootOverlay and UI.BootOverlay.Parent then
 			UI.BootOverlay.Visible = false
 		end
+		for _, c in ipairs(UI.BootSparks:GetChildren()) do c:Destroy() end
 	end)
 end
 
@@ -9749,7 +9848,15 @@ addSlider(whMain, "Graph Send Interval", 5, 180, function() return Config.graphI
 local whDash = select(2, makeCard(whL, "Dashboard Connection", true, 2))
 addKeyInput(whDash, "Dashboard Key", "Paste your vytx_ key from the dashboard", function() return Config.dashboardKey end, function(v) Config.dashboardKey = v end)
 addKeyInput(whDash, "Dashboard URL", "https://vytrix-dashboard-wvse.onrender.com", function() return Config.dashboardUrl end, function(v) Config.dashboardUrl = v end)
-addNote(whDash, "Generate a key on the dashboard and paste it above. Syncs automatically every 1 minute.")
+addNote(whDash, "Generate a key on the dashboard and paste it above. It syncs on launch and every 20 seconds.")
+addButton(whDash, "Dashboard connection", "Sync now", function()
+	local ok, msg = UI.syncNow()
+	showToast(ok and "Dashboard synced" or ("Dashboard: " .. tostring(msg)))
+end, true)
+addButton(whMain, "Webhook connection", "Send test", function()
+	local ok, msg = UI.webhookNow(true)
+	showToast(ok and "Test webhook sent" or ("Webhook: " .. tostring(msg)))
+end, true)
 
 local whOpts = select(2, makeCard(whR, "Webhook Content Options", true, 1))
 addToggle(whOpts, "Show Honey / Hour & Session", function() return Config.whShowHoney end, function(v) Config.whShowHoney = v end, { pageId = "webhook", cardTitle = "Webhook Content Options" })
@@ -10025,6 +10132,7 @@ local rsConn = Services.RunService.Heartbeat:Connect(function(dt)
 			FWMin.Text = tostring(Stats.fpsMin == 999 and Stats.fps or Stats.fpsMin)
 			FWMax.Text = tostring(Stats.fpsMax == 0 and Stats.fps or Stats.fpsMax)
 		end)
+		pcall(UI.updateSpark)
 	end
 
 	if Config.running then
@@ -10150,7 +10258,7 @@ task.spawn(function()
 		end)
 		pcall(function()
 			SWState.Text = Stats.currentTask
-			SWHoneyH.Text = hh
+			SWHoneyH.Text = hh .. "<font size='12' color='rgb(150,150,160)'> /h</font>"
 			SWSessH.Text = sh
 			SWUptime.Text = up
 		end)
@@ -10160,6 +10268,7 @@ task.spawn(function()
 			FWMin.Text = tostring(Stats.fpsMin == 999 and Stats.fps or Stats.fpsMin)
 			FWMax.Text = tostring(Stats.fpsMax == 0 and Stats.fps or Stats.fpsMax)
 		end)
+		pcall(UI.updatePing)
 		pcall(function()
 			if UI.HomeSessHoney then UI.HomeSessHoney.Text = sh end
 			if UI.HomeHoneyH then UI.HomeHoneyH.Text = hh end
