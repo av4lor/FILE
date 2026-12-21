@@ -16,8 +16,8 @@ local function waitLoaded()
 		task.wait(0.25)
 	end
 end
-
 waitLoaded()
+
 local Services = {
 	Players = game:GetService("Players"),
 	ReplicatedStorage = game:GetService("ReplicatedStorage"),
@@ -7459,6 +7459,22 @@ local function syncDashboard()
 		field = tostring(Stats.currentField or Config.selectedField or ""),
 		task = tostring(Stats.currentTask or ""),
 		fps = Stats.fps or 0,
+		fpsAvg = Stats.fpsAvg or 0,
+		fpsMin = (Stats.fpsMin == 999 and Stats.fps or Stats.fpsMin) or 0,
+		fpsMax = (Stats.fpsMax == 0 and Stats.fps or Stats.fpsMax) or 0,
+		fpsHistory = Stats.fpsHistory or {},
+		ping = (UI.pingSamples and UI.pingSamples[#UI.pingSamples]) or 0,
+		pingAvg = (function()
+			local samples = UI.pingSamples
+			if not samples or #samples == 0 then
+				return 0
+			end
+			local sum = 0
+			for _, v in ipairs(samples) do
+				sum = sum + v
+			end
+			return math.floor(sum / #samples + 0.5)
+		end)(),
 		tokens = Stats.tokensCollected or 0,
 		plantersHarvested = Stats.plantersHarvested or 0,
 		sproutsDone = Stats.sproutsDone or 0,
