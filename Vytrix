@@ -6364,9 +6364,54 @@ local function renderLogo(holder, size, logoIdx, animated)
 		ScaleType = Enum.ScaleType.Fit,
 		ZIndex = holder.ZIndex + 1,
 	}, holder)
-	-- Match the dashboard's vspin animation: one smooth clockwise turn every 8 seconds.
-	local spin = Services.TweenService:Create(logo, TweenInfo.new(8, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1), { Rotation = 360 })
+
+	-- A separate image overlay creates the moving metallic shimmer without
+	-- changing the underlying star artwork or washing out its silver shading.
+	local shine = Utils.new("ImageLabel", {
+		Name = "SorenStarShimmer",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Image = VYTRIX_LOGO_ASSET,
+		ImageColor3 = Color3.new(1, 1, 1),
+		ImageTransparency = 0,
+		ScaleType = Enum.ScaleType.Fit,
+		ZIndex = holder.ZIndex + 2,
+	}, holder)
+	local shimmer = Utils.new("UIGradient", {
+		Rotation = 24,
+		Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.new(1, 1, 1)),
+		Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 1),
+			NumberSequenceKeypoint.new(0.34, 1),
+			NumberSequenceKeypoint.new(0.48, 0.08),
+			NumberSequenceKeypoint.new(0.62, 1),
+			NumberSequenceKeypoint.new(1, 1),
+		}),
+	}, shine)
+	local shimmerTween = Services.TweenService:Create(
+		shimmer,
+		TweenInfo.new(2.4, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1, false, 0.7),
+		{ Offset = Vector2.new(1.4, 0) }
+	)
+	shimmer.Offset = Vector2.new(-1.4, 0)
+	shimmerTween:Play()
+
+	-- Keep the slow dashboard-style rotation as well as the restored shimmer.
+	local spin = Services.TweenService:Create(
+		logo,
+		TweenInfo.new(8, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1),
+		{ Rotation = 360 }
+	)
 	spin:Play()
+	local shineSpin = Services.TweenService:Create(
+		shine,
+		TweenInfo.new(8, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1),
+		{ Rotation = 360 }
+	)
+	shineSpin:Play()
 end
 
 local function registerLogo(holder, size)
