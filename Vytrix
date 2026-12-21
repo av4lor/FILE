@@ -238,11 +238,7 @@ local Themes = {
 	{ name = "Ocean", am = "#5eead4", am2 = "#0ea5e9", vi = "#818cf8", bg0 = "#04101a", c1 = "#0a1f30", c2 = "#102a40", c3 = "#163650", c4 = "#15395a", bd = "#24506f", pn = "#081824", pna = 0.18, ln = "#5eead4", lna = 0.84, tx = "#ecfeff", mu = "#89aabd", rd = "#ff5d6c", gn = "#6dffb0" },
 }
 
-local LogoNames = {
-	"Solar Reactor", "Void Singularity", "Cryo Lotus", "Chrono Astrolabe", "Hypercube Lattice",
-	"Arc Turbine", "Cyber Hexagram", "Plasma Shuriken", "Emerald Compass", "Prism Vortex",
-	"Obsidian Blade", "Neon Citadel", "Nebula Core", "Frost Mandala", "Rift Portal",
-}
+local LogoNames = { "VYTRIX Star" }
 
 local SliderStyleNames = {
 	"Normal Pill", "Slanted", "Smooth Edged", "Square Edged", "Slanted Stripes",
@@ -6262,334 +6258,24 @@ local function pruneArray(arr, key)
 	end
 end
 
+local VYTRIX_LOGO_ASSET = "rbxassetid://108256866106837"
+
 local function renderLogo(holder, size, logoIdx, animated)
+	-- One shared VYTRIX dashboard logo asset across every in-script brand location.
 	holder:ClearAllChildren()
 	holder.Size = UDim2.fromOffset(size, size)
 	holder.BackgroundTransparency = 1
-	local idx = ((tonumber(logoIdx) or 1) - 1) % 15 + 1
-	local dark = Utils.hex(UI.theme.bg0)
-	local zi = holder.ZIndex
-
-	local function rgb(r, g, b)
-		return Color3.fromRGB(r, g, b)
-	end
-
-	local function grp(par, zOff, rot)
-		local f = Utils.new("Frame", {
-			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = UDim2.fromScale(0.5, 0.5),
-			Size = UDim2.fromScale(1, 1),
-			Rotation = rot or 0,
-			BackgroundTransparency = 1,
-			BorderSizePixel = 0,
-			ZIndex = zi + (zOff or 1),
-		}, par)
-		return f
-	end
-
-	local function addSpin(f, rate, offset)
-		if animated and f then
-			table.insert(UI.logoAnimRates, { frame = f, rate = rate, offset = offset or 0 })
-		end
-	end
-
-	local function addWobble(f, base, amp, speed)
-		if animated and f then
-			table.insert(UI.logoAnimWobble, { frame = f, base = base or 0, amp = amp or 12, speed = speed or 2.0 })
-		end
-	end
-
-	local function addPulse(f, baseD, amp, speed)
-		if animated and f then
-			local sc = Instance.new("UIScale")
-			sc.Parent = f
-			table.insert(UI.logoAnimPulse, { scale = sc, frame = f, base = baseD or 1, amp = amp or 0.1, speed = speed or 3.0 })
-		end
-	end
-
-	local function shape(par, cx, cy, w, h, rot, col, transp, rad, zOff)
-		local f = Utils.new("Frame", {
-			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = UDim2.fromScale(cx, cy),
-			Size = UDim2.fromOffset(math.max(1, size * w), math.max(1, size * h)),
-			Rotation = rot or 0,
-			BackgroundColor3 = col or Color3.new(1, 1, 1),
-			BackgroundTransparency = transp or 0,
-			BorderSizePixel = 0,
-			ZIndex = zi + (zOff or 1),
-		}, par)
-		if rad then
-			Utils.corner(f, rad)
-		end
-		return f
-	end
-
-	local function gradFill(f, c1, c2, c3, rot)
-		local g = Instance.new("UIGradient")
-		if c3 then
-			g.Color = ColorSequence.new({
-				ColorSequenceKeypoint.new(0, c1),
-				ColorSequenceKeypoint.new(0.5, c2),
-				ColorSequenceKeypoint.new(1, c3),
-			})
-		else
-			g.Color = ColorSequence.new(c1, c2)
-		end
-		g.Rotation = rot or 45
-		g.Parent = f
-		return g
-	end
-
-	local function ring(par, w, h, thick, col, rot, rad, zOff, tr, fillCol, fillTr)
-		local f = Utils.new("Frame", {
-			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = UDim2.fromScale(0.5, 0.5),
-			Size = UDim2.fromOffset(math.max(2, size * w), math.max(2, size * h)),
-			Rotation = rot or 0,
-			BackgroundColor3 = fillCol or Color3.new(0, 0, 0),
-			BackgroundTransparency = fillTr or 1,
-			BorderSizePixel = 0,
-			ZIndex = zi + (zOff or 1),
-		}, par)
-		if rad then
-			Utils.corner(f, rad)
-		end
-		local st = Utils.stroke(f, col, math.max(1, thick * (size / 64)), tr or 0)
-		return f, st
-	end
-
-	local function spokes(par, count, radScale, w, h, col1, col2, br, zOff, stCol)
-		for i = 0, count - 1 do
-			local a = i * (360 / count)
-			local rr = math.rad(a)
-			local cx = 0.5 + math.sin(rr) * radScale
-			local cy = 0.5 - math.cos(rr) * radScale
-			local sp = shape(par, cx, cy, w, h, a, col1, 0, br, zOff)
-			if col2 then
-				gradFill(sp, col1, col2, nil, 90)
-			end
-			if stCol then
-				Utils.stroke(sp, stCol, math.max(0.8, 0.9 * (size / 64)), 0.35)
-			end
-		end
-	end
-
-	local function orbitDot(par, orbitScale, dotScale, col, rate, offset)
-		local og = grp(par, 5, offset or 0)
-		local d = shape(og, 0.5, 0.5 - orbitScale, dotScale, dotScale, 0, col, 0, 999, 6)
-		addSpin(og, rate, offset or 0)
-		return og, d
-	end
-
-	local function aura(par, d, col, tr, speed)
-		local a = shape(par, 0.5, 0.5, d, d, 0, col, tr or 0.75, 999, 0)
-		addPulse(a, 1, 0.08, speed or 2.4)
-		return a
-	end
-
-	local function segRing(par, count, radScale, dotW, dotH, col, zOff, rate)
-		local g = grp(par, zOff or 2, 0)
-		for i = 0, count - 1 do
-			local a = i * (360 / count)
-			local rr = math.rad(a)
-			shape(g, 0.5 + math.sin(rr) * radScale, 0.5 - math.cos(rr) * radScale, dotW, dotH, a, col, 0, 999, zOff or 2)
-		end
-		if rate then addSpin(g, rate, 0) end
-		return g
-	end
-
-	local white = Color3.new(1, 1, 1)
-
-	if idx == 1 then
-		aura(holder, 0.94, rgb(255, 165, 40), 0.78, 2.4)
-		segRing(holder, 16, 0.44, 0.045, 0.09, rgb(255, 195, 70), 1, 26)
-		local r2 = ring(holder, 0.78, 0.78, 1.5, rgb(255, 110, 40), 0, 999, 2, 0.15)
-		addSpin(r2, -85, 0)
-		local sp1 = grp(holder, 3, 0)
-		spokes(sp1, 12, 0.30, 0.04, 0.13, rgb(255, 246, 194), rgb(255, 157, 46), 2, 3)
-		addSpin(sp1, 78, 0)
-		local sp2 = grp(holder, 3, 0)
-		spokes(sp2, 6, 0.21, 0.055, 0.14, rgb(255, 106, 0), rgb(255, 212, 82), 2, 3)
-		addSpin(sp2, -33, 0)
-		local core = shape(holder, 0.5, 0.5, 0.30, 0.30, 0, white, 0, 999, 5)
-		gradFill(core, white, rgb(255, 209, 102), rgb(255, 94, 0), 45)
-		addPulse(core, 1, 0.10, 3.4)
-		orbitDot(holder, 0.41, 0.075, rgb(255, 242, 168), 116, 0)
-		orbitDot(holder, 0.41, 0.06, rgb(255, 107, 26), 116, 180)
-	elseif idx == 2 then
-		aura(holder, 0.96, rgb(160, 70, 255), 0.78, 2.1)
-		local e1 = ring(holder, 0.92, 0.38, 1.8, rgb(199, 125, 255), -24, 999, 2, 0.05)
-		addWobble(e1, -24, 14, 1.6)
-		local e2 = ring(holder, 0.88, 0.30, 1.4, rgb(76, 201, 240), 28, 999, 2, 0.08)
-		addWobble(e2, 28, 14, 1.8)
-		local disc = shape(holder, 0.5, 0.5, 0.60, 0.60, 0, rgb(114, 9, 183), 0.1, 999, 3)
-		gradFill(disc, rgb(114, 9, 183), rgb(247, 37, 133), rgb(76, 201, 240), 45)
-		addSpin(disc, 128, 0)
-		ring(holder, 0.48, 0.48, 1.4, white, 0, 999, 4, 0.28, rgb(7, 5, 14), 0)
-		orbitDot(holder, 0.37, 0.06, white, 150, 0)
-		orbitDot(holder, 0.44, 0.05, rgb(76, 201, 240), -95, 120)
-		orbitDot(holder, 0.32, 0.05, rgb(247, 37, 133), 180, 210)
-	elseif idx == 3 then
-		aura(holder, 0.92, rgb(90, 220, 255), 0.78, 2.0)
-		local p1 = grp(holder, 1, 0)
-		spokes(p1, 6, 0.21, 0.15, 0.36, white, rgb(56, 189, 248), 999, 1, rgb(186, 230, 253))
-		addSpin(p1, 22, 0)
-		local p2 = grp(holder, 2, 30)
-		spokes(p2, 6, 0.18, 0.11, 0.28, rgb(224, 247, 255), rgb(2, 132, 199), 999, 2, white)
-		addSpin(p2, -33, 30)
-		local d1 = ring(holder, 0.34, 0.34, 1.5, rgb(125, 211, 252), 45, math.max(2, math.floor(size * 0.07)), 4, 0, rgb(12, 35, 64), 0.1)
-		addSpin(d1, 36, 45)
-		local d2 = shape(holder, 0.5, 0.5, 0.20, 0.20, 0, white, 0, math.max(2, math.floor(size * 0.05)), 5)
-		gradFill(d2, white, rgb(56, 189, 248), nil, 45)
-		addSpin(d2, -60, 0)
-		ring(holder, 0.09, 0.09, 1.2, white, 0, 999, 6, 0, rgb(12, 35, 64), 0)
-	elseif idx == 4 then
-		ring(holder, 0.90, 0.90, 1.8, rgb(245, 158, 11), 0, 999, 1, 0.05)
-		segRing(holder, 24, 0.39, 0.025, 0.065, rgb(252, 211, 77), 2, 0)
-		segRing(holder, 14, 0.33, 0.03, 0.05, rgb(251, 191, 36), 2, -20)
-		local ir = ring(holder, 0.54, 0.54, 1.3, rgb(56, 189, 248), 0, 999, 3, 0.2)
-		addSpin(ir, 80, 0)
-		local h1 = grp(holder, 4, 0)
-		shape(h1, 0.5, 0.33, 0.035, 0.32, 0, rgb(254, 240, 138), 0, 2, 4)
-		addSpin(h1, 72, 0)
-		local h2 = grp(holder, 4, 90)
-		shape(h2, 0.5, 0.39, 0.04, 0.21, 0, rgb(56, 189, 248), 0, 2, 4)
-		addSpin(h2, 26, 90)
-		local j = shape(holder, 0.5, 0.5, 0.14, 0.14, 0, white, 0, 999, 6)
-		gradFill(j, white, rgb(245, 158, 11), nil, 45)
-		orbitDot(holder, 0.45, 0.06, rgb(254, 240, 138), 60, 0)
-	elseif idx == 5 then
-		local q1 = ring(holder, 0.78, 0.78, 1.8, rgb(167, 139, 250), 0, math.max(3, math.floor(size * 0.15)), 1, 0.05, rgb(139, 92, 246), 0.9)
-		addSpin(q1, 30, 0)
-		local q2 = ring(holder, 0.64, 0.64, 1.6, rgb(34, 211, 238), 30, math.max(3, math.floor(size * 0.13)), 2, 0.05, rgb(34, 211, 238), 0.9)
-		addSpin(q2, -40, 30)
-		local q3 = ring(holder, 0.50, 0.50, 1.5, rgb(244, 114, 182), 60, math.max(2, math.floor(size * 0.10)), 3, 0.05, rgb(244, 114, 182), 0.86)
-		addSpin(q3, 55, 60)
-		local p = shape(holder, 0.5, 0.5, 0.32, 0.32, 45, rgb(139, 92, 246), 0, math.max(2, math.floor(size * 0.08)), 4)
-		gradFill(p, rgb(34, 211, 238), rgb(139, 92, 246), rgb(244, 114, 182), 45)
-		Utils.stroke(p, white, 1.2, 0.2)
-		addSpin(p, -90, 45)
-		local c = shape(holder, 0.5, 0.5, 0.12, 0.12, 0, white, 0, 999, 6)
-		addPulse(c, 1, 0.14, 4.0)
-	elseif idx == 6 then
-		local st = segRing(holder, 18, 0.44, 0.04, 0.04, rgb(254, 228, 64), 1, -45)
-		local arc = ring(holder, 0.90, 0.90, 2.6, rgb(0, 245, 212), 0, 999, 2, 0.1)
-		addSpin(arc, 160, 0)
-		local rot = grp(holder, 3, 0)
-		spokes(rot, 4, 0.20, 0.14, 0.30, rgb(0, 245, 212), rgb(0, 119, 182), 4, 3)
-		addSpin(rot, 220, 0)
-		ring(holder, 0.30, 0.30, 2.0, rgb(0, 245, 212), 0, 999, 4, 0, rgb(8, 18, 31), 0)
-		local c = shape(holder, 0.5, 0.5, 0.13, 0.13, 0, white, 0, 999, 5)
-		addPulse(c, 1, 0.16, 5.2)
-	elseif idx == 7 then
-		local h1 = ring(holder, 0.72, 0.72, 2.0, rgb(255, 0, 110), 0, math.max(2, math.floor(size * 0.07)), 1, 0.05)
-		addSpin(h1, 26, 0)
-		local h2 = ring(holder, 0.72, 0.72, 2.0, rgb(58, 134, 255), 45, math.max(2, math.floor(size * 0.07)), 2, 0.05)
-		addSpin(h2, 26, 45)
-		local h3 = ring(holder, 0.50, 0.50, 1.5, rgb(255, 190, 11), 0, math.max(2, math.floor(size * 0.05)), 3, 0.05, rgb(12, 10, 28), 0.15)
-		addSpin(h3, -45, 0)
-		local c = shape(holder, 0.5, 0.5, 0.26, 0.26, 0, rgb(255, 0, 110), 0, 999, 4)
-		gradFill(c, rgb(255, 0, 110), rgb(255, 190, 11), rgb(58, 134, 255), 45)
-		addSpin(c, 120, 0)
-		segRing(holder, 8, 0.40, 0.055, 0.055, white, 5, 78)
-		ring(holder, 0.10, 0.10, 1.2, white, 0, 999, 6, 0, rgb(9, 7, 20), 0)
-	elseif idx == 8 then
-		local r1 = ring(holder, 0.88, 0.88, 1.8, rgb(239, 68, 68), 0, 999, 1, 0.15)
-		addSpin(r1, -180, 0)
-		local b1 = grp(holder, 2, 0)
-		spokes(b1, 4, 0.23, 0.10, 0.36, rgb(252, 165, 165), rgb(220, 38, 38), 999, 2)
-		addSpin(b1, 225, 0)
-		local b2 = grp(holder, 3, 45)
-		spokes(b2, 4, 0.16, 0.06, 0.24, white, rgb(192, 132, 252), 999, 3)
-		addSpin(b2, -95, 45)
-		ring(holder, 0.25, 0.25, 1.8, rgb(244, 63, 94), 0, 999, 4, 0, rgb(13, 7, 20), 0)
-		shape(holder, 0.5, 0.5, 0.10, 0.10, 0, rgb(253, 224, 71), 0, 999, 5)
-	elseif idx == 9 then
-		ring(holder, 0.90, 0.90, 2.0, rgb(16, 185, 129), 0, 999, 1, 0.05)
-		segRing(holder, 16, 0.40, 0.025, 0.07, rgb(110, 231, 183), 2, 0)
-		local n = grp(holder, 3, 0)
-		spokes(n, 4, 0.19, 0.07, 0.28, rgb(236, 253, 245), rgb(5, 150, 105), 3, 3)
-		addWobble(n, 0, 18, 1.9)
-		segRing(holder, 12, 0.26, 0.03, 0.05, rgb(110, 231, 183), 3, -32)
-		local d = shape(holder, 0.5, 0.5, 0.20, 0.20, 45, white, 0, 4, 5)
-		gradFill(d, white, rgb(16, 185, 129), nil, 45)
-		orbitDot(holder, 0.34, 0.055, rgb(167, 243, 208), 112, 0)
-		orbitDot(holder, 0.34, 0.055, rgb(5, 150, 105), 112, 180)
-	elseif idx == 10 then
-		local bg = shape(holder, 0.5, 0.5, 0.90, 0.90, 0, rgb(131, 56, 236), 0, 999, 0)
-		gradFill(bg, rgb(255, 0, 110), rgb(0, 245, 212), rgb(255, 190, 11), 0)
-		addSpin(bg, 144, 0)
-		shape(holder, 0.5, 0.5, 0.76, 0.76, 0, dark, 0, 999, 1)
-		local ap = grp(holder, 2, 0)
-		spokes(ap, 6, 0.20, 0.13, 0.25, rgb(255, 0, 110), rgb(0, 245, 212), 4, 2)
-		addSpin(ap, -95, 0)
-		local sq = ring(holder, 0.42, 0.42, 1.5, white, 0, math.max(2, math.floor(size * 0.09)), 4, 0.15, dark, 0)
-		addSpin(sq, 72, 0)
-		local c = shape(holder, 0.5, 0.5, 0.20, 0.20, 0, white, 0, 999, 5)
-		gradFill(c, white, rgb(0, 245, 212), rgb(131, 56, 236), 45)
-		addPulse(c, 1, 0.12, 3.8)
-	elseif idx == 11 then
-		local b1 = shape(holder, 0.5, 0.5, 0.84, 0.12, 45, rgb(56, 189, 248), 0, 999, 1)
-		gradFill(b1, rgb(15, 23, 42), rgb(56, 189, 248), white, 0)
-		addSpin(b1, 60, 45)
-		local b2 = shape(holder, 0.5, 0.5, 0.84, 0.12, -45, rgb(244, 63, 94), 0, 999, 1)
-		gradFill(b2, rgb(15, 23, 42), rgb(244, 63, 94), white, 0)
-		addSpin(b2, -60, -45)
-		ring(holder, 0.52, 0.52, 2.0, rgb(148, 163, 184), 45, math.max(2, math.floor(size * 0.12)), 3, 0, rgb(15, 23, 42), 0)
-		local c = shape(holder, 0.5, 0.5, 0.30, 0.30, 45, rgb(168, 85, 247), 0, math.max(2, math.floor(size * 0.07)), 4)
-		gradFill(c, rgb(56, 189, 248), rgb(168, 85, 247), nil, 45)
-		Utils.stroke(c, white, 1.3, 0.15)
-		addPulse(c, 1, 0.1, 3.6)
-		ring(holder, 0.12, 0.12, 1.2, white, 0, 999, 6, 0, rgb(2, 6, 23), 0)
-	elseif idx == 12 then
-		ring(holder, 0.80, 0.80, 2.0, rgb(0, 245, 212), 0, math.max(3, math.floor(size * 0.15)), 1, 0, rgb(15, 23, 42), 0)
-		spokes(holder, 4, 0.37, 0.11, 0.05, rgb(0, 245, 212), nil, 2, 2)
-		local g1 = ring(holder, 0.60, 0.60, 1.5, rgb(247, 37, 133), 0, math.max(2, math.floor(size * 0.10)), 2, 0.08)
-		addSpin(g1, 40, 0)
-		local g2 = ring(holder, 0.44, 0.44, 1.8, rgb(76, 201, 240), 0, math.max(2, math.floor(size * 0.08)), 3, 0.05)
-		addSpin(g2, -68, 0)
-		local c = shape(holder, 0.5, 0.5, 0.20, 0.20, 0, rgb(247, 37, 133), 0, 4, 5)
-		gradFill(c, rgb(247, 37, 133), rgb(76, 201, 240), nil, 45)
-		addPulse(c, 1, 0.12, 4.2)
-	elseif idx == 13 then
-		aura(holder, 0.96, rgb(236, 72, 153), 0.72, 2.2)
-		aura(holder, 0.72, rgb(99, 102, 241), 0.70, 2.9)
-		local r1 = ring(holder, 0.84, 0.84, 1.5, rgb(244, 114, 182), 0, 999, 2, 0.15)
-		addSpin(r1, 112, 0)
-		local r2 = ring(holder, 0.64, 0.64, 1.4, rgb(56, 189, 248), 0, 999, 2, 0.2)
-		addSpin(r2, -150, 0)
-		local sp = grp(holder, 3, 0)
-		spokes(sp, 8, 0.23, 0.03, 0.18, white, rgb(244, 114, 182), 999, 3)
-		addSpin(sp, 36, 0)
-		local c = shape(holder, 0.5, 0.5, 0.18, 0.18, 0, white, 0, 999, 5)
-		addPulse(c, 1, 0.14, 3.8)
-		orbitDot(holder, 0.42, 0.07, rgb(251, 191, 36), 124, 0)
-		orbitDot(holder, 0.31, 0.055, rgb(56, 189, 248), -162, 140)
-	elseif idx == 14 then
-		local p1 = grp(holder, 1, 0)
-		spokes(p1, 8, 0.28, 0.045, 0.26, white, rgb(56, 189, 248), 999, 1)
-		addSpin(p1, 22, 0)
-		local p2 = grp(holder, 2, 22.5)
-		spokes(p2, 8, 0.23, 0.035, 0.20, rgb(224, 242, 254), rgb(129, 140, 248), 999, 2)
-		addSpin(p2, -32, 22.5)
-		segRing(holder, 18, 0.34, 0.03, 0.03, rgb(186, 230, 253), 3, 30)
-		local sq = ring(holder, 0.42, 0.42, 1.5, white, 0, math.max(2, math.floor(size * 0.10)), 4, 0.05, rgb(14, 165, 233), 0.72)
-		addSpin(sq, -52, 0)
-		local c = shape(holder, 0.5, 0.5, 0.16, 0.16, 45, white, 0, 3, 5)
-		gradFill(c, white, rgb(56, 189, 248), nil, 45)
-	elseif idx == 15 then
-		local sw = shape(holder, 0.5, 0.5, 0.94, 0.94, 0, rgb(124, 58, 237), 0, 999, 0)
-		gradFill(sw, rgb(124, 58, 237), rgb(236, 72, 153), rgb(6, 182, 212), 0)
-		addSpin(sw, 180, 0)
-		shape(holder, 0.5, 0.5, 0.78, 0.78, 0, rgb(5, 2, 13), 0, 999, 1)
-		segRing(holder, 14, 0.30, 0.04, 0.06, rgb(34, 211, 238), 2, -112)
-		local r2 = ring(holder, 0.40, 0.40, 2.0, rgb(244, 114, 182), 0, 999, 3, 0.05)
-		addSpin(r2, 200, 0)
-		local c = shape(holder, 0.5, 0.5, 0.18, 0.18, 0, white, 0, 999, 5)
-		addPulse(c, 1, 0.16, 4.6)
-		orbitDot(holder, 0.42, 0.065, rgb(244, 114, 182), 160, 0)
-		orbitDot(holder, 0.35, 0.05, rgb(34, 211, 238), -128, 160)
-	end
+	Utils.new("ImageLabel", {
+		Name = "VYTRIXLogo",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Image = VYTRIX_LOGO_ASSET,
+		ScaleType = Enum.ScaleType.Fit,
+		ZIndex = holder.ZIndex + 1,
+	}, holder)
 end
 
 local function registerLogo(holder, size)
@@ -7814,6 +7500,7 @@ local function sendWebhook(isTest)
 	end
 	local body = Services.HttpService:JSONEncode({
 		username = "VYTRIX",
+		avatar_url = "https://www.roblox.com/asset/?id=108256866106837",
 		embeds = { {
 			title = isTest and "VYTRIX webhook test" or "VYTRIX status",
 			description = isTest and "Webhook is connected." or nil,
@@ -10031,34 +9718,8 @@ addButton(cfgBak, "Import config (paste from clipboard)", "Paste", function()
 	end
 end, true)
 
-local cfgLg = select(2, makeCard(cfgPage, "Logo (15 animated)", false, 2))
-local lgGrid = Utils.new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, ClipsDescendants = true }, cfgLg)
-Utils.new("UIGridLayout", { CellSize = UDim2.new(0.2, -5, 0, 62), CellPadding = UDim2.fromOffset(6, 6) }, lgGrid)
-local lgBtns = {}
-for i, name in ipairs(LogoNames) do
-	local b = Utils.new("TextButton", {
-		Text = "",
-		AutoButtonColor = false,
-		ClipsDescendants = true,
-	}, lgGrid)
-	bindTheme(b, "BackgroundColor3", "c1")
-	Utils.corner(b, 9)
-	local bs = Utils.stroke(b, accentColor(), 1, i == Config.logoIndex and 0.1 or 0.8)
-	bindTheme(bs, "Color", "am")
-	lgBtns[i] = bs
-	local iconH = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 6), Size = UDim2.fromOffset(32, 32), BackgroundTransparency = 1, ClipsDescendants = false }, b)
-	renderLogo(iconH, 32, i, false)
-	local nm = Utils.new("TextLabel", { Position = UDim2.fromOffset(4, 42), Size = UDim2.new(1, -8, 0, 14), BackgroundTransparency = 1, Font = Enum.Font.Gotham, TextSize = 10, Text = name, TextTruncate = Enum.TextTruncate.AtEnd }, b)
-	bindTheme(nm, "TextColor3", "mu")
-	b.MouseButton1Click:Connect(function()
-		Config.logoIndex = i
-		refreshAllLogos()
-		for j, st in ipairs(lgBtns) do
-			st.Transparency = (j == i) and 0.1 or 0.8
-		end
-		saveConfig()
-	end)
-end
+local cfgLg = select(2, makeCard(cfgPage, "VYTRIX Branding", false, 2))
+addNote(cfgLg, "The supplied VYTRIX silver-star dashboard logo is used consistently across the main window, status widget, and session panels. Legacy logo variants have been removed.")
 
 local cfgSl = select(2, makeCard(cfgPage, "Slider style (15 animated)", false, 3))
 local slGrid = Utils.new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, ClipsDescendants = true }, cfgSl)
