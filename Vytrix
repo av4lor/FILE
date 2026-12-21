@@ -7235,32 +7235,52 @@ end
 UI.dashHist = UI.dashHist or { hps = {}, bp = {} }
 
 local function scanHiveSlots()
-	local slots = {}
+	local slots, seen = {}, {}
 	local owned = Game.ownHive()
 	local hiveRef = owned and owned:FindFirstChild("Hive")
 	local hiveModel = hiveRef and hiveRef.Value
 	local cells = hiveModel and hiveModel:FindFirstChild("Cells")
-	if not cells then
-		return slots, false
+	if not cells then return slots, false end
+
+	local function readValue(root, names)
+		for _, name in ipairs(names) do
+			local obj = root:FindFirstChild(name, true)
+			if obj then
+				local ok, value = pcall(function() return obj.Value end)
+				if ok and value ~= nil then return value end
+			end
+			local attr = root:GetAttribute(name)
+			if attr ~= nil then return attr end
+		end
+		return nil
 	end
+
 	for _, cell in ipairs(cells:GetChildren()) do
-		local x = cell:FindFirstChild("CellX")
-		local y = cell:FindFirstChild("CellY")
-		local bt = cell:FindFirstChild("CellType")
-		if x and y and bt and tostring(bt.Value) ~= "Empty" then
-			table.insert(slots, {
-				x = tonumber(x.Value) or 0,
-				y = tonumber(y.Value) or 0,
-				beeType = tostring(bt.Value),
-				bee = tostring(bt.Value),
-				name = tostring(bt.Value),
-				cell = tostring(cell.Name),
-				level = tonumber((cell:FindFirstChild("Level") and cell.Level.Value) or cell:GetAttribute("Level") or 1) or 1,
-				gifted = (cell:FindFirstChild("Gifted") and cell.Gifted.Value == true) or cell:GetAttribute("Gifted") == true,
-				mutation = tostring((cell:FindFirstChild("Mutation") and cell.Mutation.Value) or cell:GetAttribute("Mutation") or ""),
-			})
+		local x = cell:FindFirstChild("CellX", true)
+		local y = cell:FindFirstChild("CellY", true)
+		local bt = cell:FindFirstChild("CellType", true)
+		local beeName = bt and tostring(bt.Value) or "Empty"
+		if x and y and beeName ~= "" and beeName ~= "Empty" then
+			local cellX, cellY = tonumber(x.Value) or 0, tonumber(y.Value) or 0
+			local coordKey = tostring(cellX) .. ":" .. tostring(cellY)
+			if not seen[coordKey] then
+				seen[coordKey] = true
+				local level = tonumber(readValue(cell, { "Level", "BeeLevel" })) or 1
+				local giftedValue = readValue(cell, { "Gifted" })
+				local mutationValue = readValue(cell, { "Mutation" })
+				table.insert(slots, {
+					x = cellX, y = cellY, beeType = beeName, bee = beeName, name = beeName,
+					cell = tostring(cell.Name), level = math.clamp(math.floor(level), 1, 24),
+					gifted = giftedValue == true or tostring(giftedValue):lower() == "true",
+					mutation = mutationValue and tostring(mutationValue) or "",
+				})
+			end
 		end
 	end
+	table.sort(slots, function(a, b)
+		if a.y == b.y then return a.x < b.x end
+		return a.y < b.y
+	end)
 	return slots, true
 end
 
@@ -7498,13 +7518,17 @@ local function sendWebhook(isTest)
 		addField("Honey / sec trend", trend(UI.dashHist and UI.dashHist.hps), true)
 		addField("Backpack trend", trend(UI.dashHist and UI.dashHist.bp), true)
 	end
+	local base = dashboardBase()
+	local logoUrl = (base ~= "" and (base .. "/api/rblx-thumb?id=108256866106837"))
+		or "https://www.roblox.com/asset-thumbnail/image?assetId=108256866106837&width=150&height=150&format=png"
 	local body = Services.HttpService:JSONEncode({
 		username = "VYTRIX",
-		avatar_url = "https://www.roblox.com/asset/?id=108256866106837",
+		avatar_url = logoUrl,
 		embeds = { {
 			title = isTest and "VYTRIX webhook test" or "VYTRIX status",
 			description = isTest and "Webhook is connected." or nil,
 			color = 16766720,
+			thumbnail = { url = logoUrl },
 			fields = fields,
 			footer = { text = "VYTRIX | " .. LocalPlayer.Name },
 			timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
