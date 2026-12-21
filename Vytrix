@@ -2226,7 +2226,7 @@ end
 function Actions.hitPreciseCrosshairsStep(fp, gen)
 	local want = Config.farmPreciseCrosshairs
 	if not want and Config.standCrosshair then
-		local pct = Game.bagPercent() * 100
+		local pct = Game.bagRatio() * 100
 		want = pct >= (Config.standCrosshairAt or 90)
 	end
 	if not want then
@@ -2886,6 +2886,10 @@ function Actions.farmFieldStep(fp, gen)
 	if not fp or not Mover.isValid(gen) then
 		return false
 	end
+	if Actions.dodgeMobs(gen, fp) then
+		Actions.dig()
+		return true
+	end
 	Actions.tickMaterials()
 	Actions.tickStarSaw(gen)
 	Actions.placeSprinkler(fp, gen)
@@ -3260,78 +3264,20 @@ function Actions.dodgeMobs(gen, field)
 	if not Config.autoDodgeMobs then
 		return false
 	end
-	local character, hum, root = Game.character()
-	if not character or not hum or not root then
+	local character, humanoid, root = Game.character()
+	if not character or not humanoid or not root then
 		return false
 	end
-	local monsters = workspace:FindFirstChild("Monsters")
-	if not monsters then
+	field = field or Game.fieldPart(Game.activeFieldName())
+	if not field or not Game.inField(root.Position, field) then
 		return false
 	end
-
-	-- Only take over movement when a living mob gets within 20 studs.
-	local mob, mobRoot, mobHum, nearest = nil, nil, nil, 20
-	for _, candidate in ipairs(monsters:GetChildren()) do
-		local candidateHum = candidate:FindFirstChildOfClass("Humanoid")
-		local candidateRoot = candidate:FindFirstChild("HumanoidRootPart") or candidate.PrimaryPart or candidate:FindFirstChildWhichIsA("BasePart", true)
-		if candidateRoot and (not candidateHum or candidateHum.Health > 0) then
-			local distance = (candidateRoot.Position - root.Position).Magnitude
-			if distance <= nearest then
-				mob, mobRoot, mobHum, nearest = candidate, candidateRoot, candidateHum, distance
-			end
-		end
-	end
-	if not mob or not mobRoot then
+	local hazards = Actions.hazards()
+	if Actions.safePosition(root.Position, nil, hazards) then
 		return false
 	end
-
-	local lootCenter = mobRoot.Position
-	local function alive()
-		return Mover.isValid(gen) and mob.Parent ~= nil and mobRoot.Parent ~= nil and (not mobHum or mobHum.Health > 0)
-	end
-	local function moveAwayTo28()
-		local _, currentHum, currentRoot = Game.character()
-		if not currentHum or not currentRoot or not mobRoot.Parent then return false end
-		local away = Vector3.new(currentRoot.Position.X - mobRoot.Position.X, 0, currentRoot.Position.Z - mobRoot.Position.Z)
-		if away.Magnitude < 0.05 then
-			away = Vector3.new(1, 0, 0)
-		else
-			away = away.Unit
-		end
-		local target = mobRoot.Position + away * 28
-		target = Vector3.new(target.X, currentRoot.Position.Y, target.Z)
-		return Actions.walkToPosition(target, gen, 2.5, 5)
-	end
-
-	Stats.currentTask = "Dodging Mob"
-	Logger.task("[Dodge] Mob nearby; walking out to 28 studs")
-	moveAwayTo28()
-	local nextJump = os.clock()
-	while alive() do
-		local _, currentHum, currentRoot = Game.character()
-		if not currentHum or not currentRoot then break end
-		lootCenter = mobRoot.Position
-		local distance = (mobRoot.Position - currentRoot.Position).Magnitude
-		if distance < 27 then
-			moveAwayTo28()
-		elseif distance > 31 then
-			-- Keep a sensible buffer without repeatedly tweening or orbiting the mob.
-			currentHum:Move(Vector3.zero, false)
-		end
-		if os.clock() >= nextJump then
-			currentHum.Jump = true
-			nextJump = os.clock() + 1
-		end
-		task.wait(0.12)
-	end
-
-	if not Mover.isValid(gen) then return true end
-	local _, currentHum = Game.character()
-	if currentHum then currentHum:Move(Vector3.zero, false) end
-	Stats.currentTask = "Collecting Mob Loot"
-	Logger.task("[Dodge] Mob defeated; collecting drops")
-	Actions.collectNearbyLoot(lootCenter, 36, gen, 7)
-	return true
+	humanoid.Jump = true
+	return Actions.escapeFieldMobs(field, gen, character, hazards)
 end
 
 
@@ -5426,7 +5372,7 @@ Tasks["Puffshrooms"] = {
 		end
 		if not p.Parent or not part.Parent then
 			Logger.info("[Puffshroom] Popped! Looting drops")
-			Actions.collectNearbyLoot(origin, 36, gen, 5)
+			Actions.atlasLoot(origin, 36, 5, gen, { minSeconds = 2.5 })
 			Actions.lootPlanterDrops(origin, 32, gen)
 		end
 		return true
@@ -5717,38 +5663,170 @@ function Actions.crabWalkFight(monster, humanoid, gen)
 	return not monster.Parent or (humanoid and humanoid.Health <= 0)
 end
 
+function Actions.bossCooldown(boss)
+	local last, cooldown, reduction = 0, boss.cooldown, 0
+	pcall(function()
+		local stats = require(Services.ReplicatedStorage.ClientStatCache):Get()
+		last = tonumber((stats.MonsterTimes or {})[boss.spawner]) or 0
+	end)
+	pcall(function()
+		local tools = require(Services.ReplicatedStorage.ClientMonsterTools)
+		pcall(function()
+			local kind = tools.GetSpawner(boss.spawner):FindFirstChild("MonsterType")
+			local types = require(Services.ReplicatedStorage.MonsterTypes).GetTypes()
+			cooldown = types[kind.Value].Stats.RespawnCooldown or cooldown
+		end)
+		pcall(function()
+			reduction = math.clamp(tonumber(tools.GetMonsterCooldownReduction()) or 0, 0, 1)
+		end)
+	end)
+	return math.max(0, last + cooldown * (1 - reduction) - os.time())
+end
+
+function Actions.dueBoss()
+	for _, boss in ipairs(Actions.Bosses) do
+		if Config[boss.opt] and os.clock() >= (boss.retryAt or 0) and Actions.bossCooldown(boss) == 0 then
+			return boss
+		end
+	end
+	return nil
+end
+
+function Actions.bossPause(seconds, gen, character)
+	local deadline = os.clock() + seconds
+	while os.clock() < deadline do
+		if not Actions.bossAlive(character, gen) then
+			return false
+		end
+		task.wait(0.05)
+	end
+	return Actions.bossAlive(character, gen)
+end
+
+function Actions.tunnelEntry(boss, gen, character)
+	local _, _, root = Game.character()
+	if root.Position.Y > 20 or root.Position.X < 260 then
+		if not Actions.bossRamp or not Actions.bossRamp.Parent then
+			local ramp = Instance.new("Part")
+			ramp.Name, ramp.Anchored, ramp.CanCollide, ramp.Transparency = "VytrixTunnelRamp", true, true, 1
+			ramp.Position, ramp.Orientation, ramp.Size = Vector3.new(284.25, 75, -61), Vector3.new(135, 0, 0), Vector3.new(10, 1, 30)
+			ramp.Parent = workspace
+			Actions.bossRamp = ramp
+		end
+		if not Mover.moveTo(Vector3.new(284, 66, -72), gen, true)
+			or not Actions.walkBossPoint(Vector3.new(284, 88, -51), gen, 3, character)
+			or not Actions.bossPause(0.2, gen, character)
+			or not Actions.walkBossPoint(Vector3.new(284, 88, -46), gen, 2, character) then
+			return false
+		end
+		local deadline = os.clock() + 8
+		repeat
+			if not Actions.bossAlive(character, gen) then
+				return false
+			end
+			local _, humanoid, current = Game.character()
+			local offset = Vector3.new(284 - current.Position.X, 0, -46 - current.Position.Z)
+			humanoid:Move(offset.Magnitude > 0.75 and offset.Unit or Vector3.zero, false)
+			Services.RunService.Heartbeat:Wait()
+			root = current
+		until root.Position.Y < 15 or os.clock() > deadline
+		if root.Position.Y >= 15 then
+			return false
+		end
+	end
+	return Actions.walkBossPoint(boss.entry, gen, 8, character)
+end
+
+function Actions.enterBossArena(boss, gen, character)
+	local _, _, root = Game.character()
+	if not root then
+		return false
+	end
+	if boss.key == "crab" then
+		local field = Game.fieldPart("Coconut Field")
+		return field ~= nil and Mover.moveTo(field.Position + Vector3.new(0, 3, 0), gen, true)
+	end
+	if boss.key == "tb" then
+		return Actions.tunnelEntry(boss, gen, character)
+	end
+	if root.Position.Z < 140 or root.Position.Y > 20 then
+		local decorations = workspace:FindFirstChild("Decorations")
+		local misc = decorations and decorations:FindFirstChild("Misc")
+		local revised = misc and misc:FindFirstChild("Blue Flower 5")
+		local approach = revised and Vector3.new(227, 4, 120) or Vector3.new(219, 4, 125)
+		if not Mover.moveTo(approach, gen, true) or not Actions.bossPause(0.35, gen, character) then
+			return false
+		end
+		local _, humanoid = Game.character()
+		humanoid.Jump = true
+		if revised and not Actions.walkBossPoint(Vector3.new(219, 18, 132), gen, 2, character) then
+			return false
+		end
+		if not Actions.walkBossPoint(Vector3.new(219, 4, 150), gen, 2, character) then
+			return false
+		end
+	end
+	return Actions.walkBossPoint(boss.entry, gen, 8, character)
+end
+
+function Actions.waitOwnBoss(boss, gen, character)
+	local deadline = os.clock() + 6
+	repeat
+		local folder = workspace:FindFirstChild("Monsters")
+		for _, monster in ipairs(folder and folder:GetChildren() or {}) do
+			local target = monster:FindFirstChild("Target")
+			local humanoid = monster:FindFirstChildOfClass("Humanoid")
+			if monster.Name:find(boss.name, 1, true)
+				and target and (target.Value == LocalPlayer or target.Value == character)
+				and monster:FindFirstChild("HumanoidRootPart")
+				and humanoid and humanoid.Health > 0 then
+				return monster, humanoid
+			end
+		end
+		Services.RunService.Heartbeat:Wait()
+	until not Actions.bossAlive(character, gen) or os.clock() > deadline
+	return nil
+end
+
 Tasks["Bosses"] = {
 	ready = function()
-		return Actions.findActiveBoss() ~= nil
+		return Actions.dueBoss() ~= nil
 	end,
 	run = function(gen)
-		local boss, monster = Actions.findActiveBoss()
-		if not boss or not monster then
+		local boss = Actions.dueBoss()
+		local character = Game.character()
+		if not boss or not character then
 			return false
 		end
-		local hum = monster:FindFirstChildOfClass("Humanoid")
-		local mr = monster:FindFirstChild("HumanoidRootPart") or monster.PrimaryPart or monster:FindFirstChildWhichIsA("BasePart")
-		local lastPos = (mr and mr.Position) or boss.origin
-		Stats.currentTask = "Boss: " .. boss.name
-		Logger.task("[Boss] BubbleHop entering " .. boss.name)
-		if not Mover.moveTo(boss.entry + Vector3.new(0, 3, 0), gen, true) then
+		boss.retryAt = os.clock() + 600
+		Stats.currentTask = "Going to " .. boss.name
+		Logger.task("[Boss] " .. boss.name .. " cooldown is over")
+		if not Actions.enterBossArena(boss, gen, character) then
+			Logger.info("[Boss] Could not reach " .. boss.name .. ", retrying in 10 min")
 			return false
 		end
-		local defeated = false
+		local monster, humanoid = Actions.waitOwnBoss(boss, gen, character)
+		if not monster then
+			Logger.info("[Boss] " .. boss.name .. " did not spawn, retrying in 10 min")
+			return false
+		end
+		Stats.currentTask = "Fighting " .. boss.name
+		local monsterRoot = monster:FindFirstChild("HumanoidRootPart")
+		local lastPos = monsterRoot and monsterRoot.Position or boss.origin
+		local defeated
 		if boss.key == "crab" then
-			defeated = Actions.crabWalkFight(monster, hum, gen)
+			defeated = Actions.crabWalkFight(monster, humanoid, gen)
 		else
-			defeated = Actions.groundBossFight(boss, monster, hum, gen)
+			defeated = Actions.groundBossFight(boss, monster, humanoid, gen)
 		end
-		if defeated or not monster.Parent then
-			Logger.info("[Boss] " .. boss.name .. " defeated, running BubbleHop AtlasLoot")
-			Stats.currentTask = "Collecting " .. boss.name .. " loot"
-			local lootOrigin = (boss.key == "kb") and boss.origin or lastPos
-			Actions.atlasLoot(lootOrigin, boss.range, boss.lootSeconds, gen, {
-				minSeconds = (boss.key == "kb") and 10 or 4,
-				checkHeight = (boss.key == "tb"),
-			})
+		if not defeated then
+			return false
 		end
+		Stats.currentTask = "Collecting " .. boss.name .. " loot"
+		Actions.atlasLoot(boss.key == "kb" and boss.origin or lastPos, boss.range, boss.lootSeconds, gen, {
+			minSeconds = boss.key == "kb" and 10 or 4,
+			checkHeight = boss.key == "tb",
+		})
 		return true
 	end,
 }
@@ -6348,70 +6426,78 @@ end
 
 local VYTRIX_LOGO_ASSET = "rbxassetid://108256866106837"
 
+UI.logoSheet = { frame = 0, images = setmetatable({}, { __mode = "k" }) }
+do
+	local data = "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"
+	local function decode(text)
+		local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+		local map = {}
+		for i = 1, 64 do
+			map[string.byte(alphabet, i)] = i - 1
+		end
+		local out, acc, bits = {}, 0, 0
+		for i = 1, #text do
+			local v = map[string.byte(text, i)]
+			if v then
+				acc = acc * 64 + v
+				bits = bits + 6
+				if bits >= 8 then
+					bits = bits - 8
+					local div = 2 ^ bits
+					out[#out + 1] = string.char(math.floor(acc / div))
+					acc = acc % div
+				end
+			end
+		end
+		return table.concat(out)
+	end
+	pcall(function()
+		local getAsset = getcustomasset or getsynasset
+		writefile("vytrix_logo_sheet.png", decode(data))
+		UI.logoSheet.asset = getAsset("vytrix_logo_sheet.png")
+	end)
+	local acc = 0
+	UI.logoSheet.conn = Services.RunService.Heartbeat:Connect(function(dt)
+		acc = acc + dt
+		if acc < 0.085 then
+			return
+		end
+		acc = 0
+		UI.logoSheet.frame = (UI.logoSheet.frame + 1) % 25
+		local offset = Vector2.new((UI.logoSheet.frame % 5) * 160, math.floor(UI.logoSheet.frame / 5) * 160)
+		for image in pairs(UI.logoSheet.images) do
+			if image.Parent then
+				image.ImageRectOffset = offset
+			end
+		end
+	end)
+end
+
 local function renderLogo(holder, size, logoIdx, animated)
-	-- One shared VYTRIX dashboard logo asset across every in-script brand location.
 	holder:ClearAllChildren()
 	holder.Size = UDim2.fromOffset(size, size)
 	holder.BackgroundTransparency = 1
-	local logo = Utils.new("ImageLabel", {
-		Name = "SorenStarLogo",
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromScale(1, 1),
-		BackgroundTransparency = 1,
-		BorderSizePixel = 0,
-		Image = VYTRIX_LOGO_ASSET,
-		ScaleType = Enum.ScaleType.Fit,
-		ZIndex = holder.ZIndex + 1,
-	}, holder)
-
-	-- A separate image overlay creates the moving metallic shimmer without
-	-- changing the underlying star artwork or washing out its silver shading.
-	local shine = Utils.new("ImageLabel", {
-		Name = "SorenStarShimmer",
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromScale(1, 1),
-		BackgroundTransparency = 1,
-		BorderSizePixel = 0,
-		Image = VYTRIX_LOGO_ASSET,
-		ImageColor3 = Color3.new(1, 1, 1),
-		ImageTransparency = 0,
-		ScaleType = Enum.ScaleType.Fit,
-		ZIndex = holder.ZIndex + 2,
-	}, holder)
-	local shimmer = Utils.new("UIGradient", {
-		Rotation = 24,
-		Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.new(1, 1, 1)),
-		Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 1),
-			NumberSequenceKeypoint.new(0.34, 1),
-			NumberSequenceKeypoint.new(0.48, 0.08),
-			NumberSequenceKeypoint.new(0.62, 1),
-			NumberSequenceKeypoint.new(1, 1),
-		}),
-	}, shine)
-	local shimmerTween = Services.TweenService:Create(
-		shimmer,
-		TweenInfo.new(2.4, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1, false, 0.7),
-		{ Offset = Vector2.new(1.4, 0) }
-	)
-	shimmer.Offset = Vector2.new(-1.4, 0)
-	shimmerTween:Play()
-
-	-- Keep the slow dashboard-style rotation as well as the restored shimmer.
-	local spin = Services.TweenService:Create(
-		logo,
-		TweenInfo.new(8, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1),
-		{ Rotation = 360 }
-	)
-	spin:Play()
-	local shineSpin = Services.TweenService:Create(
-		shine,
-		TweenInfo.new(8, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1),
-		{ Rotation = 360 }
-	)
-	shineSpin:Play()
+	if UI.logoSheet.asset then
+		local logo = Utils.new("ImageLabel", {
+			Name = "VytrixLogo",
+			Size = UDim2.fromScale(1, 1),
+			BackgroundTransparency = 1,
+			Image = UI.logoSheet.asset,
+			ImageRectSize = Vector2.new(160, 160),
+			ZIndex = holder.ZIndex + 1,
+		}, holder)
+		UI.logoSheet.images[logo] = true
+	else
+		Utils.new("TextLabel", {
+			Size = UDim2.fromScale(1, 1),
+			BackgroundTransparency = 1,
+			Font = Enum.Font.GothamBlack,
+			Text = "\u{2736}",
+			TextScaled = true,
+			TextColor3 = Color3.fromRGB(235, 235, 240),
+			ZIndex = holder.ZIndex + 1,
+		}, holder)
+	end
 end
 
 local function registerLogo(holder, size)
@@ -7663,8 +7749,7 @@ local function sendWebhook(isTest)
 		addField("Backpack trend", trend(UI.dashHist and UI.dashHist.bp), true)
 	end
 	local base = dashboardBase()
-	local logoUrl = (base ~= "" and (base .. "/api/rblx-thumb?id=108256866106837"))
-		or "https://www.roblox.com/asset-thumbnail/image?assetId=108256866106837&width=150&height=150&format=png"
+	local logoUrl = base ~= "" and (base .. "/VYTRIX_Logo.png") or nil
 	local body = Services.HttpService:JSONEncode({
 		username = "soren",
 		avatar_url = logoUrl,
@@ -7672,7 +7757,7 @@ local function sendWebhook(isTest)
 			title = isTest and "soren webhook test" or "soren status",
 			description = isTest and "Webhook is connected." or nil,
 			color = 16766720,
-			thumbnail = { url = logoUrl },
+			thumbnail = logoUrl and { url = logoUrl } or nil,
 			fields = fields,
 			footer = { text = "soren | " .. LocalPlayer.Name },
 			timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
@@ -9594,160 +9679,110 @@ playBootIntro = function()
 	local function tw(inst, t, props, style, dir)
 		TS:Create(inst, TweenInfo.new(t, style or Enum.EasingStyle.Quint, dir or Enum.EasingDirection.Out), props):Play()
 	end
-	UI.bootGen = (UI.bootGen or 0) + 1
-	local gen = UI.bootGen
-	local function alive() return gen == UI.bootGen and UI.BootOverlay and UI.BootOverlay.Parent end
-
-	if not UI.BootClip then
-		UI.BootClip = Utils.new("Frame", {
-			AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0.5, -22, 0.5, 0), Size = UDim2.fromOffset(0, 40),
-			BackgroundTransparency = 1, ClipsDescendants = true, ZIndex = 203,
-		}, UI.BootLockup)
-		UI.BootTitle.Parent = UI.BootClip
-		UI.BootTitle.AnchorPoint = Vector2.new(0, 0.5)
-		UI.BootTitle.Position = UDim2.fromScale(0, 0.5)
-		UI.BootTitle.TextTransparency = 0
-		UI.BootRing = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 0), Size = UDim2.fromOffset(40, 40), BackgroundTransparency = 1, ZIndex = 202 }, UI.BootLockup)
-		Utils.corner(UI.BootRing, 100)
-		UI.BootRingStroke = Utils.stroke(UI.BootRing, Color3.new(1, 1, 1), 1, 1)
-		UI.BootHead = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(1, 0.5), Size = UDim2.fromOffset(7, 7), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, ZIndex = 205 }, UI.BootBarFill)
-		Utils.corner(UI.BootHead, 7)
-		UI.BootHeadGlow = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(17, 17), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.8, BorderSizePixel = 0, ZIndex = 204 }, UI.BootHead)
-		Utils.corner(UI.BootHeadGlow, 17)
-		UI.BootSparks = Utils.new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 201 }, UI.BootOverlay)
-		UI.BootBarBg.Size = UDim2.fromOffset(200, 2)
-		UI.BootBarBg.Position = UDim2.new(0.5, 0, 0.5, 44)
-		UI.BootBarFill.BackgroundColor3 = Color3.fromRGB(150, 150, 255)
-		UI.BootText.Position = UDim2.new(0.5, 0, 0.5, 62)
-		UI.BootText.Font = Enum.Font.GothamMedium
-		UI.BootText.TextSize = 11
-		UI.BootBarFill:FindFirstChildOfClass("UIGradient"):Destroy()
-		UI.bootGrad = Utils.new("UIGradient", { Color = ColorSequence.new(Color3.fromRGB(99, 102, 241), Color3.new(1, 1, 1)) }, UI.BootBarFill)
+	local function loop(inst, t, props, reverses)
+		TS:Create(inst, TweenInfo.new(t, reverses and Enum.EasingStyle.Sine or Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1, reverses or false), props):Play()
 	end
-	UI.BootBarBg.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-
-	UI.BootOverlay.Visible = true
-	UI.BootOverlay.BackgroundTransparency = 1
-	UI.BootOverlay.BackgroundColor3 = Color3.new(0, 0, 0)
-	if not UI.BootCornerGlows then
-		UI.BootCornerGlows = {}
-		local corners = {
-			{ pos = UDim2.new(0, -86, 0, -86), color = "am" },
-			{ pos = UDim2.new(1, 86, 0, -86), color = "vi" },
-			{ pos = UDim2.new(0, -86, 1, 86), color = "am2" },
-			{ pos = UDim2.new(1, 86, 1, 86), color = "vi" },
-		}
-		for i, spec in ipairs(corners) do
-			local glow = Utils.new("Frame", {
-				Name = "BootCornerGlow" .. i,
-				AnchorPoint = Vector2.new(0.5, 0.5),
-				Position = spec.pos,
-				Size = UDim2.fromOffset(220, 220),
-				BackgroundColor3 = Utils.hex(UI.theme[spec.color] or UI.theme.am),
-				BackgroundTransparency = 0.90,
-				BorderSizePixel = 0,
-				ZIndex = 200,
-			}, UI.BootOverlay)
-			Utils.corner(glow, 220)
-			Utils.new("UIGradient", { Rotation = 45, Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.15), NumberSequenceKeypoint.new(0.5, 0.72), NumberSequenceKeypoint.new(1, 1) }) }, glow)
-			table.insert(UI.BootCornerGlows, glow)
-		end
+	if UI.BootRoot then
+		UI.BootRoot:Destroy()
 	end
-	for _, glow in ipairs(UI.BootCornerGlows) do
-		if glow and glow.Parent then glow.BackgroundColor3 = accentColor() end
-	end
+	local root = Utils.new("Frame", { Name = "VytrixBoot", Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 1, ZIndex = 200 }, ScreenGui)
+	UI.BootRoot = root
+	tw(root, 0.4, { BackgroundTransparency = 0.72 })
 	MainWindow.Visible = false
 	AppShell.Visible = false
-	BgLayer.Visible = false
-	UI.BootLockup.Position = UDim2.new(0.5, 0, 0.5, -10)
-	UI.BootLockupScale.Scale = 1
-	UI.BootLogo.Position = UDim2.new(0.5, 0, 0.5, 0)
-	UI.BootLogo.Rotation = 0
-	UI.BootLogoScale.Scale = 0
-	UI.BootClip.Size = UDim2.fromOffset(0, 40)
-	UI.BootRing.Size = UDim2.fromOffset(40, 40)
-	UI.BootRingStroke.Transparency = 1
-	UI.BootBarBg.BackgroundTransparency = 1
-	UI.BootBarFill.BackgroundTransparency = 1
-	UI.BootBarFill.Size = UDim2.fromScale(0, 1)
-	UI.BootHead.BackgroundTransparency = 1
-	UI.BootHeadGlow.BackgroundTransparency = 1
-	UI.BootText.TextTransparency = 1
-	UI.BootText.Text = "Loading"
-	for _, c in ipairs(UI.BootSparks:GetChildren()) do c:Destroy() end
 
-	-- No opaque splash panel or world blur: only the four corner glows remain visible.
-	UI.BootOverlay.BackgroundTransparency = 1
-
-	task.delay(0.55, function()
-		if not alive() then return end
-		tw(UI.BootLogoScale, 0.65, { Scale = 1 }, Enum.EasingStyle.Back)
-		UI.BootRingStroke.Transparency = 0.45
-		tw(UI.BootRing, 1.1, { Size = UDim2.fromOffset(130, 130) }, Enum.EasingStyle.Sine)
-		tw(UI.BootRingStroke, 1.1, { Transparency = 1 }, Enum.EasingStyle.Sine)
-	end)
-
-	local function sparkle(x, y, size, delay, dur)
-		local h = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, x, 0.5, y), Size = UDim2.fromOffset(size, size), BackgroundTransparency = 1, ZIndex = 204 }, UI.BootSparks)
-		local sc = Utils.new("UIScale", { Scale = 0 }, h)
-		for _, rot in ipairs({ 0, 90 }) do
-			local bar = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.new(1, 0, 0, math.max(1.5, size * 0.16)), BackgroundColor3 = Color3.fromRGB(235, 235, 255), BorderSizePixel = 0, Rotation = rot, ZIndex = 204 }, h)
-			Utils.corner(bar, 3)
+	local accent, accent2 = accentColor(), accent2Color()
+	local corners = { { 0, 0, accent }, { 1, 0, accent2 }, { 0, 1, accent2 }, { 1, 1, accent } }
+	for i, c in ipairs(corners) do
+		for ring = 1, 5 do
+			local size = 110 + ring * 90
+			local glow = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(c[1], c[2]), Size = UDim2.fromOffset(size, size), BackgroundColor3 = c[3], BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 200 }, root)
+			Utils.corner(glow, size)
+			tw(glow, 0.6, { BackgroundTransparency = 0.9 })
+			task.delay(0.6 + i * 0.15, function()
+				if glow.Parent then
+					loop(glow, 1.4, { Size = UDim2.fromOffset(size + 50, size + 50), BackgroundTransparency = 0.95 }, true)
+				end
+			end)
 		end
-		task.delay(delay, function()
-			if not alive() or not h.Parent then return end
-			TS:Create(sc, TweenInfo.new(dur, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Scale = 1 }):Play()
-			TS:Create(h, TweenInfo.new(dur * 3, Enum.EasingStyle.Linear), { Rotation = 90, Position = UDim2.new(0.5, x + (math.random() - 0.5) * 20, 0.5, y - 14) }):Play()
-		end)
-	end
-	local spots = { { -150, -34, 9 }, { 96, -50, 12 }, { 168, 16, 8 }, { -88, 34, 10 }, { 40, 52, 7 }, { -176, 4, 7 }, { 130, -14, 6 }, { -40, -58, 7 } }
-	for i, p in ipairs(spots) do
-		sparkle(p[1], p[2], p[3], 1.2 + i * 0.12, 0.7 + (i % 3) * 0.25)
 	end
 
-	task.delay(1.25, function()
-		if not alive() then return end
-		tw(UI.BootLogo, 0.8, { Position = UDim2.new(0.5, -74, 0.5, 0) })
-		tw(UI.BootClip, 0.85, { Size = UDim2.fromOffset(148, 40), Position = UDim2.new(0.5, -48, 0.5, 0) })
-	end)
+	local center = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.45), Size = UDim2.fromOffset(230, 230), BackgroundTransparency = 1, ZIndex = 201 }, root)
+	local scale = Utils.new("UIScale", { Scale = 0 }, center)
+	tw(scale, 0.7, { Scale = 1 }, Enum.EasingStyle.Back)
 
-	task.delay(1.9, function()
-		if not alive() then return end
-		tw(UI.BootBarBg, 0.35, { BackgroundTransparency = 0.82 }, Enum.EasingStyle.Quad)
-		tw(UI.BootBarFill, 0.35, { BackgroundTransparency = 0 }, Enum.EasingStyle.Quad)
-		tw(UI.BootHead, 0.35, { BackgroundTransparency = 0 }, Enum.EasingStyle.Quad)
-		tw(UI.BootHeadGlow, 0.35, { BackgroundTransparency = 0.78 }, Enum.EasingStyle.Quad)
-		tw(UI.BootText, 0.35, { TextTransparency = 0.25 }, Enum.EasingStyle.Quad)
-		tw(UI.BootBarFill, 1.5, { Size = UDim2.fromScale(1, 1) }, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
-		TS:Create(UI.BootHeadGlow, TweenInfo.new(0.6, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Size = UDim2.fromOffset(24, 24), BackgroundTransparency = 0.9 }):Play()
-	end)
-	task.delay(2.9, function()
-		if alive() then UI.BootText.Text = "Ready" end
-	end)
+	local rings = { { 216, 2, 1.6, 1, accent }, { 186, 3, 2.4, -1, Color3.new(1, 1, 1) }, { 156, 2, 3.2, 1, accent2 } }
+	for _, r in ipairs(rings) do
+		local ring = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(r[1], r[1]), BackgroundTransparency = 1, ZIndex = 202 }, center)
+		Utils.corner(ring, r[1])
+		local stroke = Utils.stroke(ring, r[5], r[2], 0)
+		local grad = Utils.new("UIGradient", { Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.45, 0.85), NumberSequenceKeypoint.new(0.55, 1), NumberSequenceKeypoint.new(1, 0.1) }) }, stroke)
+		loop(grad, r[3], { Rotation = 360 * r[4] })
+	end
 
-	task.delay(3.7, function()
-		if not alive() then return end
-		tw(UI.BootBarBg, 0.3, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quad)
-		tw(UI.BootBarFill, 0.3, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quad)
-		tw(UI.BootHead, 0.3, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quad)
-		tw(UI.BootHeadGlow, 0.3, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quad)
-		tw(UI.BootText, 0.3, { TextTransparency = 1 }, Enum.EasingStyle.Quad)
-		tw(UI.BootLockupScale, 0.55, { Scale = 1.12 }, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
-		tw(UI.BootClip, 0.5, { Size = UDim2.fromOffset(0, 40) }, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
-		tw(UI.BootLogoScale, 0.5, { Scale = 0 }, Enum.EasingStyle.Back, Enum.EasingDirection.In)
-		tw(UI.BootOverlay, 0.6, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quad)
-		tw(blur, 0.6, { Size = 0 }, Enum.EasingStyle.Quad)
-	end)
-	task.delay(4.3, function()
-		pcall(function() blur:Destroy() end)
-		if gen ~= UI.bootGen then return end
-		MainWindow.Visible = true
-		AppShell.Visible = true
-		BgLayer.Visible = true
-		if UI.BootOverlay and UI.BootOverlay.Parent then
-			UI.BootOverlay.Visible = false
+	for i = 1, 3 do
+		local orbit = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(216, 216), BackgroundTransparency = 1, Rotation = i * 120, ZIndex = 203 }, center)
+		local dot = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0), Size = UDim2.fromOffset(9, 9), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, ZIndex = 204 }, orbit)
+		Utils.corner(dot, 9)
+		Utils.stroke(dot, accent, 3, 0.55)
+		loop(orbit, 2.1, { Rotation = i * 120 + 360 })
+	end
+
+	local logo = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(120, 120), BackgroundTransparency = 1, ZIndex = 205 }, center)
+	renderLogo(logo, 120)
+
+	local title = Utils.new("TextLabel", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.45, 148), Size = UDim2.fromOffset(300, 34), BackgroundTransparency = 1, Font = Enum.Font.GothamBlack, TextSize = 30, Text = "", TextColor3 = Color3.new(1, 1, 1), TextStrokeTransparency = 0.6, ZIndex = 205 }, root)
+	local bar = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.45, 182), Size = UDim2.fromOffset(240, 4), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.82, BorderSizePixel = 0, ZIndex = 204 }, root)
+	Utils.corner(bar, 4)
+	local fill = Utils.new("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, ZIndex = 205 }, bar)
+	Utils.corner(fill, 4)
+	local fillGrad = Utils.new("UIGradient", { Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, accent), ColorSequenceKeypoint.new(0.5, Color3.new(1, 1, 1)), ColorSequenceKeypoint.new(1, accent2) }), Offset = Vector2.new(-1, 0) }, fill)
+	loop(fillGrad, 1, { Offset = Vector2.new(1, 0) })
+	local status = Utils.new("TextLabel", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.45, 204), Size = UDim2.fromOffset(300, 18), BackgroundTransparency = 1, Font = Enum.Font.GothamMedium, TextSize = 12, Text = "", TextColor3 = Color3.new(1, 1, 1), TextStrokeTransparency = 0.6, ZIndex = 205 }, root)
+
+	for i = 1, 26 do
+		local size = math.random(2, 5)
+		local x = math.random()
+		local mote = Utils.new("Frame", { Position = UDim2.new(x, 0, 1, 10), Size = UDim2.fromOffset(size, size), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.3, BorderSizePixel = 0, ZIndex = 201 }, root)
+		Utils.corner(mote, size)
+		tw(mote, 2.5 + math.random() * 2, { Position = UDim2.new(x + (math.random() - 0.5) * 0.1, 0, math.random() * 0.4, 0), BackgroundTransparency = 1 }, Enum.EasingStyle.Sine)
+	end
+
+	task.spawn(function()
+		local name = "VYTRIX"
+		for i = 1, #name do
+			if UI.BootRoot ~= root then
+				return
+			end
+			title.Text = name:sub(1, i)
+			task.wait(0.09)
 		end
-		for _, c in ipairs(UI.BootSparks:GetChildren()) do c:Destroy() end
+	end)
+	task.spawn(function()
+		local steps = { { "Loading interface", 0.25 }, { "Reading your hive", 0.5 }, { "Mapping fields", 0.75 }, { "Ready", 1 } }
+		for _, step in ipairs(steps) do
+			if UI.BootRoot ~= root then
+				return
+			end
+			status.Text = step[1]
+			tw(fill, 0.75, { Size = UDim2.fromScale(step[2], 1) }, Enum.EasingStyle.Sine)
+			task.wait(0.85)
+		end
+	end)
+	task.delay(3.9, function()
+		if UI.BootRoot ~= root then
+			return
+		end
+		tw(scale, 0.4, { Scale = 1.35 }, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+		tw(root, 0.4, { BackgroundTransparency = 1 })
+		task.wait(0.35)
+		if UI.BootRoot == root then
+			UI.BootRoot = nil
+			root:Destroy()
+			MainWindow.Visible = true
+			AppShell.Visible = true
+			BgLayer.Visible = true
+		end
 	end)
 end
 
@@ -10497,7 +10532,7 @@ task.delay(5.2, function()
 	MainWindow.Visible = true
 	AppShell.Visible = true
 	BgLayer.Visible = true
-	if UI.BootOverlay and UI.BootOverlay.Parent then UI.BootOverlay.Visible = false end
+	if UI.BootRoot then UI.BootRoot:Destroy() UI.BootRoot = nil end
 end)
 local lastWalkTick = 0
 Runtime.walkConn = Services.RunService.Heartbeat:Connect(function()
