@@ -397,7 +397,7 @@ local DefaultConfig = {
 	balloonConvertMins = 15,
 	honeyMaskBalloon = false,
 	defaultMask = "Diamond Mask",
-	farmUnderBalloons = false,
+	farmUnderBalloons = true,
 	balloonLeaveGoldBubbles = true,
 	balloonLeaveNormalBubbles = false,
 	farmUnderCloud = false,
@@ -1205,12 +1205,16 @@ function Mover.moveTo(targetPos, gen, useTween, interruptFn)
 		return Mover.tweenTo(targetPos, gen, nil, interruptFn)
 	end
 	Mover.updatePathVisual(root.Position, targetPos)
+	local longTrip = dist > 25
 	local function interrupted()
 		if Runtime.cancelRequested then
 			return true
 		end
 		if interruptFn and interruptFn() then
 			return true
+		end
+		if not longTrip then
+			return false
 		end
 		return Mover.defaultInterrupt()
 	end
@@ -2328,6 +2332,37 @@ function Actions.collectSmileyTokensStep(fp, gen)
 	return ok
 end
 
+function Actions.collectMarkTokensStep(fp, gen)
+	local ds = Config.digitalSmiley
+	if not Config.farmDigitalSmiley or not ds or not ds.marksOnField then
+		return false
+	end
+	local cols = workspace:FindFirstChild("Collectibles")
+	if not cols then
+		return false
+	end
+	local maxTrans = Config.ignoreGhostTokens and 0.2 or 0.85
+	local p = findNearestInContainers(fp, { cols }, function(obj)
+		if not tokenUsable(obj, maxTrans) then
+			return false
+		end
+		local nl = obj.Name:lower()
+		if nl:find("mark", 1, true) then
+			return true
+		end
+		local d = obj:FindFirstChildOfClass("Decal") or obj:FindFirstChildOfClass("Texture")
+		return d ~= nil and type(d.Texture) == "string" and d.Texture:lower():find("mark", 1, true) ~= nil
+	end, 3, 18)
+	if not p then
+		return false
+	end
+	local ok = walkOrMoveToPart(p, gen, 32, false)
+	if ok then
+		Stats.tokensCollected = Stats.tokensCollected + 1
+	end
+	return ok
+end
+
 function Actions.collectDupedTokensStep(fp, gen)
 	if not Config.farmDigitalDuped then
 		return false
@@ -2939,7 +2974,7 @@ function Actions.farmFieldStep(fp, gen)
 		elseif pname == "Hit Precise Crosshairs" then
 			acted = Actions.hitPreciseCrosshairsStep(fp, gen)
 		elseif pname == "Collect Smiley Tokens" then
-			acted = Actions.collectSmileyTokensStep(fp, gen)
+			acted = Actions.collectMarkTokensStep(fp, gen) or Actions.collectSmileyTokensStep(fp, gen)
 		elseif pname == "Collect Petal Drops" then
 			acted = Actions.collectPetalDropsStep(fp, gen)
 		elseif pname == "Collect Duped Tokens" then
@@ -4521,25 +4556,72 @@ Tasks["Convert Pollen at Hive"] = {
 			end
 			local ownHive = Game.ownHive()
 			local plat = ownHive and (ownHive:FindFirstChild("Platform") or ownHive) or nil
-			local triggered = false
-			if plat then
-				local okBtn, btn = pcall(function()
-					return require(Services.ReplicatedStorage.Activatables.Hives).ButtonEffect
-				end)
-				if okBtn and type(btn) == "function" then
-					triggered = pcall(btn, LocalPlayer, plat)
+			local function hivePhase()
+				local hv = Game.ownHive()
+				local hc = LocalPlayer:FindFirstChild("Honeycomb")
+				local ph = (hv and hv:FindFirstChild("Phase")) or (hc and hc.Value and hc.Value:FindFirstChild("Phase"))
+				if ph and ph:IsA("StringValue") then
+					return ph.Value
 				end
+				return nil
 			end
-			if not triggered then
-				Game.fireRemote("PlayerHiveCommand", "ToggleHoneyMaking")
+			local function startConvert()
+				local ph = hivePhase()
+				if ph and ph ~= "Idle" then
+					return true
+				end
+				local trig = false
+				if plat then
+					local okBtn, btn = pcall(function()
+						return require(Services.ReplicatedStorage.Activatables.Hives).ButtonEffect
+					end)
+					if okBtn and type(btn) == "function" then
+						trig = pcall(btn, LocalPlayer, plat)
+					end
+				end
+				if not trig then
+					Game.fireRemote("PlayerHiveCommand", "ToggleHoneyMaking")
+				end
+				return trig
 			end
-			local maxWait = balDue and 90 or 40
+			startConvert()
+			local maxWait = balDue and 240 or 180
 			local t0 = os.clock()
+			local lastRatio = Game.bagRatio()
+			local lastProgress = os.clock()
+			local retries = 0
+			local idleSince = nil
 			while Mover.isValid(gen) and os.clock() - t0 < maxWait do
 				local ratio = Game.bagRatio()
 				local balObj = Actions.findOwnHiveBalloon()
 				local balPol = balObj and Actions.readBalloonPollen(balObj) or 0
-				if ratio <= 0.02 and (not balDue or balPol <= 0) then
+				local phase = hivePhase()
+				if ratio < lastRatio - 0.001 then
+					lastProgress = os.clock()
+				end
+				lastRatio = ratio
+				local drained = ratio <= 0.02 and (not balDue or balPol <= 0)
+				if phase then
+					if phase == "Idle" then
+						idleSince = idleSince or os.clock()
+						if drained then
+							Logger.info("[Hive] Conversion finished")
+							break
+						end
+						if os.clock() - idleSince > 1.5 and retries < 4 then
+							retries = retries + 1
+							startConvert()
+							idleSince = nil
+						elseif retries >= 4 and os.clock() - idleSince > 3 then
+							break
+						end
+					else
+						idleSince = nil
+						if os.clock() - lastProgress > 25 and drained then
+							break
+						end
+					end
+				elseif drained then
 					Logger.info("[Hive] Bag empty, waiting 3s")
 					local w0 = os.clock()
 					while Mover.isValid(gen) and os.clock() - w0 < 3 do
@@ -4687,10 +4769,21 @@ Tasks["Toys"] = {
 					act.ButtonEffect(LocalPlayer, blenderObj)
 				end
 			end)
-			Game.fireRemote("BlenderCommand", "CollectOrder")
+			local function blenderCall(...)
+				local okI = Game.invokeRemote("BlenderCommand", ...)
+				if not okI then
+					Game.fireRemote("BlenderCommand", ...)
+				end
+				return okI
+			end
+			blenderCall("CollectOrder")
 			if Config.blenderSpend then
-				task.wait(0.15)
-				Game.fireRemote("BlenderCommand", "PlaceOrder", { Recipe = recipe, Count = count })
+				task.wait(0.3)
+				local key = tostring(recipe):gsub("%s+", "")
+				local placed, res = Game.invokeRemote("BlenderCommand", "PlaceOrder", { Recipe = key, Count = count })
+				if not placed then
+					Game.fireRemote("BlenderCommand", "PlaceOrder", { Recipe = key, Count = count })
+				end
 			end
 			Logger.task("[Blender] Visited Blender, collected" .. (Config.blenderSpend and (" & ordered " .. recipe .. " x" .. tostring(count)) or ""))
 		else
@@ -5629,6 +5722,25 @@ function Coordinator.step(gen)
 				Logger.info("[Move] Heading to " .. fieldName)
 				Mover.moveTo(fp.Position + Vector3.new(0, 3, 0), gen, true)
 			else
+				local nowS = os.clock()
+				local lp = Runtime.stuckPos
+				if not lp or (root.Position - lp).Magnitude > 2.5 then
+					Runtime.stuckPos = root.Position
+					Runtime.stuckAt = nowS
+				elseif nowS - (Runtime.stuckAt or nowS) > 6 then
+					Runtime.stuckAt = nowS
+					local _, sh = Game.character()
+					if sh then
+						local ang = math.random() * math.pi * 2
+						local off = Vector3.new(math.cos(ang), 0, math.sin(ang)) * 10
+						pcall(function()
+							sh:ChangeState(Enum.HumanoidStateType.GettingUp)
+							sh:MoveTo(root.Position + off)
+							sh.Jump = true
+						end)
+						task.wait(0.8)
+					end
+				end
 				Actions.farmFieldStep(fp, gen)
 			end
 		else
@@ -5697,7 +5809,7 @@ setupAntiAFK()
 
 local Perf = { origLighting = nil }
 
-function Perf.apply()
+function Perf.applyNow()
 	if Config.pfLowGfx then
 		if not Perf.origLighting then
 			Perf.origLighting = {
@@ -5743,6 +5855,7 @@ function Perf.apply()
 		local f = workspace:FindFirstChild(fname)
 		if f then
 			for _, d in ipairs(f:GetDescendants()) do
+				Perf.tick()
 				if d:IsA("BasePart") then
 					pcall(function() d.LocalTransparencyModifier = Config.pfHideBees and 1 or 0 end)
 				end
@@ -5753,6 +5866,7 @@ function Perf.apply()
 	local bal = workspace:FindFirstChild("Balloons")
 	if bal then
 		for _, d in ipairs(bal:GetDescendants()) do
+				Perf.tick()
 			if d:IsA("BasePart") then
 				pcall(function() d.LocalTransparencyModifier = Config.pfHideBalloons and 1 or 0 end)
 			end
@@ -5761,6 +5875,7 @@ function Perf.apply()
 
 	if Config.pfHideEffects then
 		for _, d in ipairs(workspace:GetDescendants()) do
+				Perf.tick()
 			if d:IsA("ParticleEmitter") and d.Name ~= "PuffshroomSpores" then
 				pcall(function() d.Enabled = false end)
 			elseif d:IsA("Trail") or d:IsA("Beam") then
@@ -5773,6 +5888,7 @@ function Perf.apply()
 		local f = workspace:FindFirstChild(fname)
 		if f then
 			for _, d in ipairs(f:GetDescendants()) do
+				Perf.tick()
 				if d:IsA("BasePart") then
 					pcall(function() d.LocalTransparencyModifier = Config.pfHideScenery and 1 or 0 end)
 				end
@@ -5783,6 +5899,7 @@ function Perf.apply()
 	for _, plr in ipairs(Services.Players:GetPlayers()) do
 		if plr ~= LocalPlayer and plr.Character then
 			for _, d in ipairs(plr.Character:GetDescendants()) do
+				Perf.tick()
 				if d:IsA("BasePart") then
 					pcall(function() d.LocalTransparencyModifier = Config.pfHideActors and 1 or 0 end)
 				end
@@ -5793,6 +5910,7 @@ function Perf.apply()
 	local hc = workspace:FindFirstChild("Honeycombs")
 	if hc then
 		for _, d in ipairs(hc:GetDescendants()) do
+				Perf.tick()
 			if d:IsA("BasePart") then
 				pcall(function() d.LocalTransparencyModifier = Config.pfHideHoneycombs and 1 or 0 end)
 			end
@@ -5808,6 +5926,51 @@ function Perf.apply()
 		end
 	end
 end
+
+Perf.n = 0
+function Perf.tick()
+	Perf.n = Perf.n + 1
+	if Perf.n % 250 == 0 then
+		task.wait()
+	end
+end
+
+function Perf.apply()
+	if Perf.busy then
+		Perf.again = true
+		return
+	end
+	Perf.busy = true
+	task.spawn(function()
+		repeat
+			Perf.again = false
+			pcall(Perf.applyNow)
+		until not Perf.again or not Runtime.alive
+		Perf.busy = false
+	end)
+end
+
+function Perf.anyOn()
+	for _, k in ipairs({ "pfLowGfx", "pfHide3D", "pfHideTokens", "pfHideHoneyTokens", "pfHideEffects", "pfHideBees", "pfHideScenery", "pfHideBalloons", "pfHideActors", "pfHideGameUI", "pfHideHoneycombs" }) do
+		if Config[k] then
+			return true
+		end
+	end
+	return false
+end
+
+task.spawn(function()
+	task.wait(2.5)
+	if Runtime.alive and Perf.anyOn() then
+		Perf.apply()
+	end
+	while Runtime.alive do
+		task.wait(10)
+		if Runtime.alive and Perf.anyOn() then
+			Perf.apply()
+		end
+	end
+end)
 
 Game.tokenIcons = {}
 function Game.scanTokenIcons()
@@ -8521,7 +8684,7 @@ addToggle(fPass, "Star Saw", function() return Config.autoStarSaw end, function(
 
 local fMat = select(2, makeCard(farmR, "Use Materials", true, 4))
 addToggle(fMat, "Use Materials", function() return Config.useMaterials end, function(v) Config.useMaterials = v end, { pageId = "farm", cardTitle = "Use Materials" })
-addButton(fMat, "Materials Menu", openMaterialsDrawer, { pageId = "farm", cardTitle = "Use Materials" })
+addButton(fMat, "Materials Menu", "Open", openMaterialsDrawer, false, { pageId = "farm", cardTitle = "Use Materials" })
 
 local fTok = select(2, makeCard(farmR, "Tokens", true, 1))
 addToggle(fTok, "Farm Digital Smiley", function() return Config.farmDigitalSmiley end, function(v) Config.farmDigitalSmiley = v end, { gear = openDigitalSmileyDrawer, pageId = "farm", cardTitle = "Tokens" })
