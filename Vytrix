@@ -533,6 +533,8 @@ local DefaultConfig = {
 	pfLowGfx = false,
 	pfHide3D = false,
 	pfHideHoneycombs = false,
+	pfDestroyTextures = false,
+	pfDestroyDecor = false,
 	cocoTweenSpeed = 90,
 	comboCocoTweenSpeed = 100,
 	starShowerTweenSpeed = 110,
@@ -5863,9 +5865,35 @@ end
 setupAntiAFK()
 
 
-local Perf = { origLighting = nil }
+local Perf = { origLighting = nil, origRendering = nil, origTerrain = nil, origEffects = {} }
+
+function Perf.destroyOnce()
+	if Config.pfDestroyTextures and not Perf.texturesDestroyed then
+		Perf.texturesDestroyed = true
+		local budget, started, visited = 0.004, os.clock(), 0
+		task.spawn(function()
+			for _, object in ipairs(workspace:GetDescendants()) do
+				visited = visited + 1
+				if object.Parent and (object:IsA("Texture") or object:IsA("Decal")) then
+					pcall(function() object:Destroy() end)
+				end
+				if visited % 25 == 0 and os.clock() - started >= budget then
+					task.wait()
+					started = os.clock()
+					if not Runtime.alive then return end
+				end
+			end
+		end)
+	end
+	if Config.pfDestroyDecor and not Perf.decorDestroyed then
+		Perf.decorDestroyed = true
+		local decorations = workspace:FindFirstChild("Decorations")
+		if decorations then pcall(function() decorations:ClearAllChildren() end) end
+	end
+end
 
 function Perf.applyNow()
+	Perf.destroyOnce()
 	if Config.pfLowGfx then
 		if not Perf.origLighting then
 			Perf.origLighting = {
@@ -5874,12 +5902,31 @@ function Perf.applyNow()
 				FogEnd = Services.Lighting.FogEnd,
 				Brightness = Services.Lighting.Brightness,
 			}
+			pcall(function() Perf.origRendering = settings().Rendering.QualityLevel end)
+			local terrain = workspace:FindFirstChildOfClass("Terrain")
+			if terrain then
+				Perf.origTerrain = { object = terrain, WaterWaveSize = terrain.WaterWaveSize, WaterWaveSpeed = terrain.WaterWaveSpeed, WaterReflectance = terrain.WaterReflectance, WaterTransparency = terrain.WaterTransparency }
+			end
+			for _, effect in ipairs(Services.Lighting:GetChildren()) do
+				if effect:IsA("PostEffect") then Perf.origEffects[effect] = effect.Enabled end
+			end
 		end
 		pcall(function()
 			Services.Lighting.GlobalShadows = false
 			Services.Lighting.FogStart = 100000
 			Services.Lighting.FogEnd = 100000
 			Services.Lighting.Brightness = 0
+			settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
+			local terrain = workspace:FindFirstChildOfClass("Terrain")
+			if terrain then
+				terrain.WaterWaveSize = 0
+				terrain.WaterWaveSpeed = 0
+				terrain.WaterReflectance = 0
+				terrain.WaterTransparency = 0
+			end
+			for _, effect in ipairs(Services.Lighting:GetChildren()) do
+				if effect:IsA("PostEffect") then effect.Enabled = false end
+			end
 		end)
 	elseif Perf.origLighting then
 		pcall(function()
@@ -5887,7 +5934,17 @@ function Perf.applyNow()
 			Services.Lighting.FogStart = Perf.origLighting.FogStart
 			Services.Lighting.FogEnd = Perf.origLighting.FogEnd
 			Services.Lighting.Brightness = Perf.origLighting.Brightness
+			if Perf.origRendering then settings().Rendering.QualityLevel = Perf.origRendering end
+			if Perf.origTerrain and Perf.origTerrain.object and Perf.origTerrain.object.Parent then
+				local t = Perf.origTerrain
+				t.object.WaterWaveSize, t.object.WaterWaveSpeed = t.WaterWaveSize, t.WaterWaveSpeed
+				t.object.WaterReflectance, t.object.WaterTransparency = t.WaterReflectance, t.WaterTransparency
+			end
+			for effect, enabled in pairs(Perf.origEffects) do
+				if effect and effect.Parent then effect.Enabled = enabled end
+			end
 		end)
+		Perf.origLighting, Perf.origRendering, Perf.origTerrain, Perf.origEffects = nil, nil, nil, {}
 	end
 
 	pcall(function()
@@ -6007,7 +6064,7 @@ function Perf.apply()
 end
 
 function Perf.anyOn()
-	for _, k in ipairs({ "pfLowGfx", "pfHide3D", "pfHideTokens", "pfHideHoneyTokens", "pfHideEffects", "pfHideBees", "pfHideScenery", "pfHideBalloons", "pfHideActors", "pfHideGameUI", "pfHideHoneycombs" }) do
+	for _, k in ipairs({ "pfLowGfx", "pfHide3D", "pfHideTokens", "pfHideHoneyTokens", "pfHideEffects", "pfHideBees", "pfHideScenery", "pfHideBalloons", "pfHideActors", "pfHideGameUI", "pfHideHoneycombs", "pfDestroyTextures", "pfDestroyDecor" }) do
 		if Config[k] then
 			return true
 		end
@@ -10126,13 +10183,13 @@ for i = 1, 40 do
 	UI.SparkBars[i] = bar
 end
 
-local dFps = select(2, makeCard(dbgL, "Performance (BubbleHop)", false, 2))
-addToggle(dFps, "Hide Tokens", function() return Config.pfHideTokens end, function(v) Config.pfHideTokens = v; Perf.apply() end, { pageId = "debug", cardTitle = "Performance (BubbleHop)" })
-addToggle(dFps, "Only Hide Honey Tokens", function() return Config.pfHideHoneyTokens end, function(v) Config.pfHideHoneyTokens = v; Perf.apply() end, { sub = true, pageId = "debug", cardTitle = "Performance (BubbleHop)" })
-addToggle(dFps, "Hide Particles", function() return Config.pfHideEffects end, function(v) Config.pfHideEffects = v; Perf.apply() end, { pageId = "debug", cardTitle = "Performance (BubbleHop)" })
-addToggle(dFps, "Hide Bees", function() return Config.pfHideBees end, function(v) Config.pfHideBees = v; Perf.apply() end, { pageId = "debug", cardTitle = "Performance (BubbleHop)" })
-addToggle(dFps, "Hide Flowers", function() return Config.pfHideScenery end, function(v) Config.pfHideScenery = v; Perf.apply() end, { pageId = "debug", cardTitle = "Performance (BubbleHop)" })
-addToggle(dFps, "Destroy Balloons", function() return Config.pfHideBalloons end, function(v) Config.pfHideBalloons = v; Perf.apply() end, { pageId = "debug", cardTitle = "Performance (BubbleHop)" })
+local dFps = select(2, makeCard(dbgL, "Performance Booster", false, 2))
+addToggle(dFps, "Hide Tokens", function() return Config.pfHideTokens end, function(v) Config.pfHideTokens = v; Perf.apply() end, { pageId = "debug", cardTitle = "Performance Booster" })
+addToggle(dFps, "Only Hide Honey Tokens", function() return Config.pfHideHoneyTokens end, function(v) Config.pfHideHoneyTokens = v; Perf.apply() end, { sub = true, pageId = "debug", cardTitle = "Performance Booster" })
+addToggle(dFps, "Hide Particles", function() return Config.pfHideEffects end, function(v) Config.pfHideEffects = v; Perf.apply() end, { pageId = "debug", cardTitle = "Performance Booster" })
+addToggle(dFps, "Hide Bees", function() return Config.pfHideBees end, function(v) Config.pfHideBees = v; Perf.apply() end, { pageId = "debug", cardTitle = "Performance Booster" })
+addToggle(dFps, "Hide Flowers", function() return Config.pfHideScenery end, function(v) Config.pfHideScenery = v; Perf.apply() end, { pageId = "debug", cardTitle = "Performance Booster" })
+addToggle(dFps, "Destroy Balloons", function() return Config.pfHideBalloons end, function(v) Config.pfHideBalloons = v; Perf.apply() end, { pageId = "debug", cardTitle = "Performance Booster" })
 addToggle(dFps, "Destroy Textures", function() return Config.pfDestroyTextures == true end, function(v)
 	Config.pfDestroyTextures = v
 	if v then
@@ -10144,7 +10201,7 @@ addToggle(dFps, "Destroy Textures", function() return Config.pfDestroyTextures =
 			end
 		end)
 	end
-end, { pageId = "debug", cardTitle = "Performance (BubbleHop)" })
+end, { pageId = "debug", cardTitle = "Performance Booster" })
 addToggle(dFps, "Destroy Decorations", function() return Config.pfDestroyDecor == true end, function(v)
 	Config.pfDestroyDecor = v
 	if v then
@@ -10153,11 +10210,11 @@ addToggle(dFps, "Destroy Decorations", function() return Config.pfDestroyDecor =
 			if dec then dec:ClearAllChildren() end
 		end)
 	end
-end, { pageId = "debug", cardTitle = "Performance (BubbleHop)" })
-addToggle(dFps, "Disable 3D Rendering", function() return Config.pfHide3D end, function(v) Config.pfHide3D = v; Perf.apply() end, { warn = true, pageId = "debug", cardTitle = "Performance (BubbleHop)" })
-addToggle(dFps, "Hide Other Players", function() return Config.pfHideActors end, function(v) Config.pfHideActors = v; Perf.apply() end, { pageId = "debug", cardTitle = "Performance (BubbleHop)" })
-addToggle(dFps, "Hide BSS UI", function() return Config.pfHideGameUI end, function(v) Config.pfHideGameUI = v; Perf.apply() end, { pageId = "debug", cardTitle = "Performance (BubbleHop)" })
-addToggle(dFps, "Anti Lag", function() return Config.pfLowGfx end, function(v) Config.pfLowGfx = v; Perf.apply() end, { pageId = "debug", cardTitle = "Performance (BubbleHop)" })
+end, { pageId = "debug", cardTitle = "Performance Booster" })
+addToggle(dFps, "Disable 3D Rendering", function() return Config.pfHide3D end, function(v) Config.pfHide3D = v; Perf.apply() end, { warn = true, pageId = "debug", cardTitle = "Performance Booster" })
+addToggle(dFps, "Hide Other Players", function() return Config.pfHideActors end, function(v) Config.pfHideActors = v; Perf.apply() end, { pageId = "debug", cardTitle = "Performance Booster" })
+addToggle(dFps, "Hide BSS UI", function() return Config.pfHideGameUI end, function(v) Config.pfHideGameUI = v; Perf.apply() end, { pageId = "debug", cardTitle = "Performance Booster" })
+addToggle(dFps, "Anti Lag", function() return Config.pfLowGfx end, function(v) Config.pfLowGfx = v; Perf.apply() end, { pageId = "debug", cardTitle = "Performance Booster" })
 
 local dTools = select(2, makeCard(dbgR, "Tools", false, 1))
 addToggle(dTools, "Verbose logging", function() return Config.verboseLogging end, function(v) Config.verboseLogging = v end, { pageId = "debug", cardTitle = "Tools" })
