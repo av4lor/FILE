@@ -3753,7 +3753,7 @@ function Actions.farmSprout(sprout, kind, gen)
 		active = { object = sprout, kind = kind, started = os.clock() }
 		Runtime.activeSprout = active
 	end
-	local part = sprout:IsA("BasePart") and sprout or sprout:FindFirstChildWhichIsA("BasePart")
+	local part = sprout:IsA("BasePart") and sprout or sprout:FindFirstChildWhichIsA("BasePart", true)
 	if not part then
 		return false
 	end
@@ -3764,14 +3764,42 @@ function Actions.farmSprout(sprout, kind, gen)
 		return false
 	end
 	local started = os.clock()
-	while Mover.isValid(gen) and sprout.Parent and os.clock() - started < 300 and os.clock() - active.started < Actions.SPROUT_GIVE_UP_SECONDS do
+	while Mover.isValid(gen) and sprout.Parent and part.Parent and os.clock() - started < 300 and os.clock() - active.started < Actions.SPROUT_GIVE_UP_SECONDS do
 		if Config.autoConvert and Game.bagRatio() >= 0.95 then
 			break
 		end
 		Stats.currentTask = "Sprouts"
-		Mover.moveTo(part.Position + Vector3.new(0, 3, 0), gen, true)
+		local field = Actions.planterField(part.Position, false)
+		local targetChanged = not active.standPosition or not active.targetPosition or (part.Position - active.targetPosition).Magnitude > 12
+		if targetChanged then
+			local stand
+			if field then
+				local away = Vector3.new(part.Position.X - field.Position.X, 0, part.Position.Z - field.Position.Z)
+				if away.Magnitude < 0.1 then
+					away = Vector3.new(1, 0, 0)
+				else
+					away = away.Unit
+				end
+				local candidate = part.Position + away * 7
+				local localPos = field.CFrame:PointToObjectSpace(candidate)
+				local halfX = math.max(1, field.Size.X * 0.5 - 4)
+				local halfZ = math.max(1, field.Size.Z * 0.5 - 4)
+				local clamped = field.CFrame:PointToWorldSpace(Vector3.new(math.clamp(localPos.X, -halfX, halfX), 0, math.clamp(localPos.Z, -halfZ, halfZ)))
+				stand = Vector3.new(clamped.X, field.Position.Y + 3, clamped.Z)
+			else
+				stand = part.Position + Vector3.new(7, 1.5, 0)
+			end
+			active.standPosition = stand
+			active.targetPosition = part.Position
+		end
+		local _, _, root = Game.character()
+		if not root or (field and not Game.inField(root.Position, field)) or (root.Position - active.standPosition).Magnitude > 18 then
+			if not Mover.moveTo(active.standPosition, gen, true) and not Mover.isValid(gen) then
+				return false
+			end
+		end
 		Actions.dig()
-		Services.RunService.Heartbeat:Wait()
+		task.wait(0.12)
 	end
 	if not Mover.isValid(gen) then
 		return false
@@ -4054,51 +4082,78 @@ function Actions.nectarHours()
 	local result = {}
 	local gui = LocalPlayer:FindFirstChild("PlayerGui")
 	local screen = gui and gui:FindFirstChild("ScreenGui")
-	for _, object in ipairs(screen and screen:GetDescendants() or {}) do
+	if not screen then
+		return result, false
+	end
+	local detected = 0
+	for _, object in ipairs(screen:GetDescendants()) do
 		if object.Name == "BG" then
 			local icon, bar = object:FindFirstChild("Icon"), object:FindFirstChild("Bar")
 			if icon and icon:IsA("ImageLabel") and bar and bar:IsA("GuiObject") then
 				local nectar = Actions.NectarIcons[icon.Image:match("%d+") or ""]
 				if nectar then
 					result[nectar] = math.clamp(bar.Size.Y.Scale * 24, 0, 24)
+					detected = detected + 1
 				end
 			end
 		end
 	end
-	return result
+	return result, detected > 0
 end
 
 function Actions.ownedPlanters()
 	local module = Actions.localPlanterModule()
 	local getter = module and module.CheckForNearbyHarvestablePlanters
-	if not getter then
+	local loader = module and module.LoadPlanter
+	if not getter and not loader then
 		return {}, false
 	end
-	local ok, planters = pcall(function()
-		if debug.getupvalues then
-			for _, value in pairs(debug.getupvalues(getter)) do
-				if type(value) == "table" then
-					return value
+	local candidates = {}
+	local function collectTables(fn)
+		if type(fn) ~= "function" or type(debug) ~= "table" then
+			return
+		end
+		if type(debug.getupvalues) == "function" then
+			local ok, values = pcall(debug.getupvalues, fn)
+			if ok and type(values) == "table" then
+				for _, value in pairs(values) do
+					if type(value) == "table" then
+						table.insert(candidates, value)
+					end
 				end
 			end
-		elseif debug.getupvalue then
-			local value, second = debug.getupvalue(getter, 1)
-			return type(value) == "table" and value or second
+		elseif type(debug.getupvalue) == "function" then
+			for index = 1, 64 do
+				local ok, name, value = pcall(debug.getupvalue, fn, index)
+				if not ok or name == nil then
+					break
+				end
+				if type(value) == "table" then
+					table.insert(candidates, value)
+				end
+			end
 		end
-		return nil
-	end)
-	if not ok or type(planters) ~= "table" then
+	end
+	collectTables(getter)
+	collectTables(loader)
+	local bestTable, bestScore = nil, 0
+	for _, candidate in ipairs(candidates) do
+		local score = 0
+		for _, planter in pairs(candidate) do
+			if type(planter) == "table" and planter.ActorID and typeof(planter.Pos) == "Vector3" and planter.IsMine ~= nil then
+				score = score + 1
+			end
+		end
+		if score > bestScore then
+			bestTable, bestScore = candidate, score
+		end
+	end
+	if not bestTable then
 		return {}, false
 	end
 	local owned = {}
-	for _, planter in pairs(planters) do
-		if
-			type(planter) == "table"
-			and planter.IsMine
-			and planter.Active ~= false
-			and planter.ActorID
-			and typeof(planter.Pos) == "Vector3"
-		then
+	for _, planter in pairs(bestTable) do
+		if type(planter) == "table" and planter.IsMine == true and planter.Active ~= false and planter.ActorID and typeof(planter.Pos) == "Vector3" then
 			table.insert(owned, planter)
 		end
 	end
@@ -5072,7 +5127,12 @@ local function questGiverPriority(name)
 	return math.clamp(tonumber(map[name]) or 5, 1, 10)
 end
 
-function Actions.pickBestQuestTask()
+function Actions.pickBestQuestTask(forceRefresh)
+	local now = os.clock()
+	local cached = Runtime.questTaskCache
+	if not forceRefresh and cached and now - cached.at < 0.75 then
+		return cached.best, cached.quests
+	end
 	local quests = Actions.readActiveQuests()
 	local best = nil
 	local bestPrio = -1
@@ -5093,6 +5153,7 @@ function Actions.pickBestQuestTask()
 			end
 		end
 	end
+	Runtime.questTaskCache = { at = now, best = best, quests = quests }
 	return best, quests
 end
 
@@ -5214,7 +5275,7 @@ Tasks["Puffshrooms"] = {
 		if not p then
 			return false
 		end
-		local part = p:IsA("BasePart") and p or p:FindFirstChildWhichIsA("BasePart")
+		local part = p:IsA("BasePart") and p or p:FindFirstChildWhichIsA("BasePart", true)
 		if not part then
 			return false
 		end
@@ -5226,11 +5287,9 @@ Tasks["Puffshrooms"] = {
 		end
 		pcall(function()
 			local _, humP, rootP = Game.character()
-			if humP and rootP then
-				rootP.CFrame = CFrame.new(part.Position + Vector3.new(0, 2.5, 0))
-				task.wait(0.1)
+			if humP and rootP and Game.inField(rootP.Position, Game.fieldPart(Game.activeFieldName())) then
 				Game.fireRemote("PlayerActivesCommand", { Name = "Sprinkler Builder" })
-				Logger.info("[Puffshroom] Placed sprinkler on puffshroom")
+				Logger.info("[Puffshroom] Requested sprinkler placement from the field")
 			end
 		end)
 		local deadline = os.clock() + 25
@@ -5258,9 +5317,16 @@ Tasks["Puffshrooms"] = {
 					end
 				end
 				if bestTok then
-					Mover.moveTo(bestTok.Position + Vector3.new(0, 1.5, 0), gen, false)
-					Stats.tokensCollected = Stats.tokensCollected + 1
-					picked = true
+					local tokenRef = bestTok
+					Mover.moveTo(tokenRef.Position + Vector3.new(0, 1.5, 0), gen, false)
+					if not Mover.isValid(gen) then
+						break
+					end
+					task.wait(0.12)
+					if not tokenRef.Parent then
+						Stats.tokensCollected = Stats.tokensCollected + 1
+						picked = true
+					end
 				end
 			end
 			if not picked and root then
@@ -5653,28 +5719,44 @@ function Coordinator.step(gen)
 	if Config.autoHatchEggs then
 		Actions.hatchEggs(gen)
 	end
+	Runtime.taskReadyCache = Runtime.taskReadyCache or {}
 	for _, taskName in ipairs(Config.taskPriorities) do
 		local t = Tasks[taskName]
-		if t and t.ready() then
-			Runtime.lastLoggedState = "task:" .. taskName
-			Stats.tasksStarted = Stats.tasksStarted + 1
-			Logger.task("[Start] " .. taskName)
-			local taskT0 = tick()
-			local ok, res = pcall(t.run, gen)
-			local taskDt = tick() - taskT0
-			if taskDt > 1 then
-				Logger.warn(string.format("[Slow] %s took %.1fs", taskName, taskDt))
+		if t then
+			local now = os.clock()
+			local ttl = taskName == "Quests" and 2.5 or taskName == "Planters" and 1 or 0.45
+			local cached = Runtime.taskReadyCache[taskName]
+			if not cached or now - cached.at >= ttl then
+				local readyOk, readyValue = pcall(t.ready)
+				cached = { at = now, ready = readyOk and readyValue == true }
+				Runtime.taskReadyCache[taskName] = cached
+				if not readyOk and (not Runtime.taskReadyErrorAt or now - Runtime.taskReadyErrorAt >= 10) then
+					Runtime.taskReadyErrorAt = now
+					Logger.warn("[Ready] " .. taskName .. ": " .. tostring(readyValue))
+				end
 			end
-			if not ok then
-				Stats.tasksErrored = Stats.tasksErrored + 1
-				Logger.err("[Error] " .. taskName .. ": " .. tostring(res))
-			elseif res == false then
-				Logger.warn("[Skipped] " .. taskName)
-			else
-				Stats.tasksDone = Stats.tasksDone + 1
-				Logger.info("[Done] " .. taskName)
+			if cached.ready then
+				Runtime.lastLoggedState = "task:" .. taskName
+				Stats.tasksStarted = Stats.tasksStarted + 1
+				Logger.task("[Start] " .. taskName)
+				local taskT0 = tick()
+				local ok, res = pcall(t.run, gen)
+				local taskDt = tick() - taskT0
+				Runtime.taskReadyCache[taskName] = nil
+				if taskDt > 1 then
+					Logger.warn(string.format("[Slow] %s took %.1fs", taskName, taskDt))
+				end
+				if not ok then
+					Stats.tasksErrored = Stats.tasksErrored + 1
+					Logger.err("[Error] " .. taskName .. ": " .. tostring(res))
+				elseif res == false then
+					Logger.warn("[Skipped] " .. taskName)
+				else
+					Stats.tasksDone = Stats.tasksDone + 1
+					Logger.info("[Done] " .. taskName)
+				end
+				return
 			end
-			return
 		end
 	end
 	if Config.autoDodgeMobs and Actions.dodgeMobs(gen) then
@@ -7266,7 +7348,6 @@ end
 
 local CW = 176
 
--- STATUS card
 StatusWidget = mkCard(UDim2.new(1, -CW - 12, 0, 70), CW, 102)
 SWDotHalo, UI.SWDot = cDot(StatusWidget, 18, 19)
 SWState = cLabel(StatusWidget, 30, 11, 78, "Farming", 11, false)
@@ -7296,7 +7377,6 @@ SWSessH = cLabel(StatusWidget, 12, 85, 76, "0", 12, true)
 cLabel(StatusWidget, CW / 2 + 4, 74, 70, "Uptime", 9, false)
 SWUptime = cLabel(StatusWidget, CW / 2 + 4, 85, 76, "00:00:00", 12, true)
 
--- MONITOR card
 FPSWidget = mkCard(UDim2.new(1, -CW - 12, 0, 184), CW, 118)
 FWDotHalo, UI.FWDot = cDot(FPSWidget, 18, 19)
 bindTheme(cLabel(FPSWidget, 30, 11, 70, "FPS monitor", 11, false), "TextColor3", "tx")
@@ -7367,6 +7447,9 @@ end
 
 function setRunning(v)
 	Config.running = v
+	if Runtime.taskReadyCache then
+		table.clear(Runtime.taskReadyCache)
+	end
 	saveConfig()
 	StopAllBtn.Text = v and "Stop all" or "Start all"
 	UI.SWBtn.Text = v and "Stop" or "Resume"
@@ -7386,7 +7469,6 @@ function setRunning(v)
 	end
 end
 
--- ===== dashboard + webhook (top level: runs from launch, not only after Stop) =====
 local function httpRequest(opts)
 	local fn = (type(syn) == "table" and syn.request) or (type(http) == "table" and http.request) or http_request or request or (type(fluxus) == "table" and fluxus.request)
 	if type(fn) ~= "function" then
@@ -7416,7 +7498,7 @@ local function scanHiveSlots()
 	local hiveModel = hiveRef and hiveRef.Value
 	local cells = hiveModel and hiveModel:FindFirstChild("Cells")
 	if not cells then
-		return slots
+		return slots, false
 	end
 	for _, cell in ipairs(cells:GetChildren()) do
 		local x = cell:FindFirstChild("CellX")
@@ -7427,34 +7509,47 @@ local function scanHiveSlots()
 				x = tonumber(x.Value) or 0,
 				y = tonumber(y.Value) or 0,
 				beeType = tostring(bt.Value),
+				bee = tostring(bt.Value),
+				name = tostring(bt.Value),
+				cell = tostring(cell.Name),
 				level = tonumber((cell:FindFirstChild("Level") and cell.Level.Value) or cell:GetAttribute("Level") or 1) or 1,
 				gifted = (cell:FindFirstChild("Gifted") and cell.Gifted.Value == true) or cell:GetAttribute("Gifted") == true,
 				mutation = tostring((cell:FindFirstChild("Mutation") and cell.Mutation.Value) or cell:GetAttribute("Mutation") or ""),
 			})
 		end
 	end
-	return slots
+	return slots, true
 end
 
 local function scanPlantersState()
 	local out = {}
-	local ok, owned = pcall(Actions.ownedPlanters)
-	if not ok or type(owned) ~= "table" then
-		return out
+	local ok, owned, supported = pcall(Actions.ownedPlanters)
+	if not ok or supported ~= true or type(owned) ~= "table" then
+		return out, false
 	end
 	for _, p in ipairs(owned) do
 		local fld = Actions.planterField(p.Pos, true)
+		local growth = math.clamp((tonumber(p.GrowthPercent) or 0) * 100, 0, 100)
+		local smoking = Actions.planterSmoking(p)
+		local active = p.Active ~= false
+		local status = not active and "Inactive" or growth >= 100 and "Ready" or smoking and "Puffshroom" or "Growing"
 		table.insert(out, {
 			id = tostring(p.ActorID or ""),
 			name = Actions.planterName(p),
+			planter = Actions.planterName(p),
 			type = tostring(p.Type or ""),
 			field = fld and fld.Name or "Unknown",
-			growthPct = math.clamp((tonumber(p.GrowthPercent) or 0) * 100, 0, 100),
-			smoking = Actions.planterSmoking(p),
-			active = p.Active ~= false,
+			pct = growth,
+			growthPct = growth,
+			smoking = smoking,
+			active = active,
+			status = status,
+			x = p.Pos.X,
+			y = p.Pos.Y,
+			z = p.Pos.Z,
 		})
 	end
-	return out
+	return out, true
 end
 
 
@@ -7469,6 +7564,27 @@ local function syncDashboard()
 	end
 	local hph = Stats.honeyPerHour or 0
 	local cap = Stats.maxCapacity or 0
+	local nectarNames = {
+		comforting = "Comforting",
+		invigorating = "Invigorating",
+		motivating = "Motivating",
+		refreshing = "Refreshing",
+		satisfying = "Satisfying",
+	}
+	local nectarData = {}
+	local nectarOk, nectarHours, nectarAvailable = pcall(Actions.nectarHours)
+	if nectarOk and nectarAvailable and type(nectarHours) == "table" then
+		for internalName, displayName in pairs(nectarNames) do
+			local hours = math.clamp(tonumber(nectarHours[internalName]) or 0, 0, 24)
+			nectarData[displayName] = {
+				hours = hours,
+				seconds = hours * 3600,
+				pct = hours / 24 * 100,
+			}
+		end
+	end
+	local hiveSlots, hiveAvailable = scanHiveSlots()
+	local planterSlots, plantersAvailable = scanPlantersState()
 	local body = Services.HttpService:JSONEncode({
 		key = key,
 		username = LocalPlayer.Name,
@@ -7503,9 +7619,12 @@ local function syncDashboard()
 		plantersHarvested = Stats.plantersHarvested or 0,
 		sproutsDone = Stats.sproutsDone or 0,
 		running = Config.running == true,
-		hive = scanHiveSlots(),
-		nectars = (pcall(Actions.nectarHours) and Actions.nectarHours()) or {},
-		planters = scanPlantersState(),
+		hive = hiveSlots,
+		hiveAvailable = hiveAvailable,
+		nectars = nectarData,
+		nectarsAvailable = nectarOk and nectarAvailable or false,
+		planters = planterSlots,
+		plantersAvailable = plantersAvailable,
 		logs = Logger.entries,
 		history = { honeyPerSec = UI.dashHist.hps, backpack = UI.dashHist.bp },
 		theme = {
@@ -7544,15 +7663,98 @@ local function sendWebhook(isTest)
 		return false
 	end
 	local fields = {}
+	local function addField(name, value, inline)
+		value = tostring(value or "Unknown")
+		if #value > 1000 then
+			value = value:sub(1, 997) .. "..."
+		end
+		fields[#fields + 1] = { name = name, value = value, inline = inline == true }
+	end
 	if Config.whShowHoney ~= false then
-		table.insert(fields, { name = "Honey / hour", value = Utils.fmtHoney(Stats.honeyPerHour or 0), inline = true })
-		table.insert(fields, { name = "Session honey", value = Utils.fmtHoney(Stats.sessionHoney or 0), inline = true })
+		addField("Honey / hour", Utils.fmtHoney(Stats.honeyPerHour or 0), true)
+		addField("Session honey", Utils.fmtHoney(Stats.sessionHoney or 0), true)
 	end
 	if Config.whShowUptime ~= false then
-		table.insert(fields, { name = "Uptime", value = Utils.fmtTime(Stats.uptime()), inline = true })
+		addField("Uptime", Utils.fmtTime(Stats.uptime()), true)
 	end
-	table.insert(fields, { name = "Pollen", value = Utils.fmtHoney(Stats.currentPollen or 0) .. " / " .. Utils.fmtHoney(Stats.maxCapacity or 0), inline = true })
-	table.insert(fields, { name = "Task", value = tostring(Stats.currentTask or "?") .. " @ " .. tostring(Stats.currentField or "?"), inline = true })
+	addField("Pollen", Utils.fmtHoney(Stats.currentPollen or 0) .. " / " .. Utils.fmtHoney(Stats.maxCapacity or 0), true)
+	addField("Task", tostring(Stats.currentTask or "?") .. " @ " .. tostring(Stats.currentField or "?"), true)
+	if Config.whShowItems ~= false then
+		addField("Session items", string.format("Tokens collected: %d\nSprouts completed: %d\nPlanters harvested: %d", Stats.tokensCollected or 0, Stats.sproutsDone or 0, Stats.plantersHarvested or 0), false)
+	end
+	if Config.whShowBalloon ~= false then
+		local balloonOk, balloon, balloonRoot = pcall(Actions.findOwnHiveBalloon)
+		if balloonOk and balloon then
+			addField("Hive balloon", Utils.fmtHoney(Actions.readBalloonPollen(balloon)), true)
+		else
+			addField("Hive balloon", "No active owned hive balloon detected", true)
+		end
+	end
+	if Config.whShowNectars ~= false then
+		local nectarOk, nectarHours, detected = pcall(Actions.nectarHours)
+		if nectarOk and detected and type(nectarHours) == "table" then
+			local names = { "comforting", "invigorating", "motivating", "refreshing", "satisfying" }
+			local lines = {}
+			for _, name in ipairs(names) do
+				local hours = tonumber(nectarHours[name])
+				if hours then
+					lines[#lines + 1] = name:sub(1, 1):upper() .. name:sub(2) .. ": " .. string.format("%.1fh", math.clamp(hours, 0, 24))
+				end
+			end
+			addField("Nectar remaining", #lines > 0 and table.concat(lines, "\n") or "Nectar UI detected; no values available", false)
+		else
+			addField("Nectar remaining", "Nectar UI unavailable", false)
+		end
+	end
+	if Config.whShowPlanters ~= false then
+		local planterOk, planters, supported = pcall(Actions.ownedPlanters)
+		if planterOk and supported and type(planters) == "table" then
+			local lines = {}
+			for _, planter in ipairs(planters) do
+				local field = Actions.planterField(planter.Pos, true)
+				local growth = math.clamp((tonumber(planter.GrowthPercent) or 0) * 100, 0, 100)
+				lines[#lines + 1] = string.format("%s — %s — %.0f%%", Actions.planterName(planter), field and field.Name or "Unknown field", growth)
+			end
+			addField("Owned planters", #lines > 0 and table.concat(lines, "\n") or "No active owned planters detected", false)
+		else
+			addField("Owned planters", "Planter data unavailable in this executor", false)
+		end
+	end
+	if Config.whShowConsole == true then
+		local lines = {}
+		for i = math.max(1, #(Logger.entries or {}) - 5), #(Logger.entries or {}) do
+			local entry = Logger.entries[i]
+			if type(entry) == "table" then
+				lines[#lines + 1] = tostring(entry.text or entry.message or entry.msg or "")
+			else
+				lines[#lines + 1] = tostring(entry)
+			end
+		end
+		addField("Recent console", #lines > 0 and table.concat(lines, "\n") or "No recent log entries", false)
+	end
+	if Config.whShowGraphs == true then
+		local function trend(values)
+			local chars = { "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█" }
+			if type(values) ~= "table" or #values == 0 then
+				return "No samples collected"
+			end
+			local first = math.max(1, #values - 23)
+			local minimum, maximum = math.huge, -math.huge
+			for i = first, #values do
+				local n = tonumber(values[i]) or 0
+				minimum, maximum = math.min(minimum, n), math.max(maximum, n)
+			end
+			local out = {}
+			for i = first, #values do
+				local n = tonumber(values[i]) or 0
+				local ratio = maximum > minimum and (n - minimum) / (maximum - minimum) or 0.5
+				out[#out + 1] = chars[math.clamp(math.floor(ratio * 7) + 1, 1, 8)]
+			end
+			return table.concat(out)
+		end
+		addField("Honey / sec trend", trend(UI.dashHist and UI.dashHist.hps), true)
+		addField("Backpack trend", trend(UI.dashHist and UI.dashHist.bp), true)
+	end
 	local body = Services.HttpService:JSONEncode({
 		username = "VYTRIX",
 		embeds = { {
@@ -9484,7 +9686,6 @@ playBootIntro = function()
 	local gen = UI.bootGen
 	local function alive() return gen == UI.bootGen and UI.BootOverlay and UI.BootOverlay.Parent end
 
-	-- one-time extras: wordmark clip, ring, glowing bar head, sparkle layer
 	if not UI.BootClip then
 		UI.BootClip = Utils.new("Frame", {
 			AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0.5, -22, 0.5, 0), Size = UDim2.fromOffset(0, 40),
@@ -9513,7 +9714,6 @@ playBootIntro = function()
 	end
 	UI.BootBarBg.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
 
-	-- reset to the opening state
 	UI.BootOverlay.Visible = true
 	UI.BootOverlay.BackgroundColor3 = Color3.fromRGB(6, 8, 20)
 	UI.BootOverlay.BackgroundTransparency = 1
@@ -9537,7 +9737,6 @@ playBootIntro = function()
 	UI.BootText.Text = "Loading"
 	for _, c in ipairs(UI.BootSparks:GetChildren()) do c:Destroy() end
 
-	-- screen dim + blur
 	local blur = game:GetService("Lighting"):FindFirstChild("VYTRIX_BootBlur") or Instance.new("BlurEffect")
 	blur.Name = "VYTRIX_BootBlur"
 	blur.Size = 0
@@ -9545,7 +9744,6 @@ playBootIntro = function()
 	tw(UI.BootOverlay, 0.8, { BackgroundTransparency = 0.42 }, Enum.EasingStyle.Quad)
 	tw(blur, 0.9, { Size = 16 }, Enum.EasingStyle.Quad)
 
-	-- star pops in with a spin and a thin ring
 	task.delay(0.55, function()
 		if not alive() then return end
 		tw(UI.BootLogoScale, 0.65, { Scale = 1 }, Enum.EasingStyle.Back)
@@ -9555,7 +9753,6 @@ playBootIntro = function()
 		tw(UI.BootRingStroke, 1.1, { Transparency = 1 }, Enum.EasingStyle.Sine)
 	end)
 
-	-- sparkles
 	local function sparkle(x, y, size, delay, dur)
 		local h = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, x, 0.5, y), Size = UDim2.fromOffset(size, size), BackgroundTransparency = 1, ZIndex = 204 }, UI.BootSparks)
 		local sc = Utils.new("UIScale", { Scale = 0 }, h)
@@ -9574,14 +9771,12 @@ playBootIntro = function()
 		sparkle(p[1], p[2], p[3], 1.2 + i * 0.12, 0.7 + (i % 3) * 0.25)
 	end
 
-	-- wordmark wipes out while the star slides left
 	task.delay(1.25, function()
 		if not alive() then return end
 		tw(UI.BootLogo, 0.8, { Position = UDim2.new(0.5, -74, 0.5, 0) })
 		tw(UI.BootClip, 0.85, { Size = UDim2.fromOffset(148, 40), Position = UDim2.new(0.5, -48, 0.5, 0) })
 	end)
 
-	-- progress line with a glowing head, then "Ready"
 	task.delay(1.9, function()
 		if not alive() then return end
 		tw(UI.BootBarBg, 0.35, { BackgroundTransparency = 0.82 }, Enum.EasingStyle.Quad)
@@ -9596,7 +9791,6 @@ playBootIntro = function()
 		if alive() then UI.BootText.Text = "Ready" end
 	end)
 
-	-- hand off to the main window
 	task.delay(3.7, function()
 		if not alive() then return end
 		tw(UI.BootBarBg, 0.3, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quad)
