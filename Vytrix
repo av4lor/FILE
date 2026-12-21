@@ -508,31 +508,6 @@ local DefaultConfig = {
 		refreshingmin = 16,
 		invigoratingmin = 16,
 	},
-	pl = {
-		preset = "Custom",
-		allowed = {},
-		fieldsoff = {},
-		ignoresmoking = false,
-		harvestpct = false,
-		harvestat = 100,
-		harvesttime = true,
-		timetoharvest = 2,
-		comforting = true,
-		motivating = true,
-		satisfying = true,
-		refreshing = false,
-		invigorating = false,
-		comfortingp = 1,
-		motivatingp = 2,
-		satisfyingp = 3,
-		refreshingp = 4,
-		invigoratingp = 5,
-		comfortingmin = 16,
-		motivatingmin = 16,
-		satisfyingmin = 16,
-		refreshingmin = 16,
-		invigoratingmin = 16,
-	},
 	nectarSatisfying = true,
 	nectarMotivating = true,
 	nectarInvigorating = false,
@@ -564,7 +539,6 @@ local DefaultConfig = {
 	puffBlessingMinutes = 15,
 	windRequireBooster = false,
 	hatchEventBees = false,
-	menuScale = 1.0,
 	selectedHiveSlots = {},
 	autoBlender = true,
 	blenderSpend = false,
@@ -1241,7 +1215,7 @@ end
 local Actions = {}
 
 function Actions.dig()
-	if not true then
+	if not Config.autoDig then
 		return
 	end
 	local now = os.clock()
@@ -1313,7 +1287,7 @@ function Actions.getSprinklerCount()
 end
 
 function Actions.placeSprinkler(fieldPart, gen)
-	if not true or not fieldPart then
+	if not Config.autoSprinkler or not fieldPart then
 		return
 	end
 	local now = os.clock()
@@ -5763,7 +5737,7 @@ function Coordinator.startLoop()
 	local gen = Runtime.generation
 	task.spawn(function()
 		while Runtime.alive and gen == Runtime.generation do
-			if Config.running and true then
+			if Config.running and Config.autoDig then
 				if Stats.currentTask == "Farming" or Stats.currentTask == "Combat" or Stats.currentTask == "Puffshrooms" or Stats.currentTask == "Sprouts" or Stats.currentTask == "Stick Bug" then
 					pcall(Actions.dig)
 				end
@@ -7406,8 +7380,9 @@ function setRunning(v)
 		Mover.cancel()
 		Runtime.generation = Runtime.generation + 1
 		local oldPlat = workspace:FindFirstChild("VYTRIX_AvoidPlatform")
-if oldPlat then pcall(function() oldPlat:Destroy() end) end
-Coordinator.startLoop()
+		if oldPlat then pcall(function() oldPlat:Destroy() end) end
+	else
+		Coordinator.startLoop()
 	end
 end
 
@@ -7433,6 +7408,55 @@ local function dashboardBase()
 end
 
 UI.dashHist = UI.dashHist or { hps = {}, bp = {} }
+
+local function scanHiveSlots()
+	local slots = {}
+	local owned = Game.ownHive()
+	local hiveRef = owned and owned:FindFirstChild("Hive")
+	local hiveModel = hiveRef and hiveRef.Value
+	local cells = hiveModel and hiveModel:FindFirstChild("Cells")
+	if not cells then
+		return slots
+	end
+	for _, cell in ipairs(cells:GetChildren()) do
+		local x = cell:FindFirstChild("CellX")
+		local y = cell:FindFirstChild("CellY")
+		local bt = cell:FindFirstChild("CellType")
+		if x and y and bt and tostring(bt.Value) ~= "Empty" then
+			table.insert(slots, {
+				x = tonumber(x.Value) or 0,
+				y = tonumber(y.Value) or 0,
+				beeType = tostring(bt.Value),
+				level = tonumber((cell:FindFirstChild("Level") and cell.Level.Value) or cell:GetAttribute("Level") or 1) or 1,
+				gifted = (cell:FindFirstChild("Gifted") and cell.Gifted.Value == true) or cell:GetAttribute("Gifted") == true,
+				mutation = tostring((cell:FindFirstChild("Mutation") and cell.Mutation.Value) or cell:GetAttribute("Mutation") or ""),
+			})
+		end
+	end
+	return slots
+end
+
+local function scanPlantersState()
+	local out = {}
+	local ok, owned = pcall(Actions.ownedPlanters)
+	if not ok or type(owned) ~= "table" then
+		return out
+	end
+	for _, p in ipairs(owned) do
+		local fld = Actions.planterField(p.Pos, true)
+		table.insert(out, {
+			id = tostring(p.ActorID or ""),
+			name = Actions.planterName(p),
+			type = tostring(p.Type or ""),
+			field = fld and fld.Name or "Unknown",
+			growthPct = math.clamp((tonumber(p.GrowthPercent) or 0) * 100, 0, 100),
+			smoking = Actions.planterSmoking(p),
+			active = p.Active ~= false,
+		})
+	end
+	return out
+end
+
 
 local function syncDashboard()
 	local key = tostring(Config.dashboardKey or ""):gsub("%s+", "")
@@ -7479,6 +7503,10 @@ local function syncDashboard()
 		plantersHarvested = Stats.plantersHarvested or 0,
 		sproutsDone = Stats.sproutsDone or 0,
 		running = Config.running == true,
+		hive = scanHiveSlots(),
+		nectars = (pcall(Actions.nectarHours) and Actions.nectarHours()) or {},
+		planters = scanPlantersState(),
+		logs = Logger.entries,
 		history = { honeyPerSec = UI.dashHist.hps, backpack = UI.dashHist.bp },
 		theme = {
 			am = tostring(UI.theme.am), am2 = tostring(UI.theme.am2), bg0 = tostring(UI.theme.bg0),
@@ -7554,7 +7582,7 @@ UI.webhookNow = sendWebhook
 task.spawn(function()
 	local n = 0
 	task.wait(3)
-	while true do
+	while Runtime.alive do
 		local hph = Stats.honeyPerHour or 0
 		table.insert(UI.dashHist.hps, hph / 3600)
 		local cap = Stats.maxCapacity or 0
@@ -7574,7 +7602,7 @@ end)
 
 task.spawn(function()
 	local last = os.clock()
-	while true do
+	while Runtime.alive do
 		task.wait(5)
 		local mins = math.max(1, tonumber(Config.webhookIntervalMin) or 15)
 		if Config.webhookEnabled and os.clock() - last >= mins * 60 then
