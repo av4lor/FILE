@@ -615,6 +615,7 @@ local DefaultConfig = {
 	whShowConsole = false,
 	whShowGraphs = true,
 	dashboardKey = "",
+	dashboardUrl = "https://vytrix-dashboard-wvse.onrender.com",
 }
 
 local Config = Utils.copy(DefaultConfig)
@@ -1148,6 +1149,49 @@ function Mover.tweenTo(targetPos, gen, speed, interruptFn)
 	return arrived
 end
 
+function Mover.defaultInterrupt()
+	if Config.interruptForLoot == false then
+		return false
+	end
+	local now = os.clock()
+	if Runtime.lootCheckAt and now - Runtime.lootCheckAt < 0.25 then
+		return Runtime.lootNearby or false
+	end
+	Runtime.lootCheckAt = now
+	Runtime.lootNearby = false
+	local _, _, root = Game.character()
+	local cols = workspace:FindFirstChild("Collectibles")
+	if root and cols then
+		for _, c in ipairs(cols:GetChildren()) do
+			if c:IsA("BasePart") and (c.Position - root.Position).Magnitude <= 10 then
+				Runtime.lootNearby = true
+				break
+			end
+		end
+	end
+	return Runtime.lootNearby
+end
+
+function Mover.randomPath(fromPos, toPos)
+	local flat = Vector3.new(toPos.X - fromPos.X, 0, toPos.Z - fromPos.Z)
+	local len = flat.Magnitude
+	if len < 10 then
+		return { toPos }
+	end
+	local dir = flat.Unit
+	local perp = Vector3.new(-dir.Z, 0, dir.X)
+	local n = math.clamp(math.floor(len / 14), 1, 6)
+	local maxSide = math.min(8, len * 0.18)
+	local out = {}
+	for i = 1, n - 1 do
+		local base = fromPos:Lerp(toPos, i / n)
+		local side = (math.random() * 2 - 1) * maxSide
+		table.insert(out, base + perp * side + Vector3.new(0, math.random() * 1.5, 0))
+	end
+	table.insert(out, toPos)
+	return out
+end
+
 function Mover.moveTo(targetPos, gen, useTween, interruptFn)
 	local _, hum, root = Game.character()
 	if not hum or not root then
@@ -1161,38 +1205,33 @@ function Mover.moveTo(targetPos, gen, useTween, interruptFn)
 		return Mover.tweenTo(targetPos, gen, nil, interruptFn)
 	end
 	Mover.updatePathVisual(root.Position, targetPos)
-	local t0 = os.clock()
-	local lastPos = root.Position
-	local stuckTime = 0
-	hum:MoveTo(targetPos)
-	while os.clock() - t0 < 8 do
-		if not Mover.isValid(gen) or (interruptFn and interruptFn()) then
-			return false
-		end
-		local _, h, r = Game.character()
-		if not h or not r then
-			return false
-		end
-		if (r.Position - targetPos).Magnitude < 6 then
+	local function interrupted()
+		if Runtime.cancelRequested then
 			return true
 		end
-		local moved = (r.Position - lastPos).Magnitude
-		if moved < 0.8 then
-			stuckTime = stuckTime + 0.15
-			if stuckTime >= 0.6 then
-				h.Jump = true
-			end
-			if stuckTime >= 1.5 then
-				return Mover.tweenTo(targetPos, gen, 75, interruptFn)
-			end
-		else
-			stuckTime = 0
-			lastPos = r.Position
+		if interruptFn and interruptFn() then
+			return true
 		end
-		h:MoveTo(targetPos)
-		task.wait(0.15)
+		return Mover.defaultInterrupt()
 	end
-	return Mover.tweenTo(targetPos, gen, 75, interruptFn)
+	local legs = Mover.randomPath(root.Position, targetPos)
+	local baseSpeed = math.clamp(tonumber(Config.tweenSpeed) or 6, 1, 12) * 10
+	for i, leg in ipairs(legs) do
+		if not Mover.isValid(gen) or interrupted() then
+			return false
+		end
+		local speed = baseSpeed * (0.8 + math.random() * 0.4)
+		if not Mover.tweenTo(leg, gen, speed, interrupted) then
+			if interrupted() or not Mover.isValid(gen) then
+				return false
+			end
+		end
+		if i < #legs then
+			task.wait(0.05 + math.random() * 0.2)
+		end
+	end
+	local _, _, rootNow = Game.character()
+	return rootNow ~= nil and (rootNow.Position - targetPos).Magnitude <= 6
 end
 
 local Actions = {}
@@ -1277,39 +1316,35 @@ function Actions.placeSprinkler(fieldPart, gen)
 	if Runtime.lastSprinklerField == fieldPart.Name and now - Runtime.lastSprinklerAt < 45 then
 		return
 	end
-	local baseOffset = Vector3.new(0, 3, 0)
-	if Config.sprinklerPosition == "Edge" then
-		baseOffset = Vector3.new(fieldPart.Size.X * 0.35, 3, 0)
-	elseif Config.sprinklerPosition == "Corner" then
-		baseOffset = Vector3.new(fieldPart.Size.X * 0.32, 3, fieldPart.Size.Z * 0.32)
-	end
-	local center = fieldPart.Position + baseOffset
 	local count, sprName = Actions.getSprinklerCount()
-	local spots = { center }
-	local ringRad = math.max(8, 5 / (2 * math.sin(math.pi / math.max(2, count - 1))))
-	for i = 2, count do
-		local ang = (i - 2) * (math.pi * 2) / math.max(1, count - 1)
-		local cand = center + Vector3.new(math.cos(ang) * ringRad, 0, math.sin(ang) * ringRad)
-		local okGap = true
-		for _, prev in ipairs(spots) do
-			if (cand - prev).Magnitude < 5 then
-				okGap = false
-				break
-			end
-		end
-		if okGap then
-			table.insert(spots, cand)
-		end
+	local size = fieldPart.Size
+	local topY = fieldPart.Position.Y + size.Y * 0.5 + 3
+	local center = Vector3.new(fieldPart.Position.X, topY, fieldPart.Position.Z)
+	local spots = {}
+	for i = 0, count - 1 do
+		local ang = (i / math.max(1, count)) * math.pi * 2
+		table.insert(spots, center + Vector3.new(math.cos(ang) * 8, 0, math.sin(ang) * 8))
 	end
 	local placed = 0
 	for _, spot in ipairs(spots) do
 		if not Mover.isValid(gen) then
 			break
 		end
+		local ch, hum, rootUp = Game.character()
+		if hum and rootUp and rootUp.Position.Y < topY - 1 then
+			pcall(function()
+				hum.Jump = true
+			end)
+			task.wait(0.35)
+			local _, _, rootAfter = Game.character()
+			if rootAfter and rootAfter.Position.Y < topY - 1 then
+				Mover.tweenTo(Vector3.new(rootAfter.Position.X, topY + 4, rootAfter.Position.Z), gen, 40)
+			end
+		end
 		Mover.moveTo(spot, gen, true)
 		local _, _, root = Game.character()
 		local xzDist = root and Vector3.new(root.Position.X - spot.X, 0, root.Position.Z - spot.Z).Magnitude or 999
-		if root and xzDist <= 10 and Game.inField(Vector3.new(root.Position.X, fieldPart.Position.Y, root.Position.Z), fieldPart) then
+		if root and Game.inField(root.Position, fieldPart) then
 			local ok = Game.fireRemote("PlayerActivesCommand", { Name = "Sprinkler Builder" })
 			if ok then
 				placed = placed + 1
@@ -1617,7 +1652,7 @@ end
 
 function Actions.balloonBlessingRemaining()
 	local ok, started = pcall(function()
-		local bt = require(ReplicatedStorage.Gui.TileDisplay.BuffTile)
+		local bt = require(Services.ReplicatedStorage.Gui.TileDisplay.BuffTile)
 		return bt.GetBuffInfo("Balloon Blessing")
 	end)
 	if not ok or type(started) ~= "number" or started > os.time() then
@@ -4489,7 +4524,7 @@ Tasks["Convert Pollen at Hive"] = {
 			local triggered = false
 			if plat then
 				local okBtn, btn = pcall(function()
-					return require(ReplicatedStorage.Activatables.Hives).ButtonEffect
+					return require(Services.ReplicatedStorage.Activatables.Hives).ButtonEffect
 				end)
 				if okBtn and type(btn) == "function" then
 					triggered = pcall(btn, LocalPlayer, plat)
@@ -4647,7 +4682,7 @@ Tasks["Toys"] = {
 				task.wait(0.25)
 			end
 			pcall(function()
-				local act = require(ReplicatedStorage.Activatables.Toys)
+				local act = require(Services.ReplicatedStorage.Activatables.Toys)
 				if act and type(act.ButtonEffect) == "function" then
 					act.ButtonEffect(LocalPlayer, blenderObj)
 				end
@@ -5059,7 +5094,7 @@ Tasks["Quests"] = {
 					task.wait(0.25)
 				end
 				pcall(function()
-					local act = require(ReplicatedStorage.Activatables.Toys)
+					local act = require(Services.ReplicatedStorage.Activatables.Toys)
 					if act and type(act.ButtonEffect) == "function" then
 						act.ButtonEffect(LocalPlayer, toyObj)
 					end
@@ -5141,34 +5176,32 @@ Tasks["Puffshrooms"] = {
 			local cols = workspace:FindFirstChild("Collectibles")
 			local _, hum, root = Game.character()
 			local picked = false
-			if cols and hum and root then
-				local bestTok, bestD = nil, 30
-				local linkTok, linkD = nil, 30
+			if cols and root then
+				local bestTok, bestD = nil, math.huge
 				for _, tok in ipairs(cols:GetChildren()) do
 					if tok:IsA("BasePart") and tok.Parent then
-						local dPuff = Vector3.new(tok.Position.X - part.Position.X, 0, tok.Position.Z - part.Position.Z).Magnitude
-						if dPuff <= 26 then
-							local dMe = Vector3.new(tok.Position.X - root.Position.X, 0, tok.Position.Z - root.Position.Z).Magnitude
-							if isTokenLink(tok) then
-								if dMe < linkD then
-									linkTok, linkD = tok, dMe
-								end
-							elseif dMe < bestD then
-								bestTok, bestD = tok, dMe
+						local dPuff = (tok.Position - part.Position).Magnitude
+						local dMe = (tok.Position - root.Position).Magnitude
+						if dPuff <= 40 or dMe <= 25 then
+							local score = dMe - (isTokenLink(tok) and 12 or 0)
+							if score < bestD then
+								bestTok, bestD = tok, score
 							end
 						end
 					end
 				end
-				local chosen = linkTok or bestTok
-				if chosen then
-					hum:MoveTo(chosen.Position + Vector3.new(0, 1.5, 0))
+				if bestTok then
+					Mover.moveTo(bestTok.Position + Vector3.new(0, 1.5, 0), gen, false)
 					Stats.tokensCollected = Stats.tokensCollected + 1
 					picked = true
 				end
 			end
-			if not picked and hum then
-				local ang = (os.clock() * 2.4) % (math.pi * 2)
-				hum:MoveTo(part.Position + Vector3.new(math.cos(ang) * 7, 2, math.sin(ang) * 7))
+			if not picked and root then
+				local ang = math.random() * math.pi * 2
+				local rad = 4 + math.random() * 9
+				local wp = part.Position + Vector3.new(math.cos(ang) * rad, 2, math.sin(ang) * rad)
+				Mover.moveTo(wp, gen, false)
+				task.wait(0.2 + math.random() * 0.6)
 			end
 			task.wait(0.08)
 		end
@@ -5559,7 +5592,12 @@ function Coordinator.step(gen)
 			Runtime.lastLoggedState = "task:" .. taskName
 			Stats.tasksStarted = Stats.tasksStarted + 1
 			Logger.task("[Start] " .. taskName)
+			local taskT0 = tick()
 			local ok, res = pcall(t.run, gen)
+			local taskDt = tick() - taskT0
+			if taskDt > 1 then
+				Logger.warn(string.format("[Slow] %s took %.1fs", taskName, taskDt))
+			end
 			if not ok then
 				Stats.tasksErrored = Stats.tasksErrored + 1
 				Logger.err("[Error] " .. taskName .. ": " .. tostring(res))
@@ -7162,6 +7200,118 @@ function setRunning(v)
 		Runtime.generation = Runtime.generation + 1
 		local oldPlat = workspace:FindFirstChild("VYTRIX_AvoidPlatform")
 if oldPlat then pcall(function() oldPlat:Destroy() end) end
+local function httpRequest(opts)
+	local fn = (syn and syn.request) or (http and http.request) or http_request or request or (fluxus and fluxus.request)
+	if type(fn) ~= "function" then
+		return nil, "no http function in this executor"
+	end
+	local ok, res = pcall(fn, opts)
+	if not ok then
+		return nil, tostring(res)
+	end
+	return res
+end
+
+local function dashboardBase()
+	local base = tostring(Config.dashboardUrl or ""):gsub("/+$", "")
+	return base
+end
+
+local function syncDashboard()
+	local key = tostring(Config.dashboardKey or "")
+	local base = dashboardBase()
+	if key == "" or base == "" then
+		return
+	end
+	local uptime = Stats.startTime and (os.clock() - Stats.startTime) or 0
+	local body = Services.HttpService:JSONEncode({
+		key = key,
+		honeyPerHour = Stats.honeyPerHour or 0,
+		honeyPerSec = (Stats.honeyPerHour or 0) / 3600,
+		sessionHoney = Stats.sessionHoney or 0,
+		pollen = Stats.currentPollen or 0,
+		capacity = Stats.maxCapacity or 0,
+		uptime = uptime,
+		field = tostring(Config.selectedField or ""),
+		fps = Stats.fps or 0,
+	})
+	local res, err = httpRequest({
+		Url = base .. "/api/sync",
+		Method = "POST",
+		Headers = { ["Content-Type"] = "application/json", ["x-api-key"] = key },
+		Body = body,
+	})
+	if not res then
+		Logger.warn("dashboard sync failed: " .. tostring(err))
+	elseif res.StatusCode ~= 200 then
+		Logger.warn("dashboard sync rejected: HTTP " .. tostring(res.StatusCode) .. " " .. tostring(res.Body))
+	end
+end
+
+local function sendWebhook()
+	local url = tostring(Config.webhookUrl or "")
+	if not Config.webhookEnabled or url == "" then
+		return
+	end
+	local body = Services.HttpService:JSONEncode({
+		username = "VYTRIX",
+		embeds = {
+			{
+				title = "VYTRIX status",
+				color = 16766720,
+				fields = {
+					{ name = "Honey / hour", value = tostring(math.floor(Stats.honeyPerHour or 0)), inline = true },
+					{ name = "Session honey", value = tostring(math.floor(Stats.sessionHoney or 0)), inline = true },
+					{ name = "Pollen", value = tostring(math.floor(Stats.currentPollen or 0)) .. " / " .. tostring(math.floor(Stats.maxCapacity or 0)), inline = true },
+				},
+				footer = { text = "VYTRIX" },
+			},
+		},
+	})
+	local res, err = httpRequest({
+		Url = url,
+		Method = "POST",
+		Headers = { ["Content-Type"] = "application/json" },
+		Body = body,
+	})
+	if not res then
+		Logger.warn("webhook failed: " .. tostring(err))
+	elseif res.StatusCode ~= 204 and res.StatusCode ~= 200 then
+		Logger.warn("webhook rejected: HTTP " .. tostring(res.StatusCode))
+	end
+end
+
+task.spawn(function()
+	while true do
+		task.wait(60)
+		local okS, errS = pcall(syncDashboard)
+		if not okS then
+			Logger.warn("dashboard sync error: " .. tostring(errS))
+		end
+	end
+end)
+
+task.spawn(function()
+	while true do
+		local mins = tonumber(Config.webhookIntervalMin) or 15
+		task.wait(math.max(1, mins) * 60)
+		local okW, errW = pcall(sendWebhook)
+		if not okW then
+			Logger.warn("webhook error: " .. tostring(errW))
+		end
+	end
+end)
+
+local lastStallBeat = tick()
+Services.RunService.Heartbeat:Connect(function()
+	local nowB = tick()
+	local gap = nowB - lastStallBeat
+	lastStallBeat = nowB
+	if gap > 1.5 then
+		Logger.warn(string.format("[Stall] frame gap %.1fs during %s", gap, tostring(Runtime.lastLoggedState)))
+	end
+end)
+
 Coordinator.startLoop()
 	end
 end
@@ -7390,7 +7540,11 @@ function refreshSliderStyles()
 	for i = #UI.sliderTrackers, 1, -1 do
 		local st = UI.sliderTrackers[i]
 		if st.trk and st.trk.Parent and st.fill and st.fill.Parent then
-			styleSliderTrack(st.trk, st.fill, Config.sliderStyleIndex)
+			st.fill.BackgroundColor3 = accentColor()
+			local okStyle, errStyle = pcall(styleSliderTrack, st.trk, st.fill, Config.sliderStyleIndex)
+			if not okStyle then
+				Logger.warn("slider restyle failed: " .. tostring(errStyle))
+			end
 		else
 			table.remove(UI.sliderTrackers, i)
 		end
@@ -9345,6 +9499,7 @@ addSlider(whMain, "Graph Send Interval", 5, 180, function() return Config.graphI
 
 local whDash = select(2, makeCard(whL, "Dashboard Connection", true, 2))
 addKeyInput(whDash, "Dashboard Key", "Paste your vytx_ key from the dashboard", function() return Config.dashboardKey end, function(v) Config.dashboardKey = v end)
+addKeyInput(whDash, "Dashboard URL", "https://vytrix-dashboard-wvse.onrender.com", function() return Config.dashboardUrl end, function(v) Config.dashboardUrl = v end)
 addNote(whDash, "Generate a key on the dashboard and paste it above. Syncs automatically every 1 minute.")
 
 local whOpts = select(2, makeCard(whR, "Webhook Content Options", true, 1))
@@ -9597,6 +9752,7 @@ pcall(function()
 	Services.TweenService:Create(SWDotHalo, TweenInfo.new(0.85, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Size = UDim2.fromOffset(15, 15), BackgroundTransparency = 0.88 }):Play()
 	Services.TweenService:Create(FWDotHalo, TweenInfo.new(0.85, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Size = UDim2.fromOffset(15, 15), BackgroundTransparency = 0.88 }):Play()
 end)
+local bgLastTick = 0
 local rsConn = Services.RunService.Heartbeat:Connect(function(dt)
 	if not Runtime.alive then return end
 	local t = os.clock()
@@ -9676,7 +9832,8 @@ local rsConn = Services.RunService.Heartbeat:Connect(function(dt)
 		end
 	end
 
-	if Config.animatedBackground and Config.backgroundKey ~= "none" then
+	if Config.animatedBackground and Config.backgroundKey ~= "none" and (t - bgLastTick) >= 0.12 then
+		bgLastTick = t
 		ScanLine.Position = UDim2.fromScale(0, (math.sin(t * 0.9) + 1) * 0.5)
 		if BgDriftFrame and BgDriftFrame.Parent then
 			if Config.backgroundKey == "grid" then
