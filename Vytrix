@@ -236,6 +236,7 @@ local Themes = {
 	{ name = "Void", am = "#e5e5e5", am2 = "#9ca3af", vi = "#6b7280", bg0 = "#070707", c1 = "#141414", c2 = "#1c1c1c", c3 = "#262626", c4 = "#222222", bd = "#3a3a3a", pn = "#101010", pna = 0.15, ln = "#ffffff", lna = 0.88, tx = "#f5f5f5", mu = "#9a9a9a", rd = "#ff5d6c", gn = "#6dffb0" },
 	{ name = "Sunset", am = "#ffb347", am2 = "#ff5e62", vi = "#c471ed", bg0 = "#120815", c1 = "#241028", c2 = "#2f1634", c3 = "#3b1d40", c4 = "#4a2150", bd = "#65306b", pn = "#1e0e20", pna = 0.18, ln = "#ffb347", lna = 0.82, tx = "#fff4eb", mu = "#b58fae", rd = "#ff5d6c", gn = "#6dffb0" },
 	{ name = "Ocean", am = "#5eead4", am2 = "#0ea5e9", vi = "#818cf8", bg0 = "#04101a", c1 = "#0a1f30", c2 = "#102a40", c3 = "#163650", c4 = "#15395a", bd = "#24506f", pn = "#081824", pna = 0.18, ln = "#5eead4", lna = 0.84, tx = "#ecfeff", mu = "#89aabd", rd = "#ff5d6c", gn = "#6dffb0" },
+	{ name = "Dashboard Dark", am = "#f4f4f5", am2 = "#b9b9bf", vi = "#b9b9bf", bg0 = "#0a0a0b", c1 = "#111112", c2 = "#171718", c3 = "#1f1f21", c4 = "#242426", bd = "#262629", pn = "#0e0e0f", pna = 0.20, ln = "#34343a", lna = 0.84, tx = "#f4f4f5", mu = "#8d8d95", rd = "#ff5d6c", gn = "#6dffb0" },
 }
 
 local LogoNames = { "VYTRIX Star" }
@@ -307,7 +308,7 @@ local TokenPriorityDefault = {
 
 local DefaultConfig = {
 	running = true,
-	themeIndex = 1,
+	themeIndex = 10,
 	customAccent = "",
 	logoIndex = 1,
 	sliderStyleIndex = 2,
@@ -3260,19 +3261,77 @@ function Actions.dodgeMobs(gen, field)
 		return false
 	end
 	local character, hum, root = Game.character()
-	if not root or not hum then
+	if not character or not hum or not root then
 		return false
 	end
-	field = field or Game.fieldPart(Game.activeFieldName())
-	if not field then
+	local monsters = workspace:FindFirstChild("Monsters")
+	if not monsters then
 		return false
 	end
-	local function refreshHazards()
-		return Actions.hazards(tonumber(Config.dodgeMobRadius) or 13)
+
+	-- Only take over movement when a living mob gets within 20 studs.
+	local mob, mobRoot, mobHum, nearest = nil, nil, nil, 20
+	for _, candidate in ipairs(monsters:GetChildren()) do
+		local candidateHum = candidate:FindFirstChildOfClass("Humanoid")
+		local candidateRoot = candidate:FindFirstChild("HumanoidRootPart") or candidate.PrimaryPart or candidate:FindFirstChildWhichIsA("BasePart", true)
+		if candidateRoot and (not candidateHum or candidateHum.Health > 0) then
+			local distance = (candidateRoot.Position - root.Position).Magnitude
+			if distance <= nearest then
+				mob, mobRoot, mobHum, nearest = candidate, candidateRoot, candidateHum, distance
+			end
+		end
 	end
-	return Actions.escapeFieldMobs(field, gen, character, refreshHazards(), refreshHazards, function()
-		return not Mover.isValid(gen)
-	end)
+	if not mob or not mobRoot then
+		return false
+	end
+
+	local lootCenter = mobRoot.Position
+	local function alive()
+		return Mover.isValid(gen) and mob.Parent ~= nil and mobRoot.Parent ~= nil and (not mobHum or mobHum.Health > 0)
+	end
+	local function moveAwayTo28()
+		local _, currentHum, currentRoot = Game.character()
+		if not currentHum or not currentRoot or not mobRoot.Parent then return false end
+		local away = Vector3.new(currentRoot.Position.X - mobRoot.Position.X, 0, currentRoot.Position.Z - mobRoot.Position.Z)
+		if away.Magnitude < 0.05 then
+			away = Vector3.new(1, 0, 0)
+		else
+			away = away.Unit
+		end
+		local target = mobRoot.Position + away * 28
+		target = Vector3.new(target.X, currentRoot.Position.Y, target.Z)
+		return Actions.walkToPosition(target, gen, 2.5, 5)
+	end
+
+	Stats.currentTask = "Dodging Mob"
+	Logger.task("[Dodge] Mob nearby; walking out to 28 studs")
+	moveAwayTo28()
+	local nextJump = os.clock()
+	while alive() do
+		local _, currentHum, currentRoot = Game.character()
+		if not currentHum or not currentRoot then break end
+		lootCenter = mobRoot.Position
+		local distance = (mobRoot.Position - currentRoot.Position).Magnitude
+		if distance < 27 then
+			moveAwayTo28()
+		elseif distance > 31 then
+			-- Keep a sensible buffer without repeatedly tweening or orbiting the mob.
+			currentHum:Move(Vector3.zero, false)
+		end
+		if os.clock() >= nextJump then
+			currentHum.Jump = true
+			nextJump = os.clock() + 1
+		end
+		task.wait(0.12)
+	end
+
+	if not Mover.isValid(gen) then return true end
+	local _, currentHum = Game.character()
+	if currentHum then currentHum:Move(Vector3.zero, false) end
+	Stats.currentTask = "Collecting Mob Loot"
+	Logger.task("[Dodge] Mob defeated; collecting drops")
+	Actions.collectNearbyLoot(lootCenter, 36, gen, 7)
+	return true
 end
 
 
@@ -3742,6 +3801,34 @@ function Actions.currentSprout()
 	return Actions.findSprout()
 end
 
+function Actions.walkToPosition(position, gen, stopDistance, timeout)
+	local character, humanoid, root = Game.character()
+	if not character or not humanoid or not root then
+		return false
+	end
+	stopDistance = tonumber(stopDistance) or 4
+	timeout = tonumber(timeout) or 12
+	local started = os.clock()
+	local lastCommand = 0
+	while Mover.isValid(gen) and os.clock() - started < timeout do
+		if not root.Parent or not humanoid.Parent then
+			return false
+		end
+		local distance = (root.Position - position).Magnitude
+		if distance <= stopDistance then
+			humanoid:Move(Vector3.zero, false)
+			return true
+		end
+		if os.clock() - lastCommand >= 0.45 then
+			humanoid:MoveTo(position)
+			lastCommand = os.clock()
+		end
+		Services.RunService.Heartbeat:Wait()
+	end
+	humanoid:Move(Vector3.zero, false)
+	return Mover.isValid(gen) and (root.Position - position).Magnitude <= stopDistance + 3
+end
+
 function Actions.farmSprout(sprout, kind, gen)
 	local active = Runtime.activeSprout
 	if active and active.object ~= sprout then
@@ -3791,8 +3878,8 @@ function Actions.farmSprout(sprout, kind, gen)
 			active.targetPosition = part.Position
 		end
 		local _, _, root = Game.character()
-		if not root or (field and not Game.inField(root.Position, field)) or (root.Position - active.standPosition).Magnitude > 18 then
-			if not Mover.moveTo(active.standPosition, gen, true) and not Mover.isValid(gen) then
+		if not root or (field and not Game.inField(root.Position, field)) or (root.Position - active.standPosition).Magnitude > 10 then
+			if not Actions.walkToPosition(active.standPosition, gen, 5, 10) and not Mover.isValid(gen) then
 				return false
 			end
 		end
@@ -5316,7 +5403,8 @@ Tasks["Puffshrooms"] = {
 				end
 				if bestTok then
 					local tokenRef = bestTok
-					Mover.moveTo(tokenRef.Position + Vector3.new(0, 1.5, 0), gen, false)
+					-- Walk to ability tokens after reaching the puffshroom; do not start another tween.
+					Actions.walkToPosition(tokenRef.Position + Vector3.new(0, 1.5, 0), gen, 4, 5)
 					if not Mover.isValid(gen) then
 						break
 					end
@@ -5331,8 +5419,8 @@ Tasks["Puffshrooms"] = {
 				local ang = math.random() * math.pi * 2
 				local rad = 4 + math.random() * 9
 				local wp = part.Position + Vector3.new(math.cos(ang) * rad, 2, math.sin(ang) * rad)
-				Mover.moveTo(wp, gen, false)
-				task.wait(0.2 + math.random() * 0.6)
+				Actions.walkToPosition(wp, gen, 3, 4)
+				task.wait(0.12)
 			end
 			task.wait(0.08)
 		end
@@ -6265,8 +6353,8 @@ local function renderLogo(holder, size, logoIdx, animated)
 	holder:ClearAllChildren()
 	holder.Size = UDim2.fromOffset(size, size)
 	holder.BackgroundTransparency = 1
-	Utils.new("ImageLabel", {
-		Name = "VYTRIXLogo",
+	local logo = Utils.new("ImageLabel", {
+		Name = "SorenStarLogo",
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
 		Size = UDim2.fromScale(1, 1),
@@ -6276,6 +6364,9 @@ local function renderLogo(holder, size, logoIdx, animated)
 		ScaleType = Enum.ScaleType.Fit,
 		ZIndex = holder.ZIndex + 1,
 	}, holder)
+	-- Match the dashboard's vspin animation: one smooth clockwise turn every 8 seconds.
+	local spin = Services.TweenService:Create(logo, TweenInfo.new(8, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1), { Rotation = 360 })
+	spin:Play()
 end
 
 local function registerLogo(holder, size)
@@ -6650,7 +6741,7 @@ BrandLabel = Utils.new("TextLabel", {
 	TextSize = 16,
 	TextXAlignment = Enum.TextXAlignment.Left,
 	RichText = true,
-	Text = "VY<font color='" .. UI.theme.am .. "'>TRIX</font>",
+	Text = "soren",
 	ZIndex = 12,
 }, TopBar)
 bindTheme(BrandLabel, "TextColor3", "tx")
@@ -6697,7 +6788,7 @@ Utils.corner(SearchBadge, 10)
 RestorePill = Utils.new("TextButton", {
 	Name = "RestoreSquircle",
 	Position = UDim2.new(0.5, -13, 0, 14),
-	Size = UDim2.fromOffset(26, 26),
+	Size = UDim2.fromOffset(33, 33),
 	Text = "",
 	Visible = false,
 	AutoButtonColor = false,
@@ -6730,11 +6821,11 @@ Services.TweenService:Create(rpSheenGrad, TweenInfo.new(1.8, Enum.EasingStyle.Qu
 local rpLogo = Utils.new("Frame", {
 	AnchorPoint = Vector2.new(0.5, 0.5),
 	Position = UDim2.fromScale(0.5, 0.5),
-	Size = UDim2.fromOffset(18, 18),
+	Size = UDim2.fromOffset(23, 23),
 	BackgroundTransparency = 1,
 	ZIndex = 102,
 }, RestorePill)
-registerLogo(rpLogo, 18)
+registerLogo(rpLogo, 23)
 makeDraggable(RestorePill, RestorePill)
 MinAnimOverlay = Utils.new("Frame", {
 	Name = "MinAnimOverlay",
@@ -6773,7 +6864,7 @@ local function playMinimizeAnim()
 	StatusWidget.Visible = Config.statusWidget
 	FPSWidget.Visible = Config.fpsMonitor
 	local targetPos = RestorePill.Position
-	local targetCenter = UDim2.new(targetPos.X.Scale, targetPos.X.Offset + 13, targetPos.Y.Scale, targetPos.Y.Offset + 13)
+	local targetCenter = UDim2.new(targetPos.X.Scale, targetPos.X.Offset + 20.5, targetPos.Y.Scale, targetPos.Y.Offset + 20.5)
 	local fit = calcFitScale()
 	MinAnimOverlay.Visible = true
 	MinAnimOverlay.BackgroundTransparency = 1
@@ -6794,8 +6885,8 @@ local function playMinimizeAnim()
 		Services.TweenService:Create(MinAnimOrbScale, TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut), { Scale = 0.8 }):Play()
 		task.delay(0.26, function()
 			RestorePill.Visible = true
-			RestorePill.Size = UDim2.fromOffset(18, 18)
-			Services.TweenService:Create(RestorePill, TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(26, 26) }):Play()
+			RestorePill.Size = UDim2.fromOffset(29, 29)
+			Services.TweenService:Create(RestorePill, TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(41, 41) }):Play()
 			MinAnimOverlay.Visible = false
 			RootScale.Scale = fit
 			minAnimating = false
@@ -6809,7 +6900,7 @@ local function playRestoreAnim()
 	StatusWidget.Visible = false
 	FPSWidget.Visible = false
 	local startPos = RestorePill.Position
-	local startCenter = UDim2.new(startPos.X.Scale, startPos.X.Offset + 13, startPos.Y.Scale, startPos.Y.Offset + 13)
+	local startCenter = UDim2.new(startPos.X.Scale, startPos.X.Offset + 20.5, startPos.Y.Scale, startPos.Y.Offset + 20.5)
 	local fit = calcFitScale()
 	RestorePill.Visible = false
 	MinAnimOverlay.Visible = true
@@ -7296,12 +7387,20 @@ local function scanPlantersState()
 		local smoking = Actions.planterSmoking(p)
 		local active = p.Active ~= false
 		local status = not active and "Inactive" or growth >= 100 and "Ready" or smoking and "Puffshroom" or "Growing"
+		local nectar = nil
+		for nectarName, fields in pairs(Actions.NectarFields) do
+			if fld and table.find(fields, fld.Name) then
+				nectar = nectarName:sub(1, 1):upper() .. nectarName:sub(2)
+				break
+			end
+		end
 		table.insert(out, {
 			id = tostring(p.ActorID or ""),
 			name = Actions.planterName(p),
 			planter = Actions.planterName(p),
 			type = tostring(p.Type or ""),
 			field = fld and fld.Name or "Unknown",
+			nectar = nectar,
 			pct = growth,
 			growthPct = growth,
 			smoking = smoking,
@@ -7522,15 +7621,15 @@ local function sendWebhook(isTest)
 	local logoUrl = (base ~= "" and (base .. "/api/rblx-thumb?id=108256866106837"))
 		or "https://www.roblox.com/asset-thumbnail/image?assetId=108256866106837&width=150&height=150&format=png"
 	local body = Services.HttpService:JSONEncode({
-		username = "VYTRIX",
+		username = "soren",
 		avatar_url = logoUrl,
 		embeds = { {
-			title = isTest and "VYTRIX webhook test" or "VYTRIX status",
+			title = isTest and "soren webhook test" or "soren status",
 			description = isTest and "Webhook is connected." or nil,
 			color = 16766720,
 			thumbnail = { url = logoUrl },
 			fields = fields,
-			footer = { text = "VYTRIX | " .. LocalPlayer.Name },
+			footer = { text = "soren | " .. LocalPlayer.Name },
 			timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
 		} },
 	})
@@ -9342,7 +9441,7 @@ for i, th in ipairs(Themes) do
 		applyThemeAll()
 		refreshAllLogos()
 		refreshSliderStyles()
-		BrandLabel.Text = "VY<font color='" .. UI.theme.am .. "'>TRIX</font>"
+		BrandLabel.Text = "soren"
 		thNameLbl.Text = th.name .. " theme"
 		for j, st in ipairs(swButtons) do
 			st.Transparency = (j == i) and 0 or 1
@@ -9405,7 +9504,7 @@ UI.BootTitle = Utils.new("TextLabel", {
 	Font = Enum.Font.GothamBold,
 	TextSize = 28,
 	TextXAlignment = Enum.TextXAlignment.Left,
-	Text = "VYTRIX",
+	Text = "soren",
 	TextTransparency = 1,
 	ZIndex = 203,
 }, UI.BootLockup)
@@ -9483,15 +9582,42 @@ playBootIntro = function()
 	UI.BootBarBg.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
 
 	UI.BootOverlay.Visible = true
-	UI.BootOverlay.BackgroundColor3 = Color3.fromRGB(6, 8, 20)
 	UI.BootOverlay.BackgroundTransparency = 1
+	UI.BootOverlay.BackgroundColor3 = Color3.new(0, 0, 0)
+	if not UI.BootCornerGlows then
+		UI.BootCornerGlows = {}
+		local corners = {
+			{ pos = UDim2.new(0, -86, 0, -86), color = "am" },
+			{ pos = UDim2.new(1, 86, 0, -86), color = "vi" },
+			{ pos = UDim2.new(0, -86, 1, 86), color = "am2" },
+			{ pos = UDim2.new(1, 86, 1, 86), color = "vi" },
+		}
+		for i, spec in ipairs(corners) do
+			local glow = Utils.new("Frame", {
+				Name = "BootCornerGlow" .. i,
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = spec.pos,
+				Size = UDim2.fromOffset(220, 220),
+				BackgroundColor3 = Utils.hex(UI.theme[spec.color] or UI.theme.am),
+				BackgroundTransparency = 0.90,
+				BorderSizePixel = 0,
+				ZIndex = 200,
+			}, UI.BootOverlay)
+			Utils.corner(glow, 220)
+			Utils.new("UIGradient", { Rotation = 45, Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.15), NumberSequenceKeypoint.new(0.5, 0.72), NumberSequenceKeypoint.new(1, 1) }) }, glow)
+			table.insert(UI.BootCornerGlows, glow)
+		end
+	end
+	for _, glow in ipairs(UI.BootCornerGlows) do
+		if glow and glow.Parent then glow.BackgroundColor3 = accentColor() end
+	end
 	MainWindow.Visible = false
 	AppShell.Visible = false
 	BgLayer.Visible = false
 	UI.BootLockup.Position = UDim2.new(0.5, 0, 0.5, -10)
 	UI.BootLockupScale.Scale = 1
 	UI.BootLogo.Position = UDim2.new(0.5, 0, 0.5, 0)
-	UI.BootLogo.Rotation = -70
+	UI.BootLogo.Rotation = 0
 	UI.BootLogoScale.Scale = 0
 	UI.BootClip.Size = UDim2.fromOffset(0, 40)
 	UI.BootRing.Size = UDim2.fromOffset(40, 40)
@@ -9505,17 +9631,12 @@ playBootIntro = function()
 	UI.BootText.Text = "Loading"
 	for _, c in ipairs(UI.BootSparks:GetChildren()) do c:Destroy() end
 
-	local blur = game:GetService("Lighting"):FindFirstChild("VYTRIX_BootBlur") or Instance.new("BlurEffect")
-	blur.Name = "VYTRIX_BootBlur"
-	blur.Size = 0
-	blur.Parent = game:GetService("Lighting")
-	tw(UI.BootOverlay, 0.8, { BackgroundTransparency = 0.42 }, Enum.EasingStyle.Quad)
-	tw(blur, 0.9, { Size = 16 }, Enum.EasingStyle.Quad)
+	-- No opaque splash panel or world blur: only the four corner glows remain visible.
+	UI.BootOverlay.BackgroundTransparency = 1
 
 	task.delay(0.55, function()
 		if not alive() then return end
 		tw(UI.BootLogoScale, 0.65, { Scale = 1 }, Enum.EasingStyle.Back)
-		tw(UI.BootLogo, 0.75, { Rotation = 0 })
 		UI.BootRingStroke.Transparency = 0.45
 		tw(UI.BootRing, 1.1, { Size = UDim2.fromOffset(130, 130) }, Enum.EasingStyle.Sine)
 		tw(UI.BootRingStroke, 1.1, { Transparency = 1 }, Enum.EasingStyle.Sine)
@@ -9601,7 +9722,7 @@ aiBox.FocusLost:Connect(function()
 		applyThemeAll()
 		refreshAllLogos()
 		refreshSliderStyles()
-		BrandLabel.Text = "VY<font color='" .. Config.customAccent .. "'>TRIX</font>"
+		BrandLabel.Text = "soren"
 		saveConfig()
 		showToast("Custom accent applied")
 	end
@@ -9742,8 +9863,8 @@ addButton(cfgBak, "Import config (paste from clipboard)", "Paste", function()
 	end
 end, true)
 
-local cfgLg = select(2, makeCard(cfgPage, "VYTRIX Branding", false, 2))
-addNote(cfgLg, "The supplied VYTRIX silver-star dashboard logo is used consistently across the main window, status widget, and session panels. Legacy logo variants have been removed.")
+local cfgLg = select(2, makeCard(cfgPage, "soren Branding", false, 2))
+addNote(cfgLg, "The supplied soren silver-star dashboard logo is used consistently across the main window, status widget, and session panels. Legacy logo variants have been removed.")
 
 local cfgSl = select(2, makeCard(cfgPage, "Slider style (15 animated)", false, 3))
 local slGrid = Utils.new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, ClipsDescendants = true }, cfgSl)
