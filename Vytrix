@@ -6897,8 +6897,8 @@ Utils.corner(SearchBadge, 10)
 
 RestorePill = Utils.new("TextButton", {
 	Name = "RestoreSquircle",
-	Position = UDim2.new(0.5, -26, 0, 14),
-	Size = UDim2.fromOffset(52, 52),
+	Position = UDim2.new(0.5, -13, 0, 14),
+	Size = UDim2.fromOffset(26, 26),
 	Text = "",
 	Visible = false,
 	AutoButtonColor = false,
@@ -6906,8 +6906,8 @@ RestorePill = Utils.new("TextButton", {
 	ZIndex = 100,
 }, ScreenGui)
 bindTheme(RestorePill, "BackgroundColor3", "pn")
-Utils.corner(RestorePill, 16)
-local rpSt = Utils.stroke(RestorePill, accentColor(), 1.4, 0.3)
+Utils.corner(RestorePill, 8)
+local rpSt = Utils.stroke(RestorePill, accentColor(), 1, 0.3)
 bindTheme(rpSt, "Color", "am")
 local rpSheen = Utils.new("Frame", {
 	Size = UDim2.fromScale(1, 1),
@@ -6915,7 +6915,7 @@ local rpSheen = Utils.new("Frame", {
 	BorderSizePixel = 0,
 	ZIndex = 101,
 }, RestorePill)
-Utils.corner(rpSheen, 16)
+Utils.corner(rpSheen, 8)
 local rpSheenGrad = Utils.new("UIGradient", {
 	Rotation = 20,
 	Offset = Vector2.new(-1, 0),
@@ -6931,11 +6931,11 @@ Services.TweenService:Create(rpSheenGrad, TweenInfo.new(1.8, Enum.EasingStyle.Qu
 local rpLogo = Utils.new("Frame", {
 	AnchorPoint = Vector2.new(0.5, 0.5),
 	Position = UDim2.fromScale(0.5, 0.5),
-	Size = UDim2.fromOffset(36, 36),
+	Size = UDim2.fromOffset(18, 18),
 	BackgroundTransparency = 1,
 	ZIndex = 102,
 }, RestorePill)
-registerLogo(rpLogo, 36)
+registerLogo(rpLogo, 18)
 makeDraggable(RestorePill, RestorePill)
 MinAnimOverlay = Utils.new("Frame", {
 	Name = "MinAnimOverlay",
@@ -6974,7 +6974,7 @@ local function playMinimizeAnim()
 	StatusWidget.Visible = Config.statusWidget
 	FPSWidget.Visible = Config.fpsMonitor
 	local targetPos = RestorePill.Position
-	local targetCenter = UDim2.new(targetPos.X.Scale, targetPos.X.Offset + 26, targetPos.Y.Scale, targetPos.Y.Offset + 26)
+	local targetCenter = UDim2.new(targetPos.X.Scale, targetPos.X.Offset + 13, targetPos.Y.Scale, targetPos.Y.Offset + 13)
 	local fit = calcFitScale()
 	MinAnimOverlay.Visible = true
 	MinAnimOverlay.BackgroundTransparency = 1
@@ -6995,8 +6995,8 @@ local function playMinimizeAnim()
 		Services.TweenService:Create(MinAnimOrbScale, TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut), { Scale = 0.8 }):Play()
 		task.delay(0.26, function()
 			RestorePill.Visible = true
-			RestorePill.Size = UDim2.fromOffset(36, 36)
-			Services.TweenService:Create(RestorePill, TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(52, 52) }):Play()
+			RestorePill.Size = UDim2.fromOffset(18, 18)
+			Services.TweenService:Create(RestorePill, TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(26, 26) }):Play()
 			MinAnimOverlay.Visible = false
 			RootScale.Scale = fit
 			minAnimating = false
@@ -7010,7 +7010,7 @@ local function playRestoreAnim()
 	StatusWidget.Visible = false
 	FPSWidget.Visible = false
 	local startPos = RestorePill.Position
-	local startCenter = UDim2.new(startPos.X.Scale, startPos.X.Offset + 26, startPos.Y.Scale, startPos.Y.Offset + 26)
+	local startCenter = UDim2.new(startPos.X.Scale, startPos.X.Offset + 13, startPos.Y.Scale, startPos.Y.Offset + 13)
 	local fit = calcFitScale()
 	RestorePill.Visible = false
 	MinAnimOverlay.Visible = true
@@ -7257,6 +7257,92 @@ local function mkWidget(defaultPos, height)
 			bindTheme(d, "BackgroundColor3", "mu")
 		end
 	end
+	local comb = Utils.new("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(64, height),
+		BackgroundTransparency = 1,
+		ClipsDescendants = true,
+		ZIndex = 5,
+	}, w)
+	local hexParts = {}
+	local L, gap = 15, 2
+	local colStep = 0.75 * (L + gap)
+	local rowStep = 0.866 * (L + gap)
+	local cornerR = 22
+	local function insideShape(cx, cy)
+		local half = L * 0.5
+		local px = math.clamp(cx, cornerR, 64 - cornerR)
+		local py = math.clamp(cy, cornerR, height - cornerR)
+		local dx, dy = cx - px, cy - py
+		return (dx * dx + dy * dy) <= (cornerR - half - 1) ^ 2
+	end
+	local col = 0
+	local cx = L * 0.5 + 3
+	while cx < 64 - 2 do
+		local cy = L * 0.433 + 3 + ((col % 2 == 1) and rowStep * 0.5 or 0)
+		while cy < height - 2 do
+			if insideShape(cx, cy) then
+				for r = 0, 2 do
+					local part = Instance.new("Frame")
+					part.AnchorPoint = Vector2.new(0.5, 0.5)
+					part.Position = UDim2.fromOffset(cx, cy)
+					part.Size = UDim2.fromOffset(L, L * 0.5774)
+					part.Rotation = r * 60
+					part.BorderSizePixel = 0
+					part.ZIndex = 5
+					part.Parent = comb
+					table.insert(hexParts, part)
+				end
+			end
+			cy = cy + rowStep
+		end
+		cx = cx + colStep
+		col = col + 1
+	end
+	local function paintComb()
+		local base = Utils.hex(UI.theme.bg0)
+		local tint = Utils.hex(UI.theme.am):Lerp(base, 0.84)
+		for _, part in ipairs(hexParts) do
+			part.BackgroundColor3 = tint
+		end
+	end
+	paintComb()
+	UI.themeRefreshCallbacks = UI.themeRefreshCallbacks or {}
+	table.insert(UI.themeRefreshCallbacks, function()
+		if not w.Parent then
+			error("gone")
+		end
+		paintComb()
+	end)
+	local gloss = Utils.new("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(64, height),
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		BorderSizePixel = 0,
+		ZIndex = 6,
+	}, w)
+	Utils.corner(gloss, 24)
+	Utils.new("UIGradient", {
+		Rotation = 90,
+		Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.7),
+			NumberSequenceKeypoint.new(0.18, 0.88),
+			NumberSequenceKeypoint.new(0.46, 0.96),
+			NumberSequenceKeypoint.new(0.5, 1),
+			NumberSequenceKeypoint.new(1, 0.93),
+		}),
+	}, gloss)
+	local rim = Utils.stroke(gloss, Color3.new(1, 1, 1), 1, 0.7)
+	Utils.new("UIGradient", {
+		Rotation = 90,
+		Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.2),
+			NumberSequenceKeypoint.new(0.5, 0.85),
+			NumberSequenceKeypoint.new(1, 0.6),
+		}),
+	}, rim)
 	makeDraggable(w, grip)
 	makeDraggable(w, w)
 	return w
