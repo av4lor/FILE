@@ -306,6 +306,16 @@ local TokenPriorityDefault = {
 	"Smile Token", "Map Corruption", "Red Pulse", "Glitch",
 }
 
+-- Ability tokens that can be toggled in Farm -> Tokens. Order = default priority.
+local AbilityTokenOrder = {
+	"Token Link", "Bear Morph", "Inspire", "Baby Love", "Target Practice",
+	"Inferno", "Red Boost", "Blue Boost", "White Boost", "Haste",
+	"Focus", "Mind Hack", "Red Pulse", "Blue Pulse", "Melody",
+	"Pop Star", "Balloon Aura", "Bomb Combo", "Mondo Bubbles", "Tide Blessing",
+	"Guiding Star", "Reindeer Fetch", "Puppy Love", "Smile Token",
+	"Map Corruption", "Honey Mark", "Pollen Mark", "Festive Mark",
+}
+
 local DefaultConfig = {
 	running = true,
 	themeIndex = 10,
@@ -590,6 +600,11 @@ local DefaultConfig = {
 	dashboardKey = "",
 	dashboardUrl = "https://vytrix-dashboard-wvse.onrender.com",
 }
+
+DefaultConfig.abilityTokens = {}
+for _, name in ipairs(AbilityTokenOrder) do
+	DefaultConfig.abilityTokens[name] = true
+end
 
 local Config = Utils.copy(DefaultConfig)
 -- Declared early: other code (e.g. tokenHiddenByPerf) reads the performance options.
@@ -1618,7 +1633,128 @@ local function tokenUsable(tok, maxTrans)
 	if tokenHiddenByPerf() then
 		return true
 	end
-	return tok.Transparency <= (maxTrans or 0.85)
+	return tok.Transparency <= (maxTrans or 0.9)
+end
+
+-- Real tokens fade slightly while alive; ghost tokens are almost invisible.
+-- 0.65 keeps real tokens while still skipping clear ghosts.
+local function tokenMaxTrans()
+	return Config.ignoreGhostTokens and 0.65 or 0.92
+end
+
+local TokenIconIds = {
+	["1629547638"] = "Token Link",
+	["2000457501"] = "Inspire",
+	["1472256444"] = "Baby Love",
+	["177997841"] = "Bear Morph",
+}
+local AbilityTokenKeys, AbilityTokenAlias = {}, {
+	linktoken = "Token Link", bearbee = "Bear Morph", bearmorph = "Bear Morph",
+	babybee = "Baby Love", babylove = "Baby Love", precision = "Target Practice",
+	precisetoken = "Target Practice", targetpractice = "Target Practice",
+	redboosttoken = "Red Boost", blueboosttoken = "Blue Boost", whiteboosttoken = "White Boost",
+	smiley = "Smile Token", smileytoken = "Smile Token", smile = "Smile Token", smiletoken = "Smile Token",
+	mark = "Pollen Mark", marktoken = "Pollen Mark",
+	guidingstartoken = "Guiding Star", reindeerfetch = "Reindeer Fetch", fetch = "Reindeer Fetch",
+	mapcorruption = "Map Corruption", popstartoken = "Pop Star",
+}
+for _, name in ipairs(AbilityTokenOrder) do
+	local key = name:lower():gsub("[^a-z0-9]", "")
+	AbilityTokenKeys[name] = key
+	AbilityTokenAlias[key] = name
+end
+
+function Actions.tokenKind(tok)
+	if not tok then
+		return nil
+	end
+	Runtime.tokenKindCache = Runtime.tokenKindCache or setmetatable({}, { __mode = "k" })
+	local hit = Runtime.tokenKindCache[tok]
+	if hit ~= nil then
+		return hit.kind or nil
+	end
+	local icon = Actions.tokenIcon(tok)
+	local kind = nil
+	Runtime.tokenIconKinds = Runtime.tokenIconKinds or {}
+	if icon ~= "" then
+		kind = TokenIconIds[icon] or Runtime.tokenIconKinds[icon]
+	end
+	if not kind then
+		local names = { tok.Name }
+		for _, attr in ipairs({ "TokenType", "Type", "Ability", "AbilityName", "Token", "Name", "DisplayName" }) do
+			local v = tok:GetAttribute(attr)
+			if type(v) == "string" then
+				names[#names + 1] = v
+			end
+		end
+		for _, ch in ipairs(tok:GetChildren()) do
+			if ch:IsA("StringValue") or ch:IsA("ObjectValue") then
+				local ok, v = pcall(function() return ch.Value end)
+				if ok and type(v) == "string" then
+					names[#names + 1] = v
+				elseif ok and typeof(v) == "Instance" then
+					names[#names + 1] = v.Name
+				end
+			end
+		end
+		for _, raw in ipairs(names) do
+			local key = tostring(raw):lower():gsub("[^a-z0-9]", "")
+			if #key >= 3 then
+				if AbilityTokenAlias[key] then
+					kind = AbilityTokenAlias[key]
+					break
+				end
+				for _, name in ipairs(AbilityTokenOrder) do
+					local nk = AbilityTokenKeys[name]
+					if key == nk or key:find(nk, 1, true) then
+						kind = name
+						break
+					end
+				end
+				if kind then
+					break
+				end
+			end
+		end
+	end
+	if kind and icon ~= "" then
+		Runtime.tokenIconKinds[icon] = kind
+	end
+	Runtime.tokenKindCache[tok] = { icon = icon, kind = kind or false }
+	return kind
+end
+
+function Actions.tokenAllowed(tok)
+	if not tok then
+		return false
+	end
+	if Config.ignoreTrashTokens and Actions.isTrashToken(tok) then
+		return false
+	end
+	local kind = Actions.tokenKind(tok)
+	if kind and type(Config.abilityTokens) == "table" and Config.abilityTokens[kind] == false then
+		return false
+	end
+	return true
+end
+
+function Actions.tokenRank(tok)
+	local kind = Actions.tokenKind(tok)
+	if not kind then
+		return nil
+	end
+	local list = (type(Config.tokenPriorities) == "table" and #Config.tokenPriorities > 0) and Config.tokenPriorities or TokenPriorityDefault
+	for i, name in ipairs(list) do
+		if name == kind then
+			return i
+		end
+	end
+	for i, name in ipairs(AbilityTokenOrder) do
+		if name == kind then
+			return #list + i
+		end
+	end
+	return #list + #AbilityTokenOrder + 1
 end
 
 function Actions.findRareToken()
@@ -2068,13 +2204,14 @@ function Actions.collectNearbyLoot(center, radius, gen, maxSec)
 		end
 		local bestTok, bestD = nil, math.huge
 		for _, tok in ipairs(cols:GetChildren()) do
-			if tok:IsA("BasePart") and tok.Parent then
+			if tokenUsable(tok, 0.9) and Actions.tokenAllowed(tok) then
 				local dc = Vector3.new(tok.Position.X - center.X, 0, tok.Position.Z - center.Z).Magnitude
 				if dc <= rad then
 					local dm = Vector3.new(tok.Position.X - root.Position.X, 0, tok.Position.Z - root.Position.Z).Magnitude
-					if dm < bestD then
+					local score = dm - (Actions.tokenRank(tok) and 25 or 0)
+					if score < bestD then
 						bestTok = tok
-						bestD = dm
+						bestD = score
 					end
 				end
 			end
@@ -2394,11 +2531,14 @@ function Actions.hitPreciseCrosshairsStep(fp, gen)
 end
 
 function Actions.collectTokenLinkStep(fp, gen)
+	if type(Config.abilityTokens) == "table" and Config.abilityTokens["Token Link"] == false then
+		return false
+	end
 	local cols = workspace:FindFirstChild("Collectibles")
 	if not cols then
 		return false
 	end
-	local maxTrans = Config.ignoreGhostTokens and 0.2 or 0.85
+	local maxTrans = tokenMaxTrans()
 	local p = findNearestInContainers(fp, { cols }, function(obj)
 		if not tokenUsable(obj, maxTrans) then
 			return false
@@ -2427,16 +2567,22 @@ function Actions.collectSmileyTokensStep(fp, gen)
 	if not Config.farmDigitalSmiley then
 		return false
 	end
+	if type(Config.abilityTokens) == "table" and Config.abilityTokens["Smile Token"] == false then
+		return false
+	end
 	local cols = workspace:FindFirstChild("Collectibles")
 	if not cols then
 		return false
 	end
-	local maxTrans = Config.ignoreGhostTokens and 0.2 or 0.85
+	local maxTrans = tokenMaxTrans()
 	local p = findNearestInContainers(fp, { cols }, function(obj)
 		if not tokenUsable(obj, maxTrans) then
 			return false
 		end
 		local nl = obj.Name:lower()
+		if not Actions.tokenAllowed(obj) then
+			return false
+		end
 		if nl:find("smile", 1, true) then
 			return true
 		end
@@ -2465,13 +2611,28 @@ function Actions.collectMarkTokensStep(fp, gen)
 	if not cols then
 		return false
 	end
-	local maxTrans = Config.ignoreGhostTokens and 0.2 or 0.85
+	local maxTrans = tokenMaxTrans()
 	local p = findNearestInContainers(fp, { cols }, function(obj)
 		if not tokenUsable(obj, maxTrans) then
 			return false
 		end
 		local nl = obj.Name:lower()
 		if nl:find("mark", 1, true) then
+			if not Actions.tokenAllowed(obj) then
+				return false
+			end
+			local kind = Actions.tokenKind(obj)
+			if kind and (kind == "Honey Mark" or kind == "Pollen Mark" or kind == "Festive Mark") then
+				return false
+			end
+			if type(Config.abilityTokens) == "table" then
+				for _, markName in ipairs({ "Honey Mark", "Pollen Mark", "Festive Mark" }) do
+					if Config.abilityTokens[markName] ~= false then
+						return true
+					end
+				end
+				return false
+			end
 			return true
 		end
 		local d = obj:FindFirstChildOfClass("Decal") or obj:FindFirstChildOfClass("Texture")
@@ -2495,14 +2656,14 @@ function Actions.collectDupedTokensStep(fp, gen)
 	if not cols then
 		return false
 	end
-	local maxTrans = Config.ignoreGhostTokens and 0.2 or 0.85
+	local maxTrans = tokenMaxTrans()
 	local p = findNearestInContainers(fp, { cols }, function(obj)
 		if not tokenUsable(obj, maxTrans) then
 			return false
 		end
 		local nl = obj.Name:lower()
 		if nl:find("duped", 1, true) or nl:find("dup", 1, true) then
-			return true
+			return Actions.tokenAllowed(obj)
 		end
 		if obj:GetAttribute("Duped") == true or obj:FindFirstChild("Duped") then
 			return true
@@ -2830,7 +2991,7 @@ function Actions.scorchStarStep(fp, gen)
 			local cols = workspace:FindFirstChild("Collectibles")
 			if cols then
 				local bestTok, bestTokD = nil, 14
-				local maxTrans = Config.ignoreGhostTokens and 0.2 or 0.85
+				local maxTrans = tokenMaxTrans()
 				for _, tok in ipairs(cols:GetChildren()) do
 					if tokenUsable(tok, maxTrans) then
 						if not (Config.ignoreTrashTokens and Actions.isTrashToken(tok)) then
@@ -2990,7 +3151,7 @@ function Actions.farmUnderBalloonsStep(fp, gen)
 	end
 	local cols = workspace:FindFirstChild("Collectibles")
 	if cols then
-		local maxTrans = Config.ignoreGhostTokens and 0.2 or 0.85
+		local maxTrans = tokenMaxTrans()
 		local bestTok, bestD = nil, 26
 		for _, tok in ipairs(cols:GetChildren()) do
 			if tokenUsable(tok, maxTrans) and (not Runtime.touchedTokens or not Runtime.touchedTokens[tok]) then
@@ -3065,23 +3226,22 @@ function Actions.farmFieldStep(fp, gen)
 	local obj, part, kind = Actions.findParticleTarget(fp)
 	local pDist = (part and root) and Vector3.new(part.Position.X - root.Position.X, 0, part.Position.Z - root.Position.Z).Magnitude or math.huge
 	local cols = workspace:FindFirstChild("Collectibles")
-	local tokDist, hasLink = math.huge, false
-	local maxTrans = Config.ignoreGhostTokens and 0.2 or 0.85
+	local tokDist, tokPrioDist, hasLink = math.huge, math.huge, false
+	local maxTrans = tokenMaxTrans()
 	if cols and root then
 		local frame = fp.CFrame
-		local hx, hz = fp.Size.X * 0.5 + 1, fp.Size.Z * 0.5 + 1
+		local hx, hz = fp.Size.X * 0.5 + 14, fp.Size.Z * 0.5 + 14
 		for _, tok in ipairs(cols:GetChildren()) do
-			if tokenUsable(tok, maxTrans) and (not Runtime.touchedTokens or not Runtime.touchedTokens[tok]) then
-				if not (Config.ignoreTrashTokens and Actions.isTrashToken(tok)) then
-					local lp = frame:PointToObjectSpace(tok.Position)
-					if math.abs(lp.X) <= hx and math.abs(lp.Z) <= hz and math.abs(lp.Y) <= 12 then
-						local d = Vector3.new(tok.Position.X - root.Position.X, 0, tok.Position.Z - root.Position.Z).Magnitude
-						if isTokenLink(tok) then
-							hasLink = true
-							if d < tokDist then tokDist = d end
-						elseif not hasLink and d < tokDist then
-							tokDist = d
-						end
+			if tokenUsable(tok, maxTrans) and (not Runtime.touchedTokens or not Runtime.touchedTokens[tok]) and Actions.tokenAllowed(tok) then
+				local lp = frame:PointToObjectSpace(tok.Position)
+				if math.abs(lp.X) <= hx and math.abs(lp.Z) <= hz and math.abs(lp.Y) <= 26 then
+					local d = Vector3.new(tok.Position.X - root.Position.X, 0, tok.Position.Z - root.Position.Z).Magnitude
+					if Actions.tokenKind(tok) == "Token Link" then
+						hasLink = true
+						if d < tokDist then tokDist = d end
+					else
+						if d < tokDist then tokDist = d end
+						if Actions.tokenRank(tok) and d < tokPrioDist then tokPrioDist = d end
 					end
 				end
 			end
@@ -3116,10 +3276,11 @@ function Actions.farmFieldStep(fp, gen)
 		elseif pname == "Collect Pollen Blooms" then
 			acted = Actions.farmBloomsStep(fp, gen)
 		elseif pname == "Collect Field Tokens" then
-			if kind == "gold_bubble" and pDist <= 38 and Runtime.goldStreak < 2 then
+			local preferToken = tokDist < math.huge and (hasLink or tokPrioDist < math.huge) and pDist > math.min(tokDist, tokPrioDist) + 4
+			if kind == "gold_bubble" and pDist <= 38 and Runtime.goldStreak < 2 and not preferToken then
 				acted = Actions.farmParticleTarget(fp, gen)
 				if acted then Runtime.goldStreak = Runtime.goldStreak + 1 end
-			elseif obj and part and (pDist <= tokDist or (not hasLink and kind == "fuzz_bomb" and pDist <= 28)) then
+			elseif obj and part and not preferToken and (pDist <= tokDist or (not hasLink and kind == "fuzz_bomb" and pDist <= 28)) then
 				acted = Actions.farmParticleTarget(fp, gen)
 				if acted then
 					Runtime.goldStreak = (kind == "gold_bubble") and (Runtime.goldStreak + 1) or 0
@@ -3191,29 +3352,30 @@ function Actions.collectFieldToken(fieldPart, gen)
 		end
 	end
 	local frame = fieldPart.CFrame
-	local halfX, halfZ = fieldPart.Size.X * 0.5 + 1, fieldPart.Size.Z * 0.5 + 1
+	local halfX, halfZ = fieldPart.Size.X * 0.5 + 14, fieldPart.Size.Z * 0.5 + 14
 	local best, bestScore = nil, math.huge
 	local linkTok, linkScore = nil, math.huge
 	local others = 0
-	local maxTrans = Config.ignoreGhostTokens and 0.2 or 0.85
+	local maxTrans = tokenMaxTrans()
 	for _, tok in ipairs(cols:GetChildren()) do
-		if tokenUsable(tok, maxTrans) and not Runtime.touchedTokens[tok] then
-			if Config.ignoreTrashTokens and Actions.isTrashToken(tok) then
-				continue
-			end
+		if tokenUsable(tok, maxTrans) and not Runtime.touchedTokens[tok] and Actions.tokenAllowed(tok) then
 			local localPt = frame:PointToObjectSpace(tok.Position)
-			if math.abs(localPt.X) <= halfX and math.abs(localPt.Z) <= halfZ and math.abs(localPt.Y) <= 12 then
+			if math.abs(localPt.X) <= halfX and math.abs(localPt.Z) <= halfZ and math.abs(localPt.Y) <= 26 then
 				local d = Vector3.new(tok.Position.X - root.Position.X, 0, tok.Position.Z - root.Position.Z).Magnitude
-				if isTokenLink(tok) then
+				if Actions.tokenKind(tok) == "Token Link" then
 					if d < linkScore then
 						linkTok = tok
 						linkScore = d
 					end
 				else
 					others = others + 1
-					if d < bestScore then
+					-- Enabled ability tokens get a bonus and the Token Priority list sets
+					-- their order, so enabled types are collected before other tokens.
+					local rank = Actions.tokenRank(tok)
+					local score = d + (rank and (rank * 5) or 150)
+					if score < bestScore then
 						best = tok
-						bestScore = d
+						bestScore = score
 					end
 				end
 			end
@@ -3847,8 +4009,11 @@ function Actions.sproutType(sprout)
 end
 
 function Actions.tokenIcon(token)
-	local decal = token:FindFirstChildWhichIsA("Decal")
-	return decal and decal.Texture:match("%d+") or ""
+	local decal = token:FindFirstChild("FrontDecal") or token:FindFirstChildWhichIsA("Decal") or token:FindFirstChildWhichIsA("Texture")
+	if decal and type(decal.Texture) == "string" then
+		return decal.Texture:match("%d+") or ""
+	end
+	return ""
 end
 
 function Actions.lootGiveUp(pending, generation, label)
@@ -4001,7 +4166,7 @@ function Actions.scanSproutLoot(field)
 	end
 	local values = Actions.lootValues()
 	for _, token in ipairs(folder:GetChildren()) do
-		if tokenUsable(token, 0.1) and Game.inField(token.Position, field) then
+		if tokenUsable(token, 0.9) and Game.inField(token.Position, field) and Actions.tokenAllowed(token) then
 			local icon = Actions.tokenIcon(token)
 			local loot = values[icon]
 			if loot and loot[1] > 0 then
@@ -5487,11 +5652,11 @@ Tasks["Puffshrooms"] = {
 			if cols and root then
 				local bestTok, bestD = nil, math.huge
 				for _, tok in ipairs(cols:GetChildren()) do
-					if tok:IsA("BasePart") and tok.Parent then
+					if tokenUsable(tok, 0.9) and Actions.tokenAllowed(tok) then
 						local dPuff = (tok.Position - part.Position).Magnitude
 						local dMe = (tok.Position - root.Position).Magnitude
 						if dPuff <= 40 or dMe <= 25 then
-							local score = dMe - (isTokenLink(tok) and 12 or 0)
+							local score = dMe - (Actions.tokenKind(tok) == "Token Link" and 12 or 0) - (Actions.tokenRank(tok) and 8 or 0)
 							if score < bestD then
 								bestTok, bestD = tok, score
 							end
@@ -5591,14 +5756,15 @@ function Actions.atlasLoot(origin, range, seconds, gen, opts)
 		end
 		local bestTok, bestD = nil, math.huge
 		for _, tok in ipairs(cols:GetChildren()) do
-			if tok:IsA("BasePart") and tok.Parent then
+			if tokenUsable(tok, 0.9) and Actions.tokenAllowed(tok) then
 				local dy = math.abs(tok.Position.Y - origin.Y)
 				local dc = Vector3.new(tok.Position.X - origin.X, 0, tok.Position.Z - origin.Z).Magnitude
 				if dc <= rad and (not checkHeight or dy <= 16) then
 					local dm = Vector3.new(tok.Position.X - root.Position.X, 0, tok.Position.Z - root.Position.Z).Magnitude
-					if dm < bestD then
+					local score = dm - (Actions.tokenRank(tok) and 25 or 0)
+					if score < bestD then
 						bestTok = tok
-						bestD = dm
+						bestD = score
 					end
 				end
 			end
@@ -7226,9 +7392,10 @@ function openDropdown(anchorBtn, options, currentVal, onSelect)
 	local scale = math.max(0.5, RootScale.Scale)
 	relX = relX / scale
 	relY = relY / scale
-	local maxW = (MainWindow.AbsoluteSize.X / scale) - 148
-	local maxH = (MainWindow.AbsoluteSize.Y / scale) - h - 12
-	DropdownPopup.Position = UDim2.fromOffset(math.clamp(relX, 8, math.max(8, maxW)), math.clamp(relY, 48, math.max(48, maxH)))
+	local winW, winH = MainWindow.AbsoluteSize.X / scale, MainWindow.AbsoluteSize.Y / scale
+	if relY + h > winH - 8 then relY = math.max(48, winH - h - 8) end
+	if relY + h > winH - 4 then h = math.max(70, winH - relY - 4) end
+	DropdownPopup.Position = UDim2.fromOffset(math.clamp(relX, 8, math.max(8, winW - 148)), relY)
 	DropdownPopup.Size = UDim2.fromOffset(math.max(132, anchorBtn.AbsoluteSize.X / scale), h)
 	for i, opt in ipairs(options) do
 		local selected = tostring(opt) == tostring(currentVal)
@@ -7809,19 +7976,21 @@ local function cDot(parent, x, y)
 	return halo, dot
 end
 
-local SWW, SWH = 88, 77
-StatusWidget = mkCard(UDim2.new(1, -SWW - 12, 0, 70), SWW, SWH)
-SWDotHalo, UI.SWDot = cDot(StatusWidget, 8, 9)
-SWState = cLabel(StatusWidget, 15, 3, 44, "Farming", 8, false)
+-- Compact widgets: width 48 (was 88, about -45%), status height 58 (-25%),
+-- FPS monitor height 50 (-35%). Layout is tuned for readability at 48 px.
+local SWW, SWSH, SWHH = 48, 58, 50
+StatusWidget = mkCard(UDim2.new(1, -SWW - 12, 0, 70), SWW, SWSH)
+SWDotHalo, UI.SWDot = cDot(StatusWidget, 7, 8)
+SWState = cLabel(StatusWidget, 12, 1, 33, "Farming", 7, false)
 bindTheme(SWState, "TextColor3", "tx")
 UI.SWBtn = Utils.new("TextButton", {
-	AnchorPoint = Vector2.new(1, 0),
-	Position = UDim2.new(1, -5, 0, 4),
-	Size = UDim2.fromOffset(28, 14),
+	AnchorPoint = Vector2.new(0, 0),
+	Position = UDim2.fromOffset(4, 47),
+	Size = UDim2.fromOffset(40, 10),
 	BackgroundColor3 = Color3.fromRGB(236, 236, 240),
 	TextColor3 = Color3.fromRGB(14, 14, 18),
 	Font = Enum.Font.GothamBold,
-	TextSize = 8,
+	TextSize = 6,
 	Text = Config.running and "Stop" or "Resume",
 	AutoButtonColor = false,
 	ZIndex = 9,
@@ -7829,52 +7998,36 @@ UI.SWBtn = Utils.new("TextButton", {
 Utils.corner(UI.SWBtn, 5)
 UI.SWBtn.MouseEnter:Connect(function() Services.TweenService:Create(UI.SWBtn, TweenInfo.new(0.15), { BackgroundColor3 = Color3.new(1, 1, 1) }):Play() end)
 UI.SWBtn.MouseLeave:Connect(function() Services.TweenService:Create(UI.SWBtn, TweenInfo.new(0.2), { BackgroundColor3 = Color3.fromRGB(236, 236, 240) }):Play() end)
-SWHoneyH = cLabel(StatusWidget, 6, 19, 56, "0", 13, true)
+SWHoneyH = cLabel(StatusWidget, 4, 10, 34, "0", 11, true)
 SWHoneyH.TextTruncate = Enum.TextTruncate.None
-local SWLogo = Utils.new("Frame", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -5, 0, 20), Size = UDim2.fromOffset(16, 16), BackgroundTransparency = 1, ZIndex = 8 }, StatusWidget)
-registerLogo(SWLogo, 16)
-cDivider(StatusWidget, 40, SWW)
-cLabel(StatusWidget, 6, 45, 38, "Total honey", 7, false)
-SWSessH = cLabel(StatusWidget, 6, 54, 40, "0", 9, true)
-cLabel(StatusWidget, 46, 45, 38, "Uptime", 7, false)
-SWUptime = cLabel(StatusWidget, 46, 54, 40, "00:00:00", 9, true)
+cLabel(StatusWidget, 38, 15, 8, "/h", 6, false)
+cDivider(StatusWidget, 26, SWW)
+cLabel(StatusWidget, 4, 29, 6, "S", 6, false)
+SWSessH = cLabel(StatusWidget, 10, 27, 35, "0", 7, true)
+cLabel(StatusWidget, 4, 39, 6, "U", 6, false)
+SWUptime = cLabel(StatusWidget, 10, 37, 35, "00:00:00", 7, true)
 
-FPSWidget = mkCard(UDim2.new(1, -SWW - 12, 0, 153), SWW, SWH)
-FWDotHalo, UI.FWDot = cDot(FPSWidget, 8, 9)
+FPSWidget = mkCard(UDim2.new(1, -SWW - 12, 0, 70 + SWSH + 6), SWW, SWHH)
+FWDotHalo, UI.FWDot = cDot(FPSWidget, 7, 7)
 UI.sparkBars = {}
-local spark = Utils.new("Frame", { Position = UDim2.fromOffset(16, 4), Size = UDim2.fromOffset(46, 9), BackgroundTransparency = 1, ZIndex = 8 }, FPSWidget)
-for i = 1, 40 do
-	local bar = Utils.new("Frame", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromOffset((i - 1) * 1.15, 9), Size = UDim2.fromOffset(1, 2), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.25, BorderSizePixel = 0, ZIndex = 8 }, spark)
-	UI.sparkBars[i] = bar
+function UI.updateSpark() end
+local fwCells = { { "Cur", 14, 1, 11 }, { "Avg", 36, 1, 11 }, { "Min", 14, 12, 11 }, { "Max", 36, 12, 11 } }
+local fwLabels = { { "Cur", 4, 2, 10 }, { "Avg", 26, 2, 10 }, { "Min", 4, 13, 10 }, { "Max", 26, 13, 10 } }
+for i, c in ipairs(fwLabels) do
+	cLabel(FPSWidget, c[2], c[3], c[4], c[1], 6, false)
 end
-function UI.updateSpark()
-	local hist = Stats.fpsHistory
-	if not hist or #hist == 0 then return end
-	local hi = 1
-	for _, v in ipairs(hist) do if v > hi then hi = v end end
-	local off = 40 - #hist
-	for i = 1, 40 do
-		local v = hist[i - off]
-		local bar = UI.sparkBars[i]
-		if v then
-			Services.TweenService:Create(bar, TweenInfo.new(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(1, math.max(2, math.floor(v / hi * 9))) }):Play()
-		end
-	end
-end
-local fwCells = { { "Current", 8, 17 }, { "Avg", 48, 17 }, { "Min", 8, 40 }, { "Max", 48, 40 } }
 local vals = {}
 for i, c in ipairs(fwCells) do
-	cLabel(FPSWidget, c[2], c[3], 38, c[1], 7, false)
-	vals[i] = cLabel(FPSWidget, c[2], c[3] + 7, 38, "0", 10, true)
+	vals[i] = cLabel(FPSWidget, c[2], c[3], c[4], "0", 8, true)
 end
 FWFps, FWAvg, FWMin, FWMax = vals[1], vals[2], vals[3], vals[4]
-cDivider(FPSWidget, 63, SWW)
-UI.FWPing = cLabel(FPSWidget, 8, 67, 38, "Ping 0ms", 8, true)
-UI.FWPingAvg = cLabel(FPSWidget, 48, 67, 38, "Avg 0ms", 8, true)
+cDivider(FPSWidget, 25, SWW)
+UI.FWPing = cLabel(FPSWidget, 4, 27, 42, "Ping 0ms", 7, true)
+UI.FWPingAvg = cLabel(FPSWidget, 4, 36, 42, "Avg 0ms", 7, false)
 UI.FWReset = Utils.new("TextButton", {
 	AnchorPoint = Vector2.new(1, 0),
-	Position = UDim2.new(1, -5, 0, 3),
-	Size = UDim2.fromOffset(22, 11),
+	Position = UDim2.new(1, -4, 0, 1),
+	Size = UDim2.fromOffset(20, 10),
 	BackgroundTransparency = 1,
 	Font = Enum.Font.GothamMedium,
 	TextSize = 7,
@@ -7898,9 +8051,8 @@ function UI.updatePing()
 	while #UI.pingSamples > 60 do table.remove(UI.pingSamples, 1) end
 	local sum = 0
 	for _, v in ipairs(UI.pingSamples) do sum = sum + v end
-	local unit = " <font size='9' color='rgb(150,150,160)'>ms</font>"
-	UI.FWPing.Text = "Ping " .. tostring(ms) .. unit
-	UI.FWPingAvg.Text = "Avg " .. tostring(math.floor(sum / #UI.pingSamples + 0.5)) .. unit
+	UI.FWPing.Text = "Ping " .. tostring(ms) .. "ms"
+	UI.FWPingAvg.Text = "Avg " .. tostring(math.floor(sum / #UI.pingSamples + 0.5)) .. "ms"
 end
 
 function setRunning(v)
@@ -7948,6 +8100,178 @@ local function dashboardBase()
 end
 
 UI.dashHist = UI.dashHist or { hps = {}, bp = {} }
+UI.dashHist.samples = UI.dashHist.samples or {}
+UI.dashHist.longSamples = UI.dashHist.longSamples or {}
+UI.dashHist.buffs = UI.dashHist.buffs or {}
+
+local TrackedBuffs = {
+	"Inspire", "Bear Morph", "Baby Love", "Focus", "Haste", "Melody", "Pop Star",
+	"Balloon Aura", "Bomb Combo", "Mondo Bubbles", "Tide Blessing", "Guiding Star",
+	"Reindeer Fetch", "Polar Power", "Red Boost", "Blue Boost", "White Boost",
+	"Honey Mark", "Pollen Mark", "Festive Mark",
+}
+
+function Actions.buffSeconds(name)
+	local info = Actions.getBuffStart(name)
+	if type(info) == "number" then
+		return info > 0 and info or 0
+	elseif type(info) == "table" then
+		local left = tonumber(info.TimeLeft or info.timeLeft or info.Time or info.Duration)
+		if left and left > 0 then return left end
+		if info.Active == true or info.active == true then return 1 end
+	elseif info == true then
+		return 1
+	end
+	return 0
+end
+
+function Actions.statCache()
+	local now = os.clock()
+	if Runtime.statCache and now - (Runtime.statCacheAt or 0) < 4 then
+		return Runtime.statCache
+	end
+	Runtime.statCacheAt = now
+	local stats = nil
+	local ok, csc = pcall(function() return require(Services.ReplicatedStorage.ClientStatCache) end)
+	if ok and type(csc) == "table" and type(csc.Get) == "function" then
+		local ok2, data = pcall(function() return csc:Get() end)
+		if ok2 and type(data) == "table" then stats = data end
+	end
+	Runtime.statCache = stats
+	return stats
+end
+
+local InventoryAliases = {
+	treats = "Treats", treat = "Treats", treattoken = "Treats",
+	starjelly = "Star Jelly", glitter = "Glitter", enzymes = "Enzymes",
+	spiritpetal = "Spirit Petal", redxextract = "Red Extract", redextract = "Red Extract",
+	bluexextract = "Blue Extract", blueextract = "Blue Extract", glue = "Glue", oil = "Oil",
+	gumdrops = "Gumdrops", tropicaldrink = "Tropical Drink", coconut = "Coconut",
+	stinger = "Stinger", hardwax = "Hard Wax", softwax = "Soft Wax", causticwax = "Caustic Wax",
+	swirledwax = "Swirled Wax", supersmoothie = "Super Smoothie", purplesmoothie = "Purple Potion",
+	neonberry = "Neonberry", honeysuckle = "Honeysuckle", mooncharm = "Moon Charm",
+	magicbean = "Magic Bean", diamondegg = "Diamond Egg", royaljelly = "Royal Jelly",
+	turpentine = "Turpentine", staregg = "Star Egg", purplepotion = "Purple Potion",
+}
+
+local function collectItemCounts(src, out, depth)
+	if type(src) ~= "table" or depth > 2 then return end
+	for k, v in pairs(src) do
+		if type(k) == "string" then
+			local key = k:lower():gsub("[^a-z0-9]", "")
+			local num = tonumber(v)
+			if not num and type(v) == "table" then
+				num = tonumber(v.Count or v.Amount or v.count or v.amount or v.Value or v.value)
+			end
+			if num then
+				local name = InventoryAliases[key] or k
+				if out[name] == nil then out[name] = num end
+			elseif type(v) == "table" then
+				collectItemCounts(v, out, depth + 1)
+			end
+		end
+	end
+end
+
+function Actions.itemCounts()
+	local nowC = os.clock()
+	if Runtime.itemCountsCache and nowC - (Runtime.itemCountsCacheAt or 0) < 4 then
+		return Runtime.itemCountsCache
+	end
+	local out = {}
+	local stats = Actions.statCache()
+	if type(stats) == "table" then
+		for _, field in ipairs({ "Items", "Inventory", "Eggs", "items", "inventory", "eggs" }) do
+			if type(stats[field]) == "table" then
+				collectItemCounts(stats[field], out, 0)
+			end
+		end
+	end
+	local ok, csc = pcall(function() return require(Services.ReplicatedStorage.ClientStatCache) end)
+	if ok and type(csc) == "table" and type(csc.Update) == "function" then
+		for _, cat in ipairs({ "Items", "Inventory", "Eggs" }) do
+			local okU, data = pcall(function() return csc:Update(cat) end)
+			if okU and type(data) == "table" then
+				collectItemCounts(data, out, 0)
+			end
+		end
+	end
+	if out.Treats == nil then
+		local cs = LocalPlayer:FindFirstChild("CoreStats") or LocalPlayer:FindFirstChild("leaderstats")
+		local tv = cs and cs:FindFirstChild("Treats")
+		if tv then out.Treats = tonumber(tv.Value) or 0 end
+	end
+	Runtime.itemCountsCache = out
+	Runtime.itemCountsCacheAt = os.clock()
+	return out
+end
+
+function Actions.amuletData()
+	local list, moonPct = {}, 0
+	local stats = Actions.statCache()
+	local amulets = type(stats) == "table" and (stats.EquippedAmulets or stats.Amulets or stats.equippedAmulets) or nil
+	if type(amulets) ~= "table" then
+		return list, moonPct
+	end
+	local function scan(tbl, depth)
+		if type(tbl) ~= "table" or depth > 3 then return end
+		local name = nil
+		for _, key in ipairs({ "Name", "AmuletName", "Type", "DisplayName", "Id" }) do
+			if type(tbl[key]) == "string" and tbl[key] ~= "" then name = tbl[key] break end
+		end
+		if name then
+			name = name:gsub("_", " ")
+			if name:lower():find("amulet", 1, true) then
+				local entries = { name = name }
+				local function grab(t, d)
+					if type(t) ~= "table" or d > 3 then return end
+					for k, v in pairs(t) do
+						if type(k) == "string" then
+							if type(v) == "table" then
+								grab(v, d + 1)
+							elseif tonumber(v) then
+								local num, lk = tonumber(v), k:lower()
+								if name:lower():find("moon", 1, true) and lk:find("bond", 1, true) and num > 0 then
+									moonPct = math.max(moonPct, math.min(100, num))
+								elseif lk:find("stat", 1, true) or lk:find("bonus", 1, true) or lk:find("percent", 1, true) or lk:find("chance", 1, true) then
+									entries[#entries + 1] = k .. ": " .. tostring(num)
+								end
+							end
+						end
+					end
+				end
+				grab(tbl.Stats or tbl.stats or tbl, 0)
+				table.insert(list, entries)
+			end
+		else
+			for _, v in pairs(tbl) do
+				if type(v) == "table" then
+					scan(v, depth + 1)
+				elseif type(v) == "string" and v:lower():find("amulet", 1, true) then
+					local pretty = v:gsub("_", " ")
+					table.insert(list, { name = pretty })
+				end
+			end
+		end
+	end
+	scan(amulets, 0)
+	for _, item in ipairs(list) do
+		if tostring(item.name):lower():find("moon", 1, true) and moonPct == 0 then
+			moonPct = 10
+		end
+	end
+	return list, moonPct
+end
+
+local function activityState()
+	local task = tostring(Stats.currentTask or "")
+	local lt = task:lower()
+	if lt:find("convert", 1, true) then return "converting" end
+	if lt == "" or lt:find("idle", 1, true) or lt:find("wait", 1, true) or lt:find("shop", 1, true) or lt:find("claim", 1, true) or lt:find("quest", 1, true) then
+		return "other"
+	end
+	return "gathering"
+end
 
 local function scanHiveSlots()
 	local slots, seen = {}, {}
@@ -7970,35 +8294,98 @@ local function scanHiveSlots()
 		return nil
 	end
 
+	-- Level can be an attribute, a Value object or text drawn on the cell GUI.
+	local function readLevelDeep(cell)
+		for _, obj in ipairs({ cell }) do
+			for _, attr in ipairs({ "Level", "BeeLevel", "Lvl", "level" }) do
+				local ok, av = pcall(function() return obj:GetAttribute(attr) end)
+				if ok and type(av) == "number" and av >= 1 then return av end
+			end
+		end
+		local fallback = nil
+		local count = 0
+		for _, obj in ipairs(cell:GetDescendants()) do
+			count = count + 1
+			if count > 80 then break end
+			local nm = tostring(obj.Name):lower()
+			for _, attr in ipairs({ "Level", "BeeLevel", "Lvl", "level" }) do
+				local ok, av = pcall(function() return obj:GetAttribute(attr) end)
+				if ok and type(av) == "number" and av >= 1 then return av end
+			end
+			if obj:IsA("ValueBase") then
+				local ok, val = pcall(function() return obj.Value end)
+				if ok and type(val) == "number" and val >= 1 and (nm:find("level") or nm:find("lvl")) then
+					return val
+				end
+			end
+			if obj:IsA("TextLabel") or obj:IsA("TextButton") then
+				local txt = tostring(obj.Text or "")
+				local lv = tonumber(txt:match("[Ll][Vv]?%.?%s*(%d+)") or txt:match("^%s*(%d+)%s*$") or "")
+				if lv and lv >= 1 and lv <= 24 then
+					if nm:find("level") or nm:find("lvl") or txt:match("[Ll][Vv]") then
+						return lv
+					elseif fallback == nil then
+						fallback = lv
+					end
+				end
+			end
+		end
+		return fallback
+	end
+
 	for _, cell in ipairs(cells:GetChildren()) do
 		local x = cell:FindFirstChild("CellX", true)
 		local y = cell:FindFirstChild("CellY", true)
-		local bt = cell:FindFirstChild("CellType", true)
-		local beeName = bt and tostring(bt.Value) or "Empty"
-		if x and y and beeName ~= "" and beeName ~= "Empty" then
-			local cellX, cellY = tonumber(x.Value) or 0, tonumber(y.Value) or 0
+		local bt = cell:FindFirstChild("CellType", true) or cell:FindFirstChild("BeeType", true) or cell:FindFirstChild("Bee", true)
+		local beeName = nil
+		if bt then
+			local ok, val = pcall(function() return bt.Value end)
+			if ok then beeName = val end
+		end
+		if typeof(beeName) == "Instance" then beeName = beeName.Name end
+		if type(beeName) ~= "string" or beeName == "" then
+			for _, attr in ipairs({ "CellType", "BeeType", "Bee", "BeeName", "Type" }) do
+				local av = cell:GetAttribute(attr)
+				if type(av) == "string" and av ~= "" then beeName = av break end
+			end
+		end
+		if type(beeName) ~= "string" or beeName == "" then beeName = "Empty" end
+		if beeName ~= "Empty" then
+			local cellX, cellY
+			if x and y then
+				local okX, vx = pcall(function() return x.Value end)
+				local okY, vy = pcall(function() return y.Value end)
+				if okX and okY then cellX, cellY = tonumber(vx), tonumber(vy) end
+			end
+			if not cellX or not cellY then
+				local ax, ay = tostring(cell.Name):match("(%d+)[_%-x](%d+)")
+				cellX = cellX or tonumber(ax) or 0
+				cellY = cellY or tonumber(ay) or 0
+			end
 			local coordKey = tostring(cellX) .. ":" .. tostring(cellY)
 			if not seen[coordKey] then
 				seen[coordKey] = true
-				local level = tonumber(readValue(cell, { "Level", "BeeLevel" }))
+				local level = tonumber(readValue(cell, { "Level", "BeeLevel", "Lvl", "LevelValue" }))
 				if not level then
-					-- Level is drawn as text on the cell GUI (same as the reference scraper)
-					local lvlGui = cell:FindFirstChild("Level", true)
+					local lvlGui = cell:FindFirstChild("Level", true) or cell:FindFirstChild("LevelLabel", true) or cell:FindFirstChild("LvlLabel", true)
 					local lvlLabel = lvlGui and (lvlGui:IsA("TextLabel") and lvlGui or lvlGui:FindFirstChildWhichIsA("TextLabel", true))
 					level = lvlLabel and tonumber(string.match(lvlLabel.Text, "%d+")) or nil
 				end
-				level = level or 1
+				if not level then level = readLevelDeep(cell) end
+				level = math.clamp(math.floor(level or 1), 1, 24)
 				local giftedValue = readValue(cell, { "Gifted" })
 				if giftedValue == nil and cell:IsA("BasePart") then
 					local h, s = cell.Color:ToHSV()
 					giftedValue = (h >= 0.10 and h <= 0.17 and s > 0.5) or false
 				end
 				local mutationValue = readValue(cell, { "Mutation" })
+				local beequipValue = readValue(cell, { "Beequip", "EquippedItem", "Item" })
 				table.insert(slots, {
 					x = cellX, y = cellY, beeType = beeName, bee = beeName, name = beeName,
-					cell = tostring(cell.Name), level = math.clamp(math.floor(level), 1, 24),
+					cell = tostring(cell.Name), level = level,
 					gifted = giftedValue == true or tostring(giftedValue):lower() == "true",
 					mutation = mutationValue and tostring(mutationValue) or "",
+					beequip = beequipValue and tostring(beequipValue) or "",
 				})
 			end
 		end
@@ -8082,8 +8469,24 @@ local function syncDashboard()
 	end
 	local hiveSlots, hiveAvailable = scanHiveSlots()
 	local planterSlots, plantersAvailable = scanPlantersState()
+	local inventory = Actions.itemCounts()
+	local amuletList, moonPct = Actions.amuletData()
+	local giftedPuppy = false
+	for _, slot in ipairs(hiveSlots or {}) do
+		local nm = tostring(slot.bee or ""):lower()
+		if slot.gifted and (nm:find("puppy", 1, true) or nm:find("reindeer", 1, true)) then
+			giftedPuppy = true
+		end
+	end
+	local bondBuffs = { moonAmulet = moonPct or 0, giftedPuppy = giftedPuppy, reindeerAntlers = 0 }
 	local body = Services.HttpService:JSONEncode({
 		key = key,
+		online = true,
+		inventory = inventory,
+		amulets = amuletList,
+		bondBuffs = bondBuffs,
+		samples = UI.dashHist.samples,
+		longSamples = UI.dashHist.longSamples,
 		username = LocalPlayer.Name,
 		userId = LocalPlayer.UserId,
 		currentHoney = Stats.currentHoney or 0,
@@ -8123,7 +8526,7 @@ local function syncDashboard()
 		planters = planterSlots,
 		plantersAvailable = plantersAvailable,
 		logs = Logger.entries,
-		history = { honeyPerSec = UI.dashHist.hps, backpack = UI.dashHist.bp },
+		history = { honeyPerSec = UI.dashHist.hps, backpack = UI.dashHist.bp, buffs = UI.dashHist.buffs },
 		theme = {
 			am = tostring(UI.theme.am), am2 = tostring(UI.theme.am2), bg0 = tostring(UI.theme.bg0),
 			pn = tostring(UI.theme.c1), tx = tostring(UI.theme.tx),
@@ -8158,9 +8561,9 @@ local function fetchGraphPng()
 		return nil, "dashboard not configured"
 	end
 	local res, err = httpRequest({
-		Url = base .. "/api/graph.png",
+		Url = base .. "/api/graph.png?key=" .. key,
 		Method = "GET",
-		Headers = { ["x-api-key"] = key },
+		Headers = { ["x-api-key"] = key, ["Accept"] = "image/png" },
 	})
 	if not res then
 		return nil, tostring(err)
@@ -8191,69 +8594,117 @@ local function buildMultipart(boundary, payloadJson, pngBytes)
 	return table.concat(parts)
 end
 
-local function sendWebhook(isTest)
+local function webhookField(fields, name, value, inline)
+	value = tostring(value or "-")
+	if #value > 1024 then value = value:sub(1, 1021) .. "..." end
+	fields[#fields + 1] = { name = name, value = value, inline = inline == true }
+end
+
+local function sendWebhook(isTest, opts)
+	opts = opts or {}
 	local url = tostring(Config.webhookUrl or ""):gsub("%s+", "")
 	if url == "" then
 		return false, "no webhook url set"
 	end
 	if not isTest and not Config.webhookEnabled then
-		return false
+		return false, "webhook disabled"
 	end
-	local base = dashboardBase()
-	local logoUrl = base ~= "" and (base .. "/mist-v4_Logo.png") or nil
 	local fields = {}
-	local function addField(name, value, inline)
-		value = tostring(value or "Unknown")
-		if #value > 1000 then
-			value = value:sub(1, 997) .. "..."
-		end
-		fields[#fields + 1] = { name = name, value = value, inline = inline == true }
-	end
 	if isTest then
-		addField("Status", "Webhook connected", true)
+		webhookField(fields, "Status", "Webhook connected. VYTRIX sends session reports here.", false)
+		webhookField(fields, "Dashboard", dashboardBase() ~= "" and dashboardBase() or "Not set", false)
 	else
+		local hph, sess = Stats.honeyPerHour or 0, Stats.sessionHoney or 0
+		local cap = Stats.maxCapacity or 0
+		local bag = cap > 0 and math.floor((Stats.currentPollen or 0) / cap * 100 + 0.5) or 0
 		if Config.whShowHoney ~= false then
-			addField("Honey / hour", Utils.fmtHoney(Stats.honeyPerHour or 0), true)
-			addField("Session", Utils.fmtHoney(Stats.sessionHoney or 0), true)
+			webhookField(fields, "Honey / hour", Utils.fmtHoney(hph), true)
+			webhookField(fields, "Session honey", Utils.fmtHoney(sess), true)
 		end
 		if Config.whShowUptime ~= false then
-			addField("Uptime", Utils.fmtTime(Stats.uptime()), true)
+			webhookField(fields, "Uptime", Utils.fmtTime(Stats.uptime()), true)
 		end
-		addField("Pollen", Utils.fmtHoney(Stats.currentPollen or 0) .. " / " .. Utils.fmtHoney(Stats.maxCapacity or 0), true)
-		addField("Field", tostring(Stats.currentField or "?"), true)
+		webhookField(fields, "Backpack", Utils.fmtHoney(Stats.currentPollen or 0) .. " / " .. Utils.fmtHoney(cap) .. " (" .. bag .. "%)", true)
+		webhookField(fields, "Activity", "Field: " .. tostring(Stats.currentField or "?") .. "\nTask: " .. tostring(Stats.currentTask or "Idle"), true)
 		if Config.whShowItems ~= false then
-			addField("Tokens", tostring(Stats.tokensCollected or 0), true)
-			addField("Sprouts", tostring(Stats.sproutsDone or 0), true)
-			addField("Planters", tostring(Stats.plantersHarvested or 0), true)
+			webhookField(fields, "Tokens", tostring(Stats.tokensCollected or 0), true)
+			webhookField(fields, "Sprouts", tostring(Stats.sproutsDone or 0), true)
+			webhookField(fields, "Planters", tostring(Stats.plantersHarvested or 0), true)
+		end
+		if Config.whShowBalloon ~= false then
+			local okB, balloon = pcall(Actions.findOwnHiveBalloon)
+			if okB and balloon then
+				local pollen, left = 0, 0
+				pcall(function() pollen = Actions.readBalloonPollen(balloon) or 0 end)
+				pcall(function() left = Actions.balloonBlessingRemaining() or 0 end)
+				webhookField(fields, "Hive balloon", Utils.fmtHoney(pollen) .. " pollen" .. (left > 0 and (" · blessing " .. Utils.fmtTime(left)) or ""), false)
+			else
+				webhookField(fields, "Hive balloon", "No active owned hive balloon", false)
+			end
+		end
+		if Config.whShowNectars ~= false then
+			local okN, hours = pcall(Actions.nectarHours)
+			local parts = {}
+			if okN and type(hours) == "table" then
+				for _, nm in ipairs({ "comforting", "invigorating", "motivating", "refreshing", "satisfying" }) do
+					local h = tonumber(hours[nm]) or 0
+					parts[#parts + 1] = nm:sub(1, 1):upper() .. nm:sub(2) .. " " .. string.format("%.1fh", math.clamp(h, 0, 24))
+				end
+			end
+			webhookField(fields, "Nectar remaining", #parts > 0 and table.concat(parts, " · ") or "Nectar data unavailable", false)
+		end
+		if Config.whShowPlanters ~= false then
+			local okP, owned = pcall(Actions.ownedPlanters)
+			local parts = {}
+			if okP and type(owned) == "table" then
+				for i, p in ipairs(owned) do
+					if i > 4 then break end
+					local okF, fld = pcall(Actions.planterField, p.Pos, true)
+					local growth = math.floor(math.clamp((tonumber(p.GrowthPercent) or 0) * 100, 0, 100) + 0.5)
+					parts[#parts + 1] = Actions.planterName(p) .. " · " .. (okF and fld and fld.Name or "Unknown field") .. " · " .. growth .. "%"
+				end
+			end
+			webhookField(fields, "Owned planters", #parts > 0 and table.concat(parts, "\n") or "No active owned planters", false)
+		end
+		if Config.whShowConsole ~= false then
+			local logs = Logger.entries or {}
+			local lines = {}
+			for i = math.max(1, #logs - 3), #logs do
+				local e = logs[i]
+				if e then lines[#lines + 1] = "`" .. tostring(e.text or e.msg or ""):sub(1, 110) .. "`" end
+			end
+			webhookField(fields, "Recent console", #lines > 0 and table.concat(lines, "\n") or "No logs yet", false)
 		end
 	end
+	local wantGraph = (not isTest) and Config.whShowGraphs ~= false and opts.graph == true
 	local png, pngErr = nil, nil
-	if not isTest and Config.whShowGraph ~= false then
+	if wantGraph then
 		png, pngErr = fetchGraphPng()
 		if not png then
 			Logger.warn("webhook graph skipped: " .. tostring(pngErr))
 		end
 	end
 	local embed = {
-		author = { name = "VYTRIX", icon_url = logoUrl },
-		title = isTest and "Webhook test" or "Session status",
-		color = 16766720,
+		author = { name = "VYTRIX · " .. tostring(LocalPlayer.Name) },
+		title = isTest and "Webhook connected" or ("Session report · " .. tostring(Stats.currentField or "Unknown field")),
+		color = 16098596,
 		fields = fields,
-		footer = { text = LocalPlayer.Name .. " · VYTRIX" },
+		footer = { text = "VYTRIX · " .. tostring(LocalPlayer.Name) .. (isTest and "" or (" · " .. os.date("%H:%M:%S"))) },
 		timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
 	}
 	if png then
 		embed.image = { url = "attachment://vytrix-graphs.png" }
 	end
-	local payload = Services.HttpService:JSONEncode({ username = "VYTRIX", avatar_url = logoUrl, embeds = { embed } })
+	local payload = Services.HttpService:JSONEncode({ username = "VYTRIX", embeds = { embed } })
 	local res, err
 	if png then
 		local boundary = "VYTRIX" .. tostring(math.random(100000, 999999)) .. tostring(os.time())
+		local body = buildMultipart(boundary, payload, png)
 		res, err = httpRequest({
 			Url = url,
 			Method = "POST",
-			Headers = { ["Content-Type"] = "multipart/form-data; boundary=" .. boundary },
-			Body = buildMultipart(boundary, payload, png),
+			Headers = { ["Content-Type"] = "multipart/form-data; boundary=" .. boundary, ["Content-Length"] = tostring(#body) },
+			Body = body,
 		})
 	else
 		res, err = httpRequest({ Url = url, Method = "POST", Headers = { ["Content-Type"] = "application/json" }, Body = payload })
@@ -8264,7 +8715,7 @@ local function sendWebhook(isTest)
 	end
 	local code = res.StatusCode or res.status_code
 	if code ~= 204 and code ~= 200 then
-		Logger.warn("webhook rejected: HTTP " .. tostring(code))
+		Logger.warn("webhook rejected: HTTP " .. tostring(code) .. " " .. tostring(res.Body or ""):sub(1, 200))
 		return false, "HTTP " .. tostring(code)
 	end
 	return true, png and "sent with graph" or "sent"
@@ -8276,7 +8727,7 @@ task.spawn(function()
 	local n = 0
 	task.wait(3)
 	while Runtime.alive do
-		-- History is sampled every 5 seconds; the dashboard is synced every second.
+		-- Legacy 5 s series; real graph samples every 10 s (1 h) and every 60 s (12 h).
 		if n % 5 == 0 then
 			local hph = Stats.honeyPerHour or 0
 			table.insert(UI.dashHist.hps, hph / 3600)
@@ -8284,6 +8735,24 @@ task.spawn(function()
 			table.insert(UI.dashHist.bp, cap > 0 and math.min(100, math.floor((Stats.currentPollen or 0) / cap * 100)) or 0)
 			while #UI.dashHist.hps > 120 do table.remove(UI.dashHist.hps, 1) end
 			while #UI.dashHist.bp > 120 do table.remove(UI.dashHist.bp, 1) end
+		end
+		if n % 10 == 0 then
+			local cap = Stats.maxCapacity or 0
+			local bpPct = cap > 0 and math.floor(math.clamp((Stats.currentPollen or 0) / cap * 100, 0, 100) * 10 + 0.5) / 10 or 0
+			local sample = { t = os.time() * 1000, honey = Stats.currentHoney or 0, bp = bpPct, s = activityState() }
+			table.insert(UI.dashHist.samples, sample)
+			while #UI.dashHist.samples > 360 do table.remove(UI.dashHist.samples, 1) end
+			for _, name in ipairs(TrackedBuffs) do
+				local arr = UI.dashHist.buffs[name]
+				if not arr then arr = {} UI.dashHist.buffs[name] = arr end
+				local okB, left = pcall(Actions.buffSeconds, name)
+				table.insert(arr, (okB and tonumber(left)) or 0)
+				while #arr > 360 do table.remove(arr, 1) end
+			end
+			if n % 60 == 0 then
+				table.insert(UI.dashHist.longSamples, sample)
+				while #UI.dashHist.longSamples > 720 do table.remove(UI.dashHist.longSamples, 1) end
+			end
 		end
 		local okS, errS = pcall(syncDashboard)
 		if not okS and n % 30 == 0 then
@@ -8296,14 +8765,19 @@ end)
 
 task.spawn(function()
 	local last = os.clock()
+	local lastGraph = 0
 	while Runtime.alive do
 		task.wait(5)
 		local mins = math.max(1, tonumber(Config.webhookIntervalMin) or 15)
 		if Config.webhookEnabled and os.clock() - last >= mins * 60 then
 			last = os.clock()
-			local okW, errW = pcall(sendWebhook)
+			local gMins = math.max(1, tonumber(Config.graphIntervalMin) or 60)
+			local wantGraph = Config.whShowGraphs ~= false and (os.clock() - lastGraph >= gMins * 60)
+			local okW, sent, msg = pcall(sendWebhook, false, { graph = wantGraph })
 			if not okW then
-				Logger.warn("webhook error: " .. tostring(errW))
+				Logger.warn("webhook error: " .. tostring(sent))
+			elseif sent and wantGraph then
+				lastGraph = os.clock()
 			end
 		end
 	end
@@ -8625,12 +9099,14 @@ local NavIcons = {
 
 local NavGroups = {
 	{ "OVERVIEW", { { "home", "H", false }, { "stats", "#", false }, { "hive", "O", false } } },
-	{ "ACTIVITIES", {
+	{ "FARMING", {
 		{ "prio", "=", false },
 		{ "farm", "+", false },
+		{ "plant", "*", false },
+	} },
+	{ "COMBAT & QUESTS", {
 		{ "combat", "!", false },
 		{ "quest", "Q", false },
-		{ "plant", "*", false },
 		{ "toys", "T", false },
 		{ "rbc", "R", false },
 	} },
@@ -9265,6 +9741,157 @@ local function openMaterialsDrawer()
 	end)
 end
 
+local function makeMultiSelect(parent, title, items, isOnFn, setOnFn)
+	local hdr = Utils.new("TextButton", {
+		Size = UDim2.new(1, 0, 0, 26),
+		BackgroundTransparency = 0.4,
+		Font = Enum.Font.GothamMedium,
+		TextSize = 11,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		AutoButtonColor = false,
+	}, parent)
+	bindTheme(hdr, "BackgroundColor3", "c2")
+	bindTheme(hdr, "TextColor3", "tx")
+	Utils.corner(hdr, 6)
+	local allBtn = Utils.new("TextButton", {
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -6, 0.5, 0),
+		Size = UDim2.fromOffset(42, 18),
+		Font = Enum.Font.GothamBold,
+		TextSize = 10,
+		Text = "All",
+		TextColor3 = Color3.fromRGB(20, 14, 0),
+		AutoButtonColor = false,
+	}, hdr)
+	bindTheme(allBtn, "BackgroundColor3", "am")
+	Utils.corner(allBtn, 5)
+	local list = Utils.new("ScrollingFrame", {
+		Size = UDim2.new(1, 0, 0, math.min(180, #items * 20 + 4)),
+		CanvasSize = UDim2.new(),
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		ElasticBehavior = Enum.ElasticBehavior.Never,
+		ScrollBarThickness = 4,
+		BorderSizePixel = 0,
+		Visible = false,
+		ClipsDescendants = true,
+	}, parent)
+	bindTheme(list, "BackgroundColor3", "c1")
+	Utils.corner(list, 6)
+	Utils.pad(list, 2, 2, 2, 2)
+	Utils.new("UIListLayout", { Padding = UDim.new(0, 0), SortOrder = Enum.SortOrder.LayoutOrder }, list)
+	local optBtns = {}
+	local function refreshDD()
+		local sel = 0
+		for idx, it in ipairs(items) do
+			local on = isOnFn(it)
+			if on then sel = sel + 1 end
+			local btn = optBtns[idx]
+			if btn then
+				btn.Text = "   " .. (on and "✓  " or "   ") .. it
+				btn.TextColor3 = on and accentColor() or Utils.hex(UI.theme.tx)
+			end
+		end
+		local sum = (sel == #items) and "All" or (sel == 0 and "None" or (tostring(sel) .. "/" .. tostring(#items)))
+		hdr.Text = "   " .. title .. ": " .. sum
+		allBtn.Text = (sel == #items) and "None" or "All"
+	end
+	for idx, it in ipairs(items) do
+		local opt = Utils.new("TextButton", {
+			Text = "",
+			Font = Enum.Font.GothamSemibold,
+			TextSize = 11,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextTruncate = Enum.TextTruncate.AtEnd,
+			AutoButtonColor = false,
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			Size = UDim2.new(1, 0, 0, 20),
+			LayoutOrder = idx,
+		}, list)
+		optBtns[idx] = opt
+		opt.MouseButton1Click:Connect(function()
+			setOnFn(it, not isOnFn(it))
+			refreshDD()
+			saveConfig()
+		end)
+	end
+	allBtn.MouseButton1Click:Connect(function()
+		local sel = 0
+		for _, it in ipairs(items) do
+			if isOnFn(it) then sel = sel + 1 end
+		end
+		local turnOn = (sel < #items)
+		for _, it in ipairs(items) do setOnFn(it, turnOn) end
+		refreshDD()
+		saveConfig()
+	end)
+	hdr.MouseButton1Click:Connect(function()
+		list.Visible = not list.Visible
+	end)
+	refreshDD()
+	return hdr, allBtn, list, refreshDD
+end
+
+local function makeSubTabs(page, order, tabs)
+	local bar = Utils.new("ScrollingFrame", {
+		Size = UDim2.new(1, 0, 0, 28),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ScrollingDirection = Enum.ScrollingDirection.X,
+		ScrollBarThickness = 2,
+		CanvasSize = UDim2.fromOffset(0, 0),
+		AutomaticCanvasSize = Enum.AutomaticSize.X,
+		LayoutOrder = order,
+		ClipsDescendants = true,
+	}, page)
+	Utils.new("UIListLayout", {
+		FillDirection = Enum.FillDirection.Horizontal,
+		Padding = UDim.new(0, 6),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+		VerticalAlignment = Enum.VerticalAlignment.Center,
+	}, bar)
+	local btns = {}
+	local active = tabs[1]
+	local function apply()
+		local set = {}
+		for _, body in ipairs(active.cards or {}) do
+			if body and body.Parent then set[body.Parent] = true end
+		end
+		for _, t in ipairs(tabs) do
+			for _, body in ipairs(t.cards or {}) do
+				local card = body and body.Parent
+				if card then card.Visible = (active.all == true) or set[card] == true end
+			end
+		end
+		for i, b in ipairs(btns) do
+			local on = tabs[i] == active
+			b.BackgroundColor3 = on and accentColor() or Utils.hex(UI.theme.c2)
+			b.TextColor3 = on and Color3.fromRGB(18, 14, 4) or Utils.hex(UI.theme.mu)
+		end
+	end
+	for i, tab in ipairs(tabs) do
+		local b = Utils.new("TextButton", {
+			Size = UDim2.fromOffset(math.max(54, #tab.label * 6.6 + 22), 24),
+			BackgroundColor3 = Utils.hex(UI.theme.c2),
+			BorderSizePixel = 0,
+			Font = Enum.Font.GothamSemibold,
+			TextSize = 11,
+			Text = tab.label,
+			AutoButtonColor = false,
+			LayoutOrder = i,
+		}, bar)
+		Utils.corner(b, 8)
+		btns[i] = b
+		b.MouseButton1Click:Connect(function()
+			active = tab
+			apply()
+			PagesFrame.CanvasPosition = Vector2.new(0, 0)
+		end)
+	end
+	apply()
+end
+
 local function openTokenPrioritiesDrawer()
 	openDrawer("Token Priorities", function(b)
 		local hdr = Utils.new("TextLabel", { Size = UDim2.new(1, 0, 0, 16), BackgroundTransparency = 1, Font = Enum.Font.GothamMedium, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left, Text = "ACTIVE ORDER" }, b)
@@ -9475,8 +10102,8 @@ end
 
 runTab("farm", function()
 local farmPage = makePage("farm", "Farming")
-local farmL, farmR = makeTwoCols(farmPage, 1)
-local fMain = select(2, makeCard(farmL, "Farming", true, 1))
+local farmL, farmR = makeTwoCols(farmPage, 2)
+local fMain = select(2, makeCard(farmL, "Farming & Field", true, 1))
 addDropdown(fMain, "Select Field", FieldsList, function() return Config.selectedField end, function(v) Config.selectedField = v; Stats.currentField = v end, { pageId = "farm", cardTitle = "Farming" })
 addToggle(fMain, "Auto Farm", function() return Config.autoFarm end, function(v) Config.autoFarm = v end, { pageId = "farm", cardTitle = "Farming" })
 addDropdown(fMain, "Sprinkler Position", { "Center", "Edge", "Corner" }, function() return Config.sprinklerPosition end, function(v) Config.sprinklerPosition = v end, { sub = true, pageId = "farm", cardTitle = "Farming" })
@@ -9484,7 +10111,7 @@ local rotateOpts = { "Disabled" }
 for _, fn in ipairs(FieldsList) do table.insert(rotateOpts, fn) end
 addSlider(fMain, "Field Interval (minutes)", 1, 30, function() return Config.fieldInterval end, function(v) Config.fieldInterval = v end, " min", { sub = true, pageId = "farm", cardTitle = "Farming" })
 
-local fConv = select(2, makeCard(farmL, "Convert Settings", true, 2))
+local fConv = select(2, makeCard(farmL, "Conversion", true, 2))
 addToggle(fConv, "Auto Convert", function() return Config.autoConvert end, function(v) Config.autoConvert = v end, { pageId = "farm", cardTitle = "Convert Settings" })
 addToggle(fConv, "Stand In Precise Crosshair", function() return Config.standCrosshair end, function(v) Config.standCrosshair = v end, { pageId = "farm", cardTitle = "Convert Settings" })
 addSlider(fConv, "Stand In Crosshair At", 50, 100, function() return Config.standCrosshairAt end, function(v) Config.standCrosshairAt = v end, "%", { sub = true, pageId = "farm", cardTitle = "Convert Settings" })
@@ -9506,7 +10133,7 @@ addToggle(fBub, "Farm Bubbles", function() return Config.farmBubbles end, functi
 addToggle(fBub, "Farm Fuzz Bombs", function() return Config.farmFuzzBombs end, function(v) Config.farmFuzzBombs = v end, { pageId = "farm", cardTitle = "Bubbles & Fuzz Bombs" })
 addToggle(fBub, "Face Bubbles", function() return Config.faceBubbles end, function(v) Config.faceBubbles = v end, { sub = true, pageId = "farm", cardTitle = "Bubbles & Fuzz Bombs" })
 
-local fBlm = select(2, makeCard(farmL, "Blooms & Field Extras", true, 5))
+local fBlm = select(2, makeCard(farmL, "Blooms & Extras", true, 5))
 addToggle(fBlm, "Farm Blooms", function() return Config.farmBlooms end, function(v) Config.farmBlooms = v end, { pageId = "farm", cardTitle = "Blooms & Field Extras" })
 addToggle(fBlm, "Collect Bloom Petals", function() return Config.farmPetalDrops end, function(v) Config.farmPetalDrops = v end, { pageId = "farm", cardTitle = "Blooms & Field Extras" })
 addToggle(fBlm, "Walk Through Flames", function() return Config.walkFlames end, function(v) Config.walkFlames = v end, { pageId = "farm", cardTitle = "Blooms & Field Extras" })
@@ -9522,11 +10149,11 @@ addToggle(fPass, "Scorch Star", function() return Config.farmScorchStar end, fun
 addSlider(fPass, "Min tokens before X-Flame", 15, 28, function() return Config.scorchMinTokens end, function(v) Config.scorchMinTokens = v end, "", { sub = true, pageId = "farm", cardTitle = "SSA Passives" })
 addToggle(fPass, "Star Saw", function() return Config.autoStarSaw end, function(v) Config.autoStarSaw = v end, { warn = true, pageId = "farm", cardTitle = "SSA Passives" })
 
-local fMat = select(2, makeCard(farmR, "Use Materials", true, 4))
+local fMat = select(2, makeCard(farmR, "Buff Materials", true, 4))
 addToggle(fMat, "Use Materials", function() return Config.useMaterials end, function(v) Config.useMaterials = v end, { pageId = "farm", cardTitle = "Use Materials" })
 addButton(fMat, "Materials Menu", "Open", openMaterialsDrawer, false, { pageId = "farm", cardTitle = "Use Materials" })
 
-local fTok = select(2, makeCard(farmR, "Tokens", true, 1))
+local fTok = select(2, makeCard(farmR, "Tokens & Ability Tokens", true, 1))
 addToggle(fTok, "Farm Digital Smiley", function() return Config.farmDigitalSmiley end, function(v) Config.farmDigitalSmiley = v end, { gear = openDigitalSmileyDrawer, pageId = "farm", cardTitle = "Tokens" })
 addToggle(fTok, "Farm Digital Duped Tokens", function() return Config.farmDigitalDuped end, function(v) Config.farmDigitalDuped = v end, { gear = openDigitalSmileyDrawer, pageId = "farm", cardTitle = "Tokens" })
 addToggle(fTok, "Fast tween to rare items", function() return Config.fastrare end, function(v) Config.fastrare = v end, { pageId = "farm", cardTitle = "Tokens" })
@@ -9634,9 +10261,18 @@ do
 	end)
 	refreshRareDropdown()
 end
+makeMultiSelect(fTok, "Ability tokens to collect", AbilityTokenOrder, function(v)
+	return type(Config.abilityTokens) ~= "table" or Config.abilityTokens[v] ~= false
+end, function(v, on)
+	if type(Config.abilityTokens) ~= "table" then
+		Config.abilityTokens = {}
+	end
+	Config.abilityTokens[v] = on and true or false
+end)
+addNote(fTok, "Unticked ability tokens are ignored. Ticked types are collected first, in the order set below.")
 addButton(fTok, "Token priority order", "Edit", openTokenPrioritiesDrawer, false)
 
-local fSpr = select(2, makeCard(farmR, "Sprout Settings", true, 2))
+local fSpr = select(2, makeCard(farmR, "Sprouts", true, 2))
 addToggle(fSpr, "Farm Sprouts", function() return Config.farmSprouts end, function(v) Config.farmSprouts = v end, { pageId = "farm", cardTitle = "Sprout Settings" })
 addToggle(fSpr, "Farm Basic Sprouts", function() return Config.farmbasic end, function(v) Config.farmbasic = v end, { sub = true, pageId = "farm", cardTitle = "Sprout Settings" })
 addToggle(fSpr, "Farm Rare Sprouts", function() return Config.farmrare end, function(v) Config.farmrare = v end, { sub = true, pageId = "farm", cardTitle = "Sprout Settings" })
@@ -9651,7 +10287,15 @@ addToggle(fSpr, "Spends Magic Beans", function() return Config.spendMagicBeans e
 addToggle(fSpr, "Plant During Day Only", function() return Config.plantDayOnly end, function(v) Config.plantDayOnly = v end, { sub = true, pageId = "farm", cardTitle = "Sprout Settings" })
 addToggle(fSpr, "Plant During Night Only", function() return Config.plantNightOnly end, function(v) Config.plantNightOnly = v end, { sub = true, pageId = "farm", cardTitle = "Sprout Settings" })
 
-local fCoco = select(2, makeCard(farmR, "Coconuts & Showers", true, 3))
+local fCoco = select(2, makeCard(farmR, "Coconuts & Star Showers", true, 3))
+makeSubTabs(farmPage, 1, {
+	{ label = "All", all = true, cards = {} },
+	{ label = "Field", cards = { fMain, fConv, fPuff } },
+	{ label = "Tokens", cards = { fTok } },
+	{ label = "Sprouts", cards = { fSpr, fCoco } },
+	{ label = "Buffs", cards = { fMat, fPass } },
+	{ label = "Extras", cards = { fBub, fBlm } },
+})
 addToggle(fCoco, "Collect Coconuts", function() return Config.collectCoconuts end, function(v) Config.collectCoconuts = v end, { pageId = "farm", cardTitle = "Coconuts & Showers" })
 addToggle(fCoco, "Farm Combo Coconuts", function() return Config.farmComboCoconuts end, function(v) Config.farmComboCoconuts = v end, { pageId = "farm", cardTitle = "Coconuts & Showers" })
 addToggle(fCoco, "Run Without Autofarm", function() return Config.cocoWithoutAutofarm end, function(v) Config.cocoWithoutAutofarm = v end, { sub = true, pageId = "farm", cardTitle = "Coconuts & Showers" })
@@ -10042,7 +10686,7 @@ end)
 
 runTab("config", function()
 local cfgPage = makePage("config", "Config")
-local cfgL, cfgR = makeTwoCols(cfgPage, 1)
+local cfgL, cfgR = makeTwoCols(cfgPage, 2)
 local cfgTh = select(2, makeCard(cfgL, "Theme", false, 1))
 local swRow = Utils.new("Frame", { Size = UDim2.new(1, 0, 0, 32), BackgroundTransparency = 1 }, cfgTh)
 Utils.new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 8) }, swRow)
@@ -10457,6 +11101,12 @@ local cfgLg = select(2, makeCard(cfgPage, "VYTRIX Branding", false, 2))
 addNote(cfgLg, "The VYTRIX star logo is used across the main window, status widget, and session panels.")
 
 local cfgSl = select(2, makeCard(cfgPage, "Slider style (15 animated)", false, 3))
+makeSubTabs(cfgPage, 1, {
+	{ label = "All", all = true, cards = {} },
+	{ label = "Appearance", cards = { cfgTh, cfgLg, cfgSl } },
+	{ label = "Movement", cards = { cfgMove } },
+	{ label = "Profiles & Backup", cards = { cfgProf, cfgBak } },
+})
 local slGrid = Utils.new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, ClipsDescendants = true }, cfgSl)
 Utils.new("UIGridLayout", { CellSize = UDim2.new(0.333, -4, 0, 48), CellPadding = UDim2.fromOffset(6, 6) }, slGrid)
 local slBtns = {}
@@ -10930,7 +11580,7 @@ task.spawn(function()
 		end)
 		pcall(function()
 			SWState.Text = Stats.currentTask
-			SWHoneyH.Text = hh .. "<font size='12' color='rgb(150,150,160)'> /h</font>"
+			SWHoneyH.Text = hh
 			SWSessH.Text = sh
 			SWUptime.Text = up
 		end)
