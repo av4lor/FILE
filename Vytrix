@@ -662,10 +662,15 @@ local function loadConfig()
 			local raw = readfile(Compat.CFG_FILE)
 			local decoded = Services.HttpService:JSONDecode(raw)
 			if type(decoded) == "table" then
-				if type(decoded.taskPriorities) == "table" then
-					decoded.taskPriorities = Utils.orderWithDefaults(decoded.taskPriorities, TaskPriorityDefault)
+				if decoded.autoload == false then
+					-- Auto load is off: start from the defaults and only remember that setting.
+					Config.autoload = false
+				else
+					if type(decoded.taskPriorities) == "table" then
+						decoded.taskPriorities = Utils.orderWithDefaults(decoded.taskPriorities, TaskPriorityDefault)
+					end
+					ConfigSaver.merge(Config, decoded)
 				end
-				ConfigSaver.merge(Config, decoded)
 			end
 		end
 		if isfile(Compat.PROFILES_FILE) then
@@ -7274,15 +7279,16 @@ Utils.corner(SearchBadge, 10)
 
 RestorePill = Utils.new("TextButton", {
 	Name = "RestoreSquircle",
-	Position = UDim2.new(0.5, -13, 0, 14),
-	Size = UDim2.fromOffset(33, 33),
+	Position = UDim2.new(0.5, -20, 0, 14),
+	Size = UDim2.fromOffset(40, 40),
+	BackgroundTransparency = 0,
 	Text = "",
 	Visible = false,
 	AutoButtonColor = false,
 	ClipsDescendants = true,
 	ZIndex = 100,
 }, ScreenGui)
-bindTheme(RestorePill, "BackgroundColor3", "pn")
+bindTheme(RestorePill, "BackgroundColor3", "c1")
 Utils.corner(RestorePill, 8)
 local rpSt = Utils.stroke(RestorePill, accentColor(), 1, 0.3)
 bindTheme(rpSt, "Color", "am")
@@ -7308,11 +7314,11 @@ Services.TweenService:Create(rpSheenGrad, TweenInfo.new(1.8, Enum.EasingStyle.Qu
 local rpLogo = Utils.new("Frame", {
 	AnchorPoint = Vector2.new(0.5, 0.5),
 	Position = UDim2.fromScale(0.5, 0.5),
-	Size = UDim2.fromOffset(23, 23),
+	Size = UDim2.fromOffset(32, 32),
 	BackgroundTransparency = 1,
 	ZIndex = 102,
 }, RestorePill)
-registerLogo(rpLogo, 23)
+registerLogo(rpLogo, 32)
 makeDraggable(RestorePill, RestorePill)
 MinAnimOverlay = Utils.new("Frame", {
 	Name = "MinAnimOverlay",
@@ -7372,8 +7378,8 @@ local function playMinimizeAnim()
 		Services.TweenService:Create(MinAnimOrbScale, TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut), { Scale = 0.8 }):Play()
 		task.delay(0.26, function()
 			RestorePill.Visible = true
-			RestorePill.Size = UDim2.fromOffset(29, 29)
-			Services.TweenService:Create(RestorePill, TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(41, 41) }):Play()
+			RestorePill.Size = UDim2.fromOffset(32, 32)
+			Services.TweenService:Create(RestorePill, TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(40, 40) }):Play()
 			MinAnimOverlay.Visible = false
 			RootScale.Scale = fit
 			minAnimating = false
@@ -7603,15 +7609,17 @@ local function mkCard(defaultPos, w, h)
 	local c = Utils.new("Frame", {
 		Position = defaultPos,
 		Size = UDim2.fromOffset(w, h),
-		BackgroundColor3 = Color3.new(1, 1, 1),
-		BackgroundTransparency = 0.03,
+		BackgroundColor3 = T.c1,
+		BackgroundTransparency = 0.04,
 		Active = true,
 		ClipsDescendants = true,
 		ZIndex = 5,
 	}, ScreenGui)
-	Utils.corner(c, 14)
-	Utils.stroke(c, Color3.new(1, 1, 1), 1, 0.88)
+	bindTheme(c, "BackgroundColor3", "c1")
+	Utils.corner(c, 12)
+	Utils.stroke(c, Color3.new(1, 1, 1), 1, 0.9)
 	local g = Utils.new("UIGradient", { Rotation = 125, Color = ColorSequence.new(Color3.fromRGB(40, 40, 46), Color3.fromRGB(11, 11, 13)) }, c)
+g.Enabled = false
 	local sheen = Utils.new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 6 }, c)
 	local sg = Utils.new("UIGradient", { Rotation = 20, Offset = Vector2.new(-1.2, 0), Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.45, 1), NumberSequenceKeypoint.new(0.5, 0.93), NumberSequenceKeypoint.new(0.55, 1), NumberSequenceKeypoint.new(1, 1) }) }, sheen)
 	sheen.BackgroundTransparency = 0
@@ -7667,16 +7675,26 @@ local function cDot(parent, x, y)
 	return halo, dot
 end
 
-local CW = 176
+local CW = 96
 
-StatusWidget = mkCard(UDim2.new(1, -CW - 12, 0, 70), CW, 102)
-SWDotHalo, UI.SWDot = cDot(StatusWidget, 18, 19)
-SWState = cLabel(StatusWidget, 30, 11, 78, "Farming", 11, false)
+StatusWidget = mkCard(UDim2.new(1, -CW - 12, 0, 70), CW, 214)
+SWDotHalo, UI.SWDot = cDot(StatusWidget, 14, 14)
+SWState = cLabel(StatusWidget, 24, 6, CW - 30, "Farming", 9, false)
 bindTheme(SWState, "TextColor3", "tx")
+local SWLogo = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 30), Size = UDim2.fromOffset(38, 38), BackgroundTransparency = 1, ZIndex = 8 }, StatusWidget)
+registerLogo(SWLogo, 38)
+cLabel(StatusWidget, 12, 74, CW - 24, "Honey / h", 8, false)
+SWHoneyH = cLabel(StatusWidget, 12, 84, CW - 24, "0", 13, true)
+SWHoneyH.TextTruncate = Enum.TextTruncate.AtEnd
+cDivider(StatusWidget, 106, CW)
+cLabel(StatusWidget, 12, 112, CW - 24, "Total honey", 8, false)
+SWSessH = cLabel(StatusWidget, 12, 122, CW - 24, "0", 10, true)
+cLabel(StatusWidget, 12, 142, CW - 24, "Uptime", 8, false)
+SWUptime = cLabel(StatusWidget, 12, 152, CW - 24, "00:00:00", 10, true)
 UI.SWBtn = Utils.new("TextButton", {
-	AnchorPoint = Vector2.new(1, 0),
-	Position = UDim2.new(1, -10, 0, 8),
-	Size = UDim2.fromOffset(60, 22),
+	AnchorPoint = Vector2.new(0.5, 1),
+	Position = UDim2.new(0.5, 0, 1, -8),
+	Size = UDim2.fromOffset(CW - 20, 22),
 	BackgroundColor3 = Color3.fromRGB(236, 236, 240),
 	TextColor3 = Color3.fromRGB(14, 14, 18),
 	Font = Enum.Font.GothamBold,
@@ -7688,23 +7706,14 @@ UI.SWBtn = Utils.new("TextButton", {
 Utils.corner(UI.SWBtn, 8)
 UI.SWBtn.MouseEnter:Connect(function() Services.TweenService:Create(UI.SWBtn, TweenInfo.new(0.15), { BackgroundColor3 = Color3.new(1, 1, 1) }):Play() end)
 UI.SWBtn.MouseLeave:Connect(function() Services.TweenService:Create(UI.SWBtn, TweenInfo.new(0.2), { BackgroundColor3 = Color3.fromRGB(236, 236, 240) }):Play() end)
-SWHoneyH = cLabel(StatusWidget, 12, 34, 104, "0", 24, true)
-SWHoneyH.TextTruncate = Enum.TextTruncate.None
-local SWLogo = Utils.new("Frame", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -10, 0, 34), Size = UDim2.fromOffset(32, 32), BackgroundTransparency = 1, ZIndex = 8 }, StatusWidget)
-registerLogo(SWLogo, 32)
-cDivider(StatusWidget, 68, CW)
-cLabel(StatusWidget, 12, 74, 70, "Total honey", 9, false)
-SWSessH = cLabel(StatusWidget, 12, 85, 76, "0", 12, true)
-cLabel(StatusWidget, CW / 2 + 4, 74, 70, "Uptime", 9, false)
-SWUptime = cLabel(StatusWidget, CW / 2 + 4, 85, 76, "00:00:00", 12, true)
 
-FPSWidget = mkCard(UDim2.new(1, -CW - 12, 0, 184), CW, 118)
-FWDotHalo, UI.FWDot = cDot(FPSWidget, 18, 19)
-bindTheme(cLabel(FPSWidget, 30, 11, 70, "FPS monitor", 11, false), "TextColor3", "tx")
+FPSWidget = mkCard(UDim2.new(1, -CW - 12, 0, 292), CW, 214)
+FWDotHalo, UI.FWDot = cDot(FPSWidget, 14, 14)
+bindTheme(cLabel(FPSWidget, 24, 6, CW - 30, "Monitor", 9, false), "TextColor3", "tx")
 UI.sparkBars = {}
-local spark = Utils.new("Frame", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -10, 0, 8), Size = UDim2.fromOffset(64, 20), BackgroundTransparency = 1, ZIndex = 8 }, FPSWidget)
+local spark = Utils.new("Frame", { Position = UDim2.fromOffset(10, 28), Size = UDim2.fromOffset(CW - 20, 22), BackgroundTransparency = 1, ZIndex = 8 }, FPSWidget)
 for i = 1, 40 do
-	local bar = Utils.new("Frame", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromOffset((i - 1) * 1.6, 20), Size = UDim2.fromOffset(1, 2), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.45, BorderSizePixel = 0, ZIndex = 8 }, spark)
+	local bar = Utils.new("Frame", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromOffset((i - 1) * (CW - 20) / 40, 22), Size = UDim2.fromOffset(1, 2), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.45, BorderSizePixel = 0, ZIndex = 8 }, spark)
 	UI.sparkBars[i] = bar
 end
 function UI.updateSpark()
@@ -7721,23 +7730,21 @@ function UI.updateSpark()
 		end
 	end
 end
-local colW = (CW - 24) / 4
-local names = { "Current", "Avg", "Min", "Max" }
-local vals = {}
-for i, n in ipairs(names) do
-	cLabel(FPSWidget, 12 + (i - 1) * colW, 36, colW, n, 8, false)
-	vals[i] = cLabel(FPSWidget, 12 + (i - 1) * colW, 47, colW, "0", 12, true)
-end
-FWFps, FWAvg, FWMin, FWMax = vals[1], vals[2], vals[3], vals[4]
-cDivider(FPSWidget, 70, CW)
-cLabel(FPSWidget, 12, 76, 70, "Ping", 9, false)
-UI.FWPing = cLabel(FPSWidget, 12, 87, 76, "0 <font size='9' color='rgb(150,150,160)'>ms</font>", 12, true)
-cLabel(FPSWidget, CW / 2 + 4, 76, 70, "Avg ping", 9, false)
-UI.FWPingAvg = cLabel(FPSWidget, CW / 2 + 4, 87, 76, "0 <font size='9' color='rgb(150,150,160)'>ms</font>", 12, true)
+cLabel(FPSWidget, 12, 56, CW - 24, "FPS", 8, false)
+FWFps = cLabel(FPSWidget, 12, 66, CW - 24, "0", 14, true)
+cLabel(FPSWidget, 12, 86, CW - 24, "Average", 8, false)
+FWAvg = cLabel(FPSWidget, 12, 96, CW - 24, "0", 10, true)
+cLabel(FPSWidget, 12, 116, CW - 24, "Min", 8, false)
+FWMin = cLabel(FPSWidget, 12, 126, CW - 24, "0", 10, true)
+cLabel(FPSWidget, 12, 146, CW - 24, "Max", 8, false)
+FWMax = cLabel(FPSWidget, 12, 156, CW - 24, "0", 10, true)
+UI.FWPing = cLabel(FPSWidget, 12, 176, CW - 24, "0 ms", 9, true)
+UI.FWPingAvg = cLabel(FPSWidget, 12, 176, CW - 24, "0 ms", 9, true)
+UI.FWPingAvg.Visible = false
 UI.FWReset = Utils.new("TextButton", {
-	AnchorPoint = Vector2.new(1, 1),
-	Position = UDim2.new(1, -8, 1, -6),
-	Size = UDim2.fromOffset(34, 14),
+	AnchorPoint = Vector2.new(0.5, 1),
+	Position = UDim2.new(0.5, 0, 1, -8),
+	Size = UDim2.fromOffset(CW - 20, 20),
 	BackgroundTransparency = 1,
 	Font = Enum.Font.GothamMedium,
 	TextSize = 9,
