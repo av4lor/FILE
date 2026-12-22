@@ -662,15 +662,10 @@ local function loadConfig()
 			local raw = readfile(Compat.CFG_FILE)
 			local decoded = Services.HttpService:JSONDecode(raw)
 			if type(decoded) == "table" then
-				if decoded.autoload == false then
-					-- Auto load is off: start from the defaults and only remember that setting.
-					Config.autoload = false
-				else
-					if type(decoded.taskPriorities) == "table" then
-						decoded.taskPriorities = Utils.orderWithDefaults(decoded.taskPriorities, TaskPriorityDefault)
-					end
-					ConfigSaver.merge(Config, decoded)
+				if type(decoded.taskPriorities) == "table" then
+					decoded.taskPriorities = Utils.orderWithDefaults(decoded.taskPriorities, TaskPriorityDefault)
 				end
+				ConfigSaver.merge(Config, decoded)
 			end
 		end
 		if isfile(Compat.PROFILES_FILE) then
@@ -694,10 +689,6 @@ local function loadConfig()
 end
 
 loadConfig()
-if type(Config.dashboardUrl) ~= "string" or Config.dashboardUrl == "" or Config.dashboardUrl:find("mist-v4-dashboard", 1, true) then
-	Config.dashboardUrl = DefaultConfig.dashboardUrl
-end
-Config.dashboardUrl = Config.dashboardUrl:gsub("/+$", "")
 Config.running = true
 
 local Logger = {
@@ -1192,70 +1183,183 @@ function Mover.defaultInterrupt()
 	return Runtime.lootNearby
 end
 
-function Mover.randomPath(fromPos, toPos)
-	local flat = Vector3.new(toPos.X - fromPos.X, 0, toPos.Z - fromPos.Z)
-	local len = flat.Magnitude
-	if len < 10 then
-		return { toPos }
+local PathfindingService = game:GetService("PathfindingService")
+
+Mover.blacklist = {}
+Mover.failCounts = {}
+Mover.BLACKLIST_SECONDS = 3600
+Mover.MAX_FAILS = 3
+
+local function areaKey(p)
+	return math.floor(p.X / 12) .. ":" .. math.floor(p.Y / 12) .. ":" .. math.floor(p.Z / 12)
+end
+
+function Mover.isBlacklisted(pos)
+	local k = areaKey(pos)
+	local expires = Mover.blacklist[k]
+	if not expires then
+		return false
 	end
-	local dir = flat.Unit
-	local perp = Vector3.new(-dir.Z, 0, dir.X)
-	local n = math.clamp(math.floor(len / 14), 1, 6)
-	local maxSide = math.min(8, len * 0.18)
-	local out = {}
-	for i = 1, n - 1 do
-		local base = fromPos:Lerp(toPos, i / n)
-		local side = (math.random() * 2 - 1) * maxSide
-		table.insert(out, base + perp * side + Vector3.new(0, math.random() * 1.5, 0))
+	if os.time() < expires then
+		return true
 	end
-	table.insert(out, toPos)
-	return out
+	Mover.blacklist[k] = nil
+	return false
+end
+
+local function recordFailure(pos, reason)
+	local k = areaKey(pos)
+	local n = (Mover.failCounts[k] or 0) + 1
+	Mover.failCounts[k] = n
+	if n >= Mover.MAX_FAILS then
+		Mover.failCounts[k] = nil
+		Mover.blacklist[k] = os.time() + Mover.BLACKLIST_SECONDS
+		Logger.warn("[Mover] area blacklisted for 1 hour after " .. Mover.MAX_FAILS .. " failed routes: " .. tostring(reason))
+	else
+		Logger.info("[Mover] route failed (" .. n .. "/" .. Mover.MAX_FAILS .. "): " .. tostring(reason))
+	end
+end
+
+local function recordSuccess(pos)
+	Mover.failCounts[areaKey(pos)] = nil
+end
+
+local function groundedGoal(pos, char)
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { char }
+	local hit = workspace:Raycast(pos + Vector3.new(0, 60, 0), Vector3.new(0, -160, 0), params)
+	if hit and hit.Instance and hit.Instance.CanCollide then
+		return Vector3.new(pos.X, hit.Position.Y + 3, pos.Z)
+	end
+	return pos
+end
+
+local function computeRoute(from, to)
+	local ok, path = pcall(PathfindingService.CreatePath, PathfindingService, {
+		AgentRadius = 2,
+		AgentHeight = 5,
+		AgentCanJump = true,
+		AgentCanClimb = false,
+		WaypointSpacing = 4,
+	})
+	if not ok or not path then
+		return nil, "CreatePath failed"
+	end
+	local computed, err = pcall(path.ComputeAsync, path, from, to)
+	if not computed then
+		return nil, "ComputeAsync error: " .. tostring(err)
+	end
+	if path.Status ~= Enum.PathStatus.Success then
+		return nil, "no route (" .. tostring(path.Status) .. ")"
+	end
+	return path
+end
+
+local function walkWaypoints(path, gen, serial, interruptFn)
+	local waypoints = path:GetWaypoints()
+	for _, wp in ipairs(waypoints) do
+		local target = wp.Position
+		local stuckJumps = 0
+		local t0 = os.clock()
+		local _, hum, root = Game.character()
+		if not hum or not root or hum.Health <= 0 then
+			return false, "dead"
+		end
+		hum:MoveTo(target)
+		if wp.Action == Enum.PathWaypointAction.Jump then
+			hum.Jump = true
+		end
+		local lastPos, stuckSince = root.Position, os.clock()
+		while true do
+			if not Mover.isValid(gen) or Runtime.moveSerial ~= serial then
+				return false, "cancelled"
+			end
+			if interruptFn and interruptFn() then
+				return false, "interrupted"
+			end
+			local _, h2, r2 = Game.character()
+			if not h2 or not r2 or h2.Health <= 0 then
+				return false, "dead"
+			end
+			local flat = Vector3.new(r2.Position.X - target.X, 0, r2.Position.Z - target.Z).Magnitude
+			if flat < 3 and math.abs(r2.Position.Y - target.Y) < 6 then
+				break
+			end
+			if os.clock() - t0 > 7 then
+				return false, "waypoint timeout"
+			end
+			if (r2.Position - lastPos).Magnitude > 0.4 then
+				lastPos = r2.Position
+				stuckSince = os.clock()
+			elseif os.clock() - stuckSince > 0.9 then
+				stuckJumps = stuckJumps + 1
+				if stuckJumps > 3 then
+					return false, "stuck"
+				end
+				h2.Jump = true
+				h2:MoveTo(target)
+				stuckSince = os.clock()
+			end
+			task.wait(0.1)
+		end
+	end
+	return true
 end
 
 function Mover.moveTo(targetPos, gen, useTween, interruptFn)
-	local _, hum, root = Game.character()
-	if not hum or not root then
+	local char, hum, root = Game.character()
+	if not hum or not root or hum.Health <= 0 then
 		return false
 	end
 	local dist = (root.Position - targetPos).Magnitude
 	if dist < 4 then
 		return true
 	end
-	if useTween or dist > 90 then
-		return Mover.tweenTo(targetPos, gen, nil, interruptFn)
+	if Mover.isBlacklisted(targetPos) then
+		task.wait(0.25)
+		return false
 	end
+	Mover.cancel()
+	pcall(function()
+		if hum:GetState() == Enum.HumanoidStateType.Physics then
+			hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+		end
+	end)
+	local serial = Runtime.moveSerial or 0
 	Mover.updatePathVisual(root.Position, targetPos)
-	local longTrip = dist > 25
-	local function interrupted()
-		if Runtime.cancelRequested then
-			return true
-		end
-		if interruptFn and interruptFn() then
-			return true
-		end
-		if not longTrip then
-			return false
-		end
-		return Mover.defaultInterrupt()
-	end
-	local legs = Mover.randomPath(root.Position, targetPos)
-	local baseSpeed = math.clamp(tonumber(Config.tweenSpeed) or 6, 1, 12) * 10
-	for i, leg in ipairs(legs) do
-		if not Mover.isValid(gen) or interrupted() then
-			return false
-		end
-		local speed = baseSpeed * (0.8 + math.random() * 0.4)
-		if not Mover.tweenTo(leg, gen, speed, interrupted) then
-			if interrupted() or not Mover.isValid(gen) then
-				return false
+	local goal = groundedGoal(targetPos, char)
+	local ok, why = false, "no attempt"
+	for _ = 1, 2 do
+		local path, perr = computeRoute(root.Position, goal)
+		if not path then
+			why = perr
+		else
+			local walked, wwhy = walkWaypoints(path, gen, serial, interruptFn)
+			if walked then
+				local _, _, now = Game.character()
+				ok = now ~= nil and (now.Position - targetPos).Magnitude <= 6
+				why = ok and "arrived" or "ended short"
+				break
+			end
+			why = wwhy
+			if wwhy == "cancelled" or wwhy == "interrupted" or wwhy == "dead" then
+				break
 			end
 		end
-		if i < #legs then
-			task.wait(0.05 + math.random() * 0.2)
+	end
+	if not ok and (useTween or dist > 90) and Mover.isValid(gen) and Runtime.moveSerial == serial and not Mover.isBlacklisted(targetPos) then
+		ok = Mover.tweenTo(targetPos, gen, nil, interruptFn)
+		why = ok and "tween fallback" or "tween failed"
+	end
+	if Mover.isValid(gen) and why ~= "cancelled" and why ~= "interrupted" and why ~= "dead" then
+		if ok then
+			recordSuccess(targetPos)
+		else
+			recordFailure(targetPos, why)
 		end
 	end
-	local _, _, rootNow = Game.character()
-	return rootNow ~= nil and (rootNow.Position - targetPos).Magnitude <= 6
+	return ok
 end
 
 local Actions = {}
@@ -6919,8 +7023,9 @@ local RootFrame = Utils.new("Frame", {
 local function calcFitScale()
 	local cam = workspace.CurrentCamera
 	local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
-	local fit = math.min(1, (vp.X - 24) / 920, (vp.Y - 24) / 580)
-	return math.clamp(fit * ((tonumber(Config.menuScale) or 100) / 100), 0.45, 1.35)
+	local room = math.min((vp.X - 16) / 920, (vp.Y - 16) / 580)
+	local wanted = math.min(1, room) * ((tonumber(Config.menuScale) or 100) / 100)
+	return math.clamp(math.min(wanted, room), 0.25, 1.35)
 end
 local RootScale = Utils.new("UIScale", {
 	Scale = calcFitScale(),
@@ -7233,7 +7338,7 @@ BrandLabel = Utils.new("TextLabel", {
 	TextSize = 16,
 	TextXAlignment = Enum.TextXAlignment.Left,
 	RichText = true,
-	Text = "soren",
+	Text = "VYTRIX",
 	ZIndex = 12,
 }, TopBar)
 bindTheme(BrandLabel, "TextColor3", "tx")
@@ -7279,16 +7384,15 @@ Utils.corner(SearchBadge, 10)
 
 RestorePill = Utils.new("TextButton", {
 	Name = "RestoreSquircle",
-	Position = UDim2.new(0.5, -20, 0, 14),
-	Size = UDim2.fromOffset(40, 40),
-	BackgroundTransparency = 0,
+	Position = UDim2.new(0.5, -13, 0, 14),
+	Size = UDim2.fromOffset(33, 33),
 	Text = "",
 	Visible = false,
 	AutoButtonColor = false,
 	ClipsDescendants = true,
 	ZIndex = 100,
 }, ScreenGui)
-bindTheme(RestorePill, "BackgroundColor3", "c1")
+bindTheme(RestorePill, "BackgroundColor3", "pn")
 Utils.corner(RestorePill, 8)
 local rpSt = Utils.stroke(RestorePill, accentColor(), 1, 0.3)
 bindTheme(rpSt, "Color", "am")
@@ -7314,11 +7418,11 @@ Services.TweenService:Create(rpSheenGrad, TweenInfo.new(1.8, Enum.EasingStyle.Qu
 local rpLogo = Utils.new("Frame", {
 	AnchorPoint = Vector2.new(0.5, 0.5),
 	Position = UDim2.fromScale(0.5, 0.5),
-	Size = UDim2.fromOffset(32, 32),
+	Size = UDim2.fromOffset(23, 23),
 	BackgroundTransparency = 1,
 	ZIndex = 102,
 }, RestorePill)
-registerLogo(rpLogo, 32)
+registerLogo(rpLogo, 23)
 makeDraggable(RestorePill, RestorePill)
 MinAnimOverlay = Utils.new("Frame", {
 	Name = "MinAnimOverlay",
@@ -7378,8 +7482,8 @@ local function playMinimizeAnim()
 		Services.TweenService:Create(MinAnimOrbScale, TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut), { Scale = 0.8 }):Play()
 		task.delay(0.26, function()
 			RestorePill.Visible = true
-			RestorePill.Size = UDim2.fromOffset(32, 32)
-			Services.TweenService:Create(RestorePill, TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(40, 40) }):Play()
+			RestorePill.Size = UDim2.fromOffset(29, 29)
+			Services.TweenService:Create(RestorePill, TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(41, 41) }):Play()
 			MinAnimOverlay.Visible = false
 			RootScale.Scale = fit
 			minAnimating = false
@@ -7421,6 +7525,38 @@ local function playRestoreAnim()
 end
 
 RestorePill.MouseButton1Click:Connect(playRestoreAnim)
+do
+	local viewportConn = nil
+	local function keepOnScreen(frame)
+		local cam = workspace.CurrentCamera
+		if not (cam and frame and frame.Parent and frame.Visible) then return end
+		local vp, pos, size = cam.ViewportSize, frame.AbsolutePosition, frame.AbsoluteSize
+		local dx = math.clamp(pos.X, 0, math.max(0, vp.X - size.X)) - pos.X
+		local dy = math.clamp(pos.Y, 0, math.max(0, vp.Y - size.Y)) - pos.Y
+		if dx ~= 0 or dy ~= 0 then
+			local at = frame.Position
+			frame.Position = UDim2.new(at.X.Scale, at.X.Offset + dx, at.Y.Scale, at.Y.Offset + dy)
+		end
+	end
+	local function refit()
+		RootScale.Scale = calcFitScale()
+		task.delay(0.1, function()
+			keepOnScreen(StatusWidget)
+			keepOnScreen(FPSWidget)
+			keepOnScreen(RestorePill)
+		end)
+	end
+	local function watchCamera()
+		if viewportConn then viewportConn:Disconnect() end
+		local cam = workspace.CurrentCamera
+		if not cam then return end
+		viewportConn = cam:GetPropertyChangedSignal("ViewportSize"):Connect(refit)
+		table.insert(Runtime.connections, viewportConn)
+		refit()
+	end
+	table.insert(Runtime.connections, workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(watchCamera))
+	watchCamera()
+end
 
 local MinBtn = Utils.new("TextButton", {
 	AnchorPoint = Vector2.new(1, 0.5),
@@ -7609,17 +7745,15 @@ local function mkCard(defaultPos, w, h)
 	local c = Utils.new("Frame", {
 		Position = defaultPos,
 		Size = UDim2.fromOffset(w, h),
-		BackgroundColor3 = T.c1,
-		BackgroundTransparency = 0.04,
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		BackgroundTransparency = 0.03,
 		Active = true,
 		ClipsDescendants = true,
 		ZIndex = 5,
 	}, ScreenGui)
-	bindTheme(c, "BackgroundColor3", "c1")
-	Utils.corner(c, 12)
-	Utils.stroke(c, Color3.new(1, 1, 1), 1, 0.9)
+	Utils.corner(c, 14)
+	Utils.stroke(c, Color3.new(1, 1, 1), 1, 0.88)
 	local g = Utils.new("UIGradient", { Rotation = 125, Color = ColorSequence.new(Color3.fromRGB(40, 40, 46), Color3.fromRGB(11, 11, 13)) }, c)
-g.Enabled = false
 	local sheen = Utils.new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 6 }, c)
 	local sg = Utils.new("UIGradient", { Rotation = 20, Offset = Vector2.new(-1.2, 0), Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.45, 1), NumberSequenceKeypoint.new(0.5, 0.93), NumberSequenceKeypoint.new(0.55, 1), NumberSequenceKeypoint.new(1, 1) }) }, sheen)
 	sheen.BackgroundTransparency = 0
@@ -7675,45 +7809,42 @@ local function cDot(parent, x, y)
 	return halo, dot
 end
 
-local CW = 96
-
-StatusWidget = mkCard(UDim2.new(1, -CW - 12, 0, 70), CW, 214)
-SWDotHalo, UI.SWDot = cDot(StatusWidget, 14, 14)
-SWState = cLabel(StatusWidget, 24, 6, CW - 30, "Farming", 9, false)
+local SWW, SWH = 88, 77
+StatusWidget = mkCard(UDim2.new(1, -SWW - 12, 0, 70), SWW, SWH)
+SWDotHalo, UI.SWDot = cDot(StatusWidget, 8, 9)
+SWState = cLabel(StatusWidget, 15, 3, 44, "Farming", 8, false)
 bindTheme(SWState, "TextColor3", "tx")
-local SWLogo = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 30), Size = UDim2.fromOffset(38, 38), BackgroundTransparency = 1, ZIndex = 8 }, StatusWidget)
-registerLogo(SWLogo, 38)
-cLabel(StatusWidget, 12, 74, CW - 24, "Honey / h", 8, false)
-SWHoneyH = cLabel(StatusWidget, 12, 84, CW - 24, "0", 13, true)
-SWHoneyH.TextTruncate = Enum.TextTruncate.AtEnd
-cDivider(StatusWidget, 106, CW)
-cLabel(StatusWidget, 12, 112, CW - 24, "Total honey", 8, false)
-SWSessH = cLabel(StatusWidget, 12, 122, CW - 24, "0", 10, true)
-cLabel(StatusWidget, 12, 142, CW - 24, "Uptime", 8, false)
-SWUptime = cLabel(StatusWidget, 12, 152, CW - 24, "00:00:00", 10, true)
 UI.SWBtn = Utils.new("TextButton", {
-	AnchorPoint = Vector2.new(0.5, 1),
-	Position = UDim2.new(0.5, 0, 1, -8),
-	Size = UDim2.fromOffset(CW - 20, 22),
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.new(1, -5, 0, 4),
+	Size = UDim2.fromOffset(28, 14),
 	BackgroundColor3 = Color3.fromRGB(236, 236, 240),
 	TextColor3 = Color3.fromRGB(14, 14, 18),
 	Font = Enum.Font.GothamBold,
-	TextSize = 10,
+	TextSize = 8,
 	Text = Config.running and "Stop" or "Resume",
 	AutoButtonColor = false,
 	ZIndex = 9,
 }, StatusWidget)
-Utils.corner(UI.SWBtn, 8)
+Utils.corner(UI.SWBtn, 5)
 UI.SWBtn.MouseEnter:Connect(function() Services.TweenService:Create(UI.SWBtn, TweenInfo.new(0.15), { BackgroundColor3 = Color3.new(1, 1, 1) }):Play() end)
 UI.SWBtn.MouseLeave:Connect(function() Services.TweenService:Create(UI.SWBtn, TweenInfo.new(0.2), { BackgroundColor3 = Color3.fromRGB(236, 236, 240) }):Play() end)
+SWHoneyH = cLabel(StatusWidget, 6, 19, 56, "0", 13, true)
+SWHoneyH.TextTruncate = Enum.TextTruncate.None
+local SWLogo = Utils.new("Frame", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -5, 0, 20), Size = UDim2.fromOffset(16, 16), BackgroundTransparency = 1, ZIndex = 8 }, StatusWidget)
+registerLogo(SWLogo, 16)
+cDivider(StatusWidget, 40, SWW)
+cLabel(StatusWidget, 6, 45, 38, "Total honey", 7, false)
+SWSessH = cLabel(StatusWidget, 6, 54, 40, "0", 9, true)
+cLabel(StatusWidget, 46, 45, 38, "Uptime", 7, false)
+SWUptime = cLabel(StatusWidget, 46, 54, 40, "00:00:00", 9, true)
 
-FPSWidget = mkCard(UDim2.new(1, -CW - 12, 0, 292), CW, 214)
-FWDotHalo, UI.FWDot = cDot(FPSWidget, 14, 14)
-bindTheme(cLabel(FPSWidget, 24, 6, CW - 30, "Monitor", 9, false), "TextColor3", "tx")
+FPSWidget = mkCard(UDim2.new(1, -SWW - 12, 0, 153), SWW, SWH)
+FWDotHalo, UI.FWDot = cDot(FPSWidget, 8, 9)
 UI.sparkBars = {}
-local spark = Utils.new("Frame", { Position = UDim2.fromOffset(10, 28), Size = UDim2.fromOffset(CW - 20, 22), BackgroundTransparency = 1, ZIndex = 8 }, FPSWidget)
+local spark = Utils.new("Frame", { Position = UDim2.fromOffset(16, 4), Size = UDim2.fromOffset(46, 9), BackgroundTransparency = 1, ZIndex = 8 }, FPSWidget)
 for i = 1, 40 do
-	local bar = Utils.new("Frame", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromOffset((i - 1) * (CW - 20) / 40, 22), Size = UDim2.fromOffset(1, 2), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.45, BorderSizePixel = 0, ZIndex = 8 }, spark)
+	local bar = Utils.new("Frame", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromOffset((i - 1) * 1.15, 9), Size = UDim2.fromOffset(1, 2), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.25, BorderSizePixel = 0, ZIndex = 8 }, spark)
 	UI.sparkBars[i] = bar
 end
 function UI.updateSpark()
@@ -7726,28 +7857,27 @@ function UI.updateSpark()
 		local v = hist[i - off]
 		local bar = UI.sparkBars[i]
 		if v then
-			Services.TweenService:Create(bar, TweenInfo.new(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(1, math.max(2, math.floor(v / hi * 20))) }):Play()
+			Services.TweenService:Create(bar, TweenInfo.new(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(1, math.max(2, math.floor(v / hi * 9))) }):Play()
 		end
 	end
 end
-cLabel(FPSWidget, 12, 56, CW - 24, "FPS", 8, false)
-FWFps = cLabel(FPSWidget, 12, 66, CW - 24, "0", 14, true)
-cLabel(FPSWidget, 12, 86, CW - 24, "Average", 8, false)
-FWAvg = cLabel(FPSWidget, 12, 96, CW - 24, "0", 10, true)
-cLabel(FPSWidget, 12, 116, CW - 24, "Min", 8, false)
-FWMin = cLabel(FPSWidget, 12, 126, CW - 24, "0", 10, true)
-cLabel(FPSWidget, 12, 146, CW - 24, "Max", 8, false)
-FWMax = cLabel(FPSWidget, 12, 156, CW - 24, "0", 10, true)
-UI.FWPing = cLabel(FPSWidget, 12, 176, CW - 24, "0 ms", 9, true)
-UI.FWPingAvg = cLabel(FPSWidget, 12, 176, CW - 24, "0 ms", 9, true)
-UI.FWPingAvg.Visible = false
+local fwCells = { { "Current", 8, 17 }, { "Avg", 48, 17 }, { "Min", 8, 40 }, { "Max", 48, 40 } }
+local vals = {}
+for i, c in ipairs(fwCells) do
+	cLabel(FPSWidget, c[2], c[3], 38, c[1], 7, false)
+	vals[i] = cLabel(FPSWidget, c[2], c[3] + 7, 38, "0", 10, true)
+end
+FWFps, FWAvg, FWMin, FWMax = vals[1], vals[2], vals[3], vals[4]
+cDivider(FPSWidget, 63, SWW)
+UI.FWPing = cLabel(FPSWidget, 8, 67, 38, "Ping 0ms", 8, true)
+UI.FWPingAvg = cLabel(FPSWidget, 48, 67, 38, "Avg 0ms", 8, true)
 UI.FWReset = Utils.new("TextButton", {
-	AnchorPoint = Vector2.new(0.5, 1),
-	Position = UDim2.new(0.5, 0, 1, -8),
-	Size = UDim2.fromOffset(CW - 20, 20),
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.new(1, -5, 0, 3),
+	Size = UDim2.fromOffset(22, 11),
 	BackgroundTransparency = 1,
 	Font = Enum.Font.GothamMedium,
-	TextSize = 9,
+	TextSize = 7,
 	Text = "Reset",
 	AutoButtonColor = false,
 	ZIndex = 9,
@@ -7769,8 +7899,8 @@ function UI.updatePing()
 	local sum = 0
 	for _, v in ipairs(UI.pingSamples) do sum = sum + v end
 	local unit = " <font size='9' color='rgb(150,150,160)'>ms</font>"
-	UI.FWPing.Text = tostring(ms) .. unit
-	UI.FWPingAvg.Text = tostring(math.floor(sum / #UI.pingSamples + 0.5)) .. unit
+	UI.FWPing.Text = "Ping " .. tostring(ms) .. unit
+	UI.FWPingAvg.Text = "Avg " .. tostring(math.floor(sum / #UI.pingSamples + 0.5)) .. unit
 end
 
 function setRunning(v)
@@ -8011,17 +8141,54 @@ local function syncDashboard()
 	end
 	local code = res.StatusCode or res.status_code
 	if code ~= 200 then
-		Logger.warn("dashboard sync rejected: HTTP " .. tostring(code) .. " from " .. base .. " " .. tostring(res.Body))
-		if code == 404 then
-			Logger.warn("No dashboard server answers at " .. base .. ". Open that address in a browser: it should show the dashboard. If it says Not Found, the Render service name is wrong; copy the exact URL from Render into Webhook > Dashboard URL.")
-		end
-		return false, "HTTP " .. tostring(code) .. (code == 401 and " (key not accepted)" or code == 404 and " (no dashboard at " .. base .. ")" or "")
+		Logger.warn("dashboard sync rejected: HTTP " .. tostring(code) .. " " .. tostring(res.Body))
+		return false, "HTTP " .. tostring(code) .. (code == 401 and " (key not accepted)" or "")
 	end
 	if not UI.dashConnected then
 		UI.dashConnected = true
 		Logger.info("dashboard connected")
 	end
 	return true, "synced"
+end
+
+local function fetchGraphPng()
+	local base = dashboardBase()
+	local key = tostring(Config.dashboardKey or ""):gsub("%s+", "")
+	if base == "" or key == "" then
+		return nil, "dashboard not configured"
+	end
+	local res, err = httpRequest({
+		Url = base .. "/api/graph.png",
+		Method = "GET",
+		Headers = { ["x-api-key"] = key },
+	})
+	if not res then
+		return nil, tostring(err)
+	end
+	local code = res.StatusCode or res.status_code
+	if code ~= 200 then
+		return nil, "graph HTTP " .. tostring(code)
+	end
+	local body = res.Body or res.body
+	if type(body) ~= "string" or #body < 100 or body:sub(2, 4) ~= "PNG" then
+		return nil, "graph response was not a PNG"
+	end
+	return body
+end
+
+local function buildMultipart(boundary, payloadJson, pngBytes)
+	local parts = {
+		"--" .. boundary .. "\r\n",
+		'Content-Disposition: form-data; name="payload_json"\r\n',
+		"Content-Type: application/json\r\n\r\n",
+		payloadJson,
+		"\r\n--" .. boundary .. "\r\n",
+		'Content-Disposition: form-data; name="files[0]"; filename="vytrix-graphs.png"\r\n',
+		"Content-Type: image/png\r\n\r\n",
+		pngBytes,
+		"\r\n--" .. boundary .. "--\r\n",
+	}
+	return table.concat(parts)
 end
 
 local function sendWebhook(isTest)
@@ -8032,6 +8199,8 @@ local function sendWebhook(isTest)
 	if not isTest and not Config.webhookEnabled then
 		return false
 	end
+	local base = dashboardBase()
+	local logoUrl = base ~= "" and (base .. "/mist-v4_Logo.png") or nil
 	local fields = {}
 	local function addField(name, value, inline)
 		value = tostring(value or "Unknown")
@@ -8040,107 +8209,55 @@ local function sendWebhook(isTest)
 		end
 		fields[#fields + 1] = { name = name, value = value, inline = inline == true }
 	end
-	if Config.whShowHoney ~= false then
-		addField("Honey / hour", Utils.fmtHoney(Stats.honeyPerHour or 0), true)
-		addField("Session honey", Utils.fmtHoney(Stats.sessionHoney or 0), true)
-	end
-	if Config.whShowUptime ~= false then
-		addField("Uptime", Utils.fmtTime(Stats.uptime()), true)
-	end
-	addField("Pollen", Utils.fmtHoney(Stats.currentPollen or 0) .. " / " .. Utils.fmtHoney(Stats.maxCapacity or 0), true)
-	addField("Task", tostring(Stats.currentTask or "?") .. " @ " .. tostring(Stats.currentField or "?"), true)
-	if Config.whShowItems ~= false then
-		addField("Session items", string.format("Tokens collected: %d\nSprouts completed: %d\nPlanters harvested: %d", Stats.tokensCollected or 0, Stats.sproutsDone or 0, Stats.plantersHarvested or 0), false)
-	end
-	if Config.whShowBalloon ~= false then
-		local balloonOk, balloon, balloonRoot = pcall(Actions.findOwnHiveBalloon)
-		if balloonOk and balloon then
-			addField("Hive balloon", Utils.fmtHoney(Actions.readBalloonPollen(balloon)), true)
-		else
-			addField("Hive balloon", "No active owned hive balloon detected", true)
+	if isTest then
+		addField("Status", "Webhook connected", true)
+	else
+		if Config.whShowHoney ~= false then
+			addField("Honey / hour", Utils.fmtHoney(Stats.honeyPerHour or 0), true)
+			addField("Session", Utils.fmtHoney(Stats.sessionHoney or 0), true)
+		end
+		if Config.whShowUptime ~= false then
+			addField("Uptime", Utils.fmtTime(Stats.uptime()), true)
+		end
+		addField("Pollen", Utils.fmtHoney(Stats.currentPollen or 0) .. " / " .. Utils.fmtHoney(Stats.maxCapacity or 0), true)
+		addField("Field", tostring(Stats.currentField or "?"), true)
+		if Config.whShowItems ~= false then
+			addField("Tokens", tostring(Stats.tokensCollected or 0), true)
+			addField("Sprouts", tostring(Stats.sproutsDone or 0), true)
+			addField("Planters", tostring(Stats.plantersHarvested or 0), true)
 		end
 	end
-	if Config.whShowNectars ~= false then
-		local nectarOk, nectarHours, detected = pcall(Actions.nectarHours)
-		if nectarOk and detected and type(nectarHours) == "table" then
-			local names = { "comforting", "invigorating", "motivating", "refreshing", "satisfying" }
-			local lines = {}
-			for _, name in ipairs(names) do
-				local hours = tonumber(nectarHours[name])
-				if hours then
-					lines[#lines + 1] = name:sub(1, 1):upper() .. name:sub(2) .. ": " .. string.format("%.1fh", math.clamp(hours, 0, 24))
-				end
-			end
-			addField("Nectar remaining", #lines > 0 and table.concat(lines, "\n") or "Nectar UI detected; no values available", false)
-		else
-			addField("Nectar remaining", "Nectar UI unavailable", false)
+	local png, pngErr = nil, nil
+	if not isTest and Config.whShowGraph ~= false then
+		png, pngErr = fetchGraphPng()
+		if not png then
+			Logger.warn("webhook graph skipped: " .. tostring(pngErr))
 		end
 	end
-	if Config.whShowPlanters ~= false then
-		local planterOk, planters, supported = pcall(Actions.ownedPlanters)
-		if planterOk and supported and type(planters) == "table" then
-			local lines = {}
-			for _, planter in ipairs(planters) do
-				local field = Actions.planterField(planter.Pos, true)
-				local growth = math.clamp((tonumber(planter.GrowthPercent) or 0) * 100, 0, 100)
-				lines[#lines + 1] = string.format("%s — %s — %.0f%%", Actions.planterName(planter), field and field.Name or "Unknown field", growth)
-			end
-			addField("Owned planters", #lines > 0 and table.concat(lines, "\n") or "No active owned planters detected", false)
-		else
-			addField("Owned planters", "Planter data unavailable in this executor", false)
-		end
+	local embed = {
+		author = { name = "VYTRIX", icon_url = logoUrl },
+		title = isTest and "Webhook test" or "Session status",
+		color = 16766720,
+		fields = fields,
+		footer = { text = LocalPlayer.Name .. " · VYTRIX" },
+		timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+	}
+	if png then
+		embed.image = { url = "attachment://vytrix-graphs.png" }
 	end
-	if Config.whShowConsole == true then
-		local lines = {}
-		for i = math.max(1, #(Logger.entries or {}) - 5), #(Logger.entries or {}) do
-			local entry = Logger.entries[i]
-			if type(entry) == "table" then
-				lines[#lines + 1] = tostring(entry.text or entry.message or entry.msg or "")
-			else
-				lines[#lines + 1] = tostring(entry)
-			end
-		end
-		addField("Recent console", #lines > 0 and table.concat(lines, "\n") or "No recent log entries", false)
+	local payload = Services.HttpService:JSONEncode({ username = "VYTRIX", avatar_url = logoUrl, embeds = { embed } })
+	local res, err
+	if png then
+		local boundary = "VYTRIX" .. tostring(math.random(100000, 999999)) .. tostring(os.time())
+		res, err = httpRequest({
+			Url = url,
+			Method = "POST",
+			Headers = { ["Content-Type"] = "multipart/form-data; boundary=" .. boundary },
+			Body = buildMultipart(boundary, payload, png),
+		})
+	else
+		res, err = httpRequest({ Url = url, Method = "POST", Headers = { ["Content-Type"] = "application/json" }, Body = payload })
 	end
-	if Config.whShowGraphs == true then
-		local function trend(values)
-			local chars = { "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█" }
-			if type(values) ~= "table" or #values == 0 then
-				return "No samples collected"
-			end
-			local first = math.max(1, #values - 23)
-			local minimum, maximum = math.huge, -math.huge
-			for i = first, #values do
-				local n = tonumber(values[i]) or 0
-				minimum, maximum = math.min(minimum, n), math.max(maximum, n)
-			end
-			local out = {}
-			for i = first, #values do
-				local n = tonumber(values[i]) or 0
-				local ratio = maximum > minimum and (n - minimum) / (maximum - minimum) or 0.5
-				out[#out + 1] = chars[math.clamp(math.floor(ratio * 7) + 1, 1, 8)]
-			end
-			return table.concat(out)
-		end
-		addField("Honey / sec trend", trend(UI.dashHist and UI.dashHist.hps), true)
-		addField("Backpack trend", trend(UI.dashHist and UI.dashHist.bp), true)
-	end
-	local base = dashboardBase()
-	local logoUrl = base ~= "" and (base .. "/mist-v4_Logo.png") or nil
-	local body = Services.HttpService:JSONEncode({
-		username = "soren",
-		avatar_url = logoUrl,
-		embeds = { {
-			title = isTest and "soren webhook test" or "soren status",
-			description = isTest and "Webhook is connected." or nil,
-			color = 16766720,
-			thumbnail = logoUrl and { url = logoUrl } or nil,
-			fields = fields,
-			footer = { text = "soren | " .. LocalPlayer.Name },
-			timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
-		} },
-	})
-	local res, err = httpRequest({ Url = url, Method = "POST", Headers = { ["Content-Type"] = "application/json" }, Body = body })
 	if not res then
 		Logger.warn("webhook failed: " .. tostring(err))
 		return false, tostring(err)
@@ -8150,7 +8267,7 @@ local function sendWebhook(isTest)
 		Logger.warn("webhook rejected: HTTP " .. tostring(code))
 		return false, "HTTP " .. tostring(code)
 	end
-	return true, "sent"
+	return true, png and "sent with graph" or "sent"
 end
 UI.syncNow = syncDashboard
 UI.webhookNow = sendWebhook
@@ -8507,15 +8624,14 @@ local NavIcons = {
 }
 
 local NavGroups = {
-	{ "OVERVIEW", { { "home", "H", false }, { "stats", "#", false } } },
-	{ "PRIORITIES", { { "prio", "=", false } } },
+	{ "OVERVIEW", { { "home", "H", false }, { "stats", "#", false }, { "hive", "O", false } } },
 	{ "ACTIVITIES", {
+		{ "prio", "=", false },
 		{ "farm", "+", false },
 		{ "combat", "!", false },
 		{ "quest", "Q", false },
 		{ "plant", "*", false },
 		{ "toys", "T", false },
-		{ "hive", "O", false },
 		{ "rbc", "R", false },
 	} },
 	{ "SETTINGS", { { "config", "S", false }, { "webhook", "W", false } } },
@@ -9949,7 +10065,7 @@ for i, th in ipairs(Themes) do
 		applyThemeAll()
 		refreshAllLogos()
 		refreshSliderStyles()
-		BrandLabel.Text = "soren"
+		BrandLabel.Text = "VYTRIX"
 		thNameLbl.Text = th.name .. " theme"
 		for j, st in ipairs(swButtons) do
 			st.Transparency = (j == i) and 0 or 1
@@ -10012,7 +10128,7 @@ UI.BootTitle = Utils.new("TextLabel", {
 	Font = Enum.Font.GothamBold,
 	TextSize = 28,
 	TextXAlignment = Enum.TextXAlignment.Left,
-	Text = "soren",
+	Text = "VYTRIX",
 	TextTransparency = 1,
 	ZIndex = 203,
 }, UI.BootLockup)
@@ -10196,7 +10312,7 @@ aiBox.FocusLost:Connect(function()
 		applyThemeAll()
 		refreshAllLogos()
 		refreshSliderStyles()
-		BrandLabel.Text = "soren"
+		BrandLabel.Text = "VYTRIX"
 		saveConfig()
 		showToast("Custom accent applied")
 	end
@@ -10337,8 +10453,8 @@ addButton(cfgBak, "Import config (paste from clipboard)", "Paste", function()
 	end
 end, true)
 
-local cfgLg = select(2, makeCard(cfgPage, "soren Branding", false, 2))
-addNote(cfgLg, "The supplied soren silver-star dashboard logo is used consistently across the main window, status widget, and session panels. Legacy logo variants have been removed.")
+local cfgLg = select(2, makeCard(cfgPage, "VYTRIX Branding", false, 2))
+addNote(cfgLg, "The VYTRIX star logo is used across the main window, status widget, and session panels.")
 
 local cfgSl = select(2, makeCard(cfgPage, "Slider style (15 animated)", false, 3))
 local slGrid = Utils.new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, ClipsDescendants = true }, cfgSl)
