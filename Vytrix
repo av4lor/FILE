@@ -7976,21 +7976,21 @@ local function cDot(parent, x, y)
 	return halo, dot
 end
 
--- Compact widgets: width 48 (was 88, about -45%), status height 58 (-25%),
--- FPS monitor height 50 (-35%). Layout is tuned for readability at 48 px.
-local SWW, SWSH, SWHH = 48, 58, 50
+-- Widgets: 60 px wide (25% wider than the 48 px version), status height 116
+-- and FPS monitor height 100 (2x the old 58 / 50 px heights).
+local SWW, SWSH, SWHH = 60, 116, 100
 StatusWidget = mkCard(UDim2.new(1, -SWW - 12, 0, 70), SWW, SWSH)
-SWDotHalo, UI.SWDot = cDot(StatusWidget, 7, 8)
-SWState = cLabel(StatusWidget, 12, 1, 33, "Farming", 7, false)
+SWDotHalo, UI.SWDot = cDot(StatusWidget, 9, 10)
+SWState = cLabel(StatusWidget, 17, 3, 40, "Farming", 7, false)
 bindTheme(SWState, "TextColor3", "tx")
 UI.SWBtn = Utils.new("TextButton", {
 	AnchorPoint = Vector2.new(0, 0),
-	Position = UDim2.fromOffset(4, 47),
-	Size = UDim2.fromOffset(40, 10),
+	Position = UDim2.fromOffset(6, 94),
+	Size = UDim2.fromOffset(48, 16),
 	BackgroundColor3 = Color3.fromRGB(236, 236, 240),
 	TextColor3 = Color3.fromRGB(14, 14, 18),
 	Font = Enum.Font.GothamBold,
-	TextSize = 6,
+	TextSize = 8,
 	Text = Config.running and "Stop" or "Resume",
 	AutoButtonColor = false,
 	ZIndex = 9,
@@ -7998,39 +7998,39 @@ UI.SWBtn = Utils.new("TextButton", {
 Utils.corner(UI.SWBtn, 5)
 UI.SWBtn.MouseEnter:Connect(function() Services.TweenService:Create(UI.SWBtn, TweenInfo.new(0.15), { BackgroundColor3 = Color3.new(1, 1, 1) }):Play() end)
 UI.SWBtn.MouseLeave:Connect(function() Services.TweenService:Create(UI.SWBtn, TweenInfo.new(0.2), { BackgroundColor3 = Color3.fromRGB(236, 236, 240) }):Play() end)
-SWHoneyH = cLabel(StatusWidget, 4, 10, 34, "0", 11, true)
+SWHoneyH = cLabel(StatusWidget, 5, 18, 40, "0", 15, true)
 SWHoneyH.TextTruncate = Enum.TextTruncate.None
-cLabel(StatusWidget, 38, 15, 8, "/h", 6, false)
-cDivider(StatusWidget, 26, SWW)
-cLabel(StatusWidget, 4, 29, 6, "S", 6, false)
-SWSessH = cLabel(StatusWidget, 10, 27, 35, "0", 7, true)
-cLabel(StatusWidget, 4, 39, 6, "U", 6, false)
-SWUptime = cLabel(StatusWidget, 10, 37, 35, "00:00:00", 7, true)
+cLabel(StatusWidget, 46, 25, 11, "/h", 8, false)
+cDivider(StatusWidget, 42, SWW)
+cLabel(StatusWidget, 5, 51, 7, "S", 7, false)
+SWSessH = cLabel(StatusWidget, 13, 47, 42, "0", 11, true)
+cLabel(StatusWidget, 5, 71, 7, "U", 7, false)
+SWUptime = cLabel(StatusWidget, 13, 66, 42, "00:00:00", 10, true)
 
 FPSWidget = mkCard(UDim2.new(1, -SWW - 12, 0, 70 + SWSH + 6), SWW, SWHH)
-FWDotHalo, UI.FWDot = cDot(FPSWidget, 7, 7)
+FWDotHalo, UI.FWDot = cDot(FPSWidget, 9, 10)
 UI.sparkBars = {}
 function UI.updateSpark() end
-local fwCells = { { "Cur", 14, 1, 11 }, { "Avg", 36, 1, 11 }, { "Min", 14, 12, 11 }, { "Max", 36, 12, 11 } }
-local fwLabels = { { "Cur", 4, 2, 10 }, { "Avg", 26, 2, 10 }, { "Min", 4, 13, 10 }, { "Max", 26, 13, 10 } }
+local fwCells = { { "Cur", 15, 9, 18 }, { "Avg", 43, 9, 16 }, { "Min", 15, 33, 18 }, { "Max", 43, 33, 16 } }
+local fwLabels = { { "Cur", 4, 13, 15 }, { "Avg", 32, 13, 15 }, { "Min", 4, 37, 15 }, { "Max", 32, 37, 15 } }
 for i, c in ipairs(fwLabels) do
-	cLabel(FPSWidget, c[2], c[3], c[4], c[1], 6, false)
+	cLabel(FPSWidget, c[2], c[3], c[4], c[1], 7, false)
 end
 local vals = {}
 for i, c in ipairs(fwCells) do
-	vals[i] = cLabel(FPSWidget, c[2], c[3], c[4], "0", 8, true)
+	vals[i] = cLabel(FPSWidget, c[2], c[3], c[4], "0", 10, true)
 end
 FWFps, FWAvg, FWMin, FWMax = vals[1], vals[2], vals[3], vals[4]
-cDivider(FPSWidget, 25, SWW)
-UI.FWPing = cLabel(FPSWidget, 4, 27, 42, "Ping 0ms", 7, true)
-UI.FWPingAvg = cLabel(FPSWidget, 4, 36, 42, "Avg 0ms", 7, false)
+cDivider(FPSWidget, 52, SWW)
+UI.FWPing = cLabel(FPSWidget, 5, 57, 50, "Ping 0ms", 9, true)
+UI.FWPingAvg = cLabel(FPSWidget, 5, 71, 50, "Avg 0ms", 8, false)
 UI.FWReset = Utils.new("TextButton", {
 	AnchorPoint = Vector2.new(1, 0),
-	Position = UDim2.new(1, -4, 0, 1),
-	Size = UDim2.fromOffset(20, 10),
+	Position = UDim2.new(1, -5, 0, 2),
+	Size = UDim2.fromOffset(26, 14),
 	BackgroundTransparency = 1,
 	Font = Enum.Font.GothamMedium,
-	TextSize = 7,
+	TextSize = 8,
 	Text = "Reset",
 	AutoButtonColor = false,
 	ZIndex = 9,
@@ -8091,12 +8091,10 @@ local function httpRequest(opts)
 	return res
 end
 
+-- Fixed dashboard link. Users cannot change it.
+local FIXED_DASHBOARD_URL = "https://vytrix-dashboard-wvse.onrender.com"
 local function dashboardBase()
-	local base = tostring(Config.dashboardUrl or ""):gsub("%s+", ""):gsub("/+$", "")
-	if base ~= "" and not base:find("^https?://") then
-		base = "https://" .. base
-	end
-	return base
+	return FIXED_DASHBOARD_URL
 end
 
 UI.dashHist = UI.dashHist or { hps = {}, bp = {} }
@@ -9031,7 +9029,7 @@ end
 
 PageNames = {
 	home = "Home", stats = "Stats", prio = "Priorities", farm = "Farming", combat = "Combat",
-	quest = "Quests", plant = "Planters", toys = "Toys", hive = "Hive",
+	quest = "Quests", plant = "Planters", toys = "Toys",
 	rbc = "RBC", config = "Config", webhook = "Dashboard", debug = "Debug", console = "Console",
 }
 
@@ -9098,7 +9096,7 @@ local NavIcons = {
 }
 
 local NavGroups = {
-	{ "OVERVIEW", { { "home", "H", false }, { "stats", "#", false }, { "hive", "O", false } } },
+	{ "OVERVIEW", { { "home", "H", false }, { "stats", "#", false } } },
 	{ "FARMING", {
 		{ "prio", "=", false },
 		{ "farm", "+", false },
@@ -10623,58 +10621,6 @@ addSlider(tBl, "Count", 1, 20, function() return Config.blenderCount end, functi
 
 end)
 
-runTab("hive", function()
-local hivePage = makePage("hive", "Hive")
-local hCard = select(2, makeCard(hivePage, "Hive", true, 1))
-addDropdown(hCard, "Hive Slot", { "Any", "1", "2", "3", "4", "5", "6" }, function() return Config.hiveSlot end, function(v) Config.hiveSlot = v end, { sub = true, pageId = "hive", cardTitle = "Hive" })
-addDropdown(hCard, "Egg Type", { "Basic", "Silver", "Gold", "Diamond" }, function() return Config.eggType end, function(v) Config.eggType = v end, { sub = true, pageId = "hive", cardTitle = "Hive" })
-addToggle(hCard, "Auto Claim Hive", function() return Config.autoClaimHive end, function(v) Config.autoClaimHive = v end, { pageId = "hive", cardTitle = "Hive" })
-addToggle(hCard, "Auto Hatch Eggs", function() return Config.autoHatchEggs end, function(v) Config.autoHatchEggs = v end, { pageId = "hive", cardTitle = "Hive" })
-addToggle(hCard, "Hatch Event Bees", function() return Config.hatchEventBees end, function(v) Config.hatchEventBees = v end, { sub = true, pageId = "hive", cardTitle = "Hive" })
-addSlider(hCard, "Eggs Per Run", 1, 50, function() return Config.eggsPerRun end, function(v) Config.eggsPerRun = v end, "", { sub = true, pageId = "hive", cardTitle = "Hive" })
-
-local hgCard = select(2, makeCard(hivePage, "Interactive Hive Grid (5x10)", true, 2))
-local hgInfo = Utils.new("TextLabel", { Size = UDim2.new(1, 0, 0, 16), BackgroundTransparency = 1, Font = Enum.Font.Gotham, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left, Text = "Click slots to target specific bee positions." }, hgCard)
-bindTheme(hgInfo, "TextColor3", "mu")
-local gridWrap = Utils.new("Frame", { Size = UDim2.new(1, 0, 0, 290), BackgroundTransparency = 1 }, hgCard)
-Utils.new("UIGridLayout", { CellSize = UDim2.new(0.2, -4, 0, 24), CellPadding = UDim2.fromOffset(4, 4), SortOrder = Enum.SortOrder.LayoutOrder }, gridWrap)
-local orderIdx = 0
-for row = 10, 1, -1 do
-	for col = 1, 5 do
-		orderIdx = orderIdx + 1
-		local key = tostring(col) .. "," .. tostring(row)
-		local cell = Utils.new("TextButton", {
-			Text = key,
-			Font = Enum.Font.Code,
-			TextSize = 10,
-			AutoButtonColor = false,
-			BackgroundTransparency = Config.selectedHiveSlots[key] and 0.15 or 0.5,
-			LayoutOrder = orderIdx,
-		}, gridWrap)
-		Utils.corner(cell, 5)
-		bindTheme(cell, "BackgroundColor3", Config.selectedHiveSlots[key] and "am" or "c2")
-		bindTheme(cell, "TextColor3", "tx")
-		cell.MouseButton1Click:Connect(function()
-			local sel = not Config.selectedHiveSlots[key]
-			Config.selectedHiveSlots[key] = sel or nil
-			cell.BackgroundColor3 = sel and accentColor() or Utils.hex(UI.theme.c2)
-			cell.BackgroundTransparency = sel and 0.15 or 0.5
-		end)
-	end
-end
-addButton(hgCard, "Clear selected slots", "Clear", function()
-	Config.selectedHiveSlots = {}
-	for _, ch in ipairs(gridWrap:GetChildren()) do
-		if ch:IsA("TextButton") then
-			ch.BackgroundColor3 = Utils.hex(UI.theme.c2)
-			ch.BackgroundTransparency = 0.5
-		end
-	end
-	showToast("Cleared hive grid selection")
-end)
-
-end)
-
 runTab("rbc", function()
 local rbcPage = makePage("rbc", "RBC")
 local rCard = select(2, makeCard(rbcPage, "Robo Bear Challenge", true, 1))
@@ -11188,7 +11134,7 @@ addSlider(whMain, "Graph Send Interval", 5, 180, function() return Config.graphI
 
 local whDash = select(2, makeCard(whL, "Dashboard Connection", true, 2))
 addKeyInput(whDash, "Dashboard Key", "Paste your vytx_ key from the dashboard", function() return Config.dashboardKey end, function(v) Config.dashboardKey = v end)
-addKeyInput(whDash, "Dashboard URL", "https://vytrix-dashboard-wvse.onrender.com", function() return Config.dashboardUrl end, function(v) Config.dashboardUrl = v end)
+addNote(whDash, "Dashboard URL is fixed: https://vytrix-dashboard-wvse.onrender.com")
 addNote(whDash, "Generate a key on the dashboard and paste it above.")
 addButton(whDash, "Dashboard connection", "Sync now", function()
 	local ok, msg = UI.syncNow()
