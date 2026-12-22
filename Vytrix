@@ -589,7 +589,6 @@ local DefaultConfig = {
 	whShowConsole = false,
 	whShowGraphs = true,
 	dashboardKey = "",
-	dashboardUrl = "https://vytrix-dashboard-wvse.onrender.com/",
 }
 
 local Config = Utils.copy(DefaultConfig)
@@ -7690,21 +7689,44 @@ local function cDot(parent, x, y)
 	return halo, dot
 end
 
-local CW = 176
+local MW, SW_W, WH = 96, 110, 244
 
-StatusWidget = mkCard(UDim2.new(1, -CW - 12, 0, 70), CW, 102)
-Utils.new("UIScale", { Scale = 0.75 }, StatusWidget)
-SWDotHalo, UI.SWDot = cDot(StatusWidget, 18, 19)
-SWState = cLabel(StatusWidget, 30, 11, 78, "Farming", 11, false)
-bindTheme(SWState, "TextColor3", "tx")
+local function wDots(parent, cx)
+	for r = 0, 1 do
+		for c = 0, 2 do
+			local d = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(cx - 6 + c * 6, 10 + r * 5), Size = UDim2.fromOffset(2, 2), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.45, BorderSizePixel = 0, ZIndex = 8 }, parent)
+			Utils.corner(d, 2)
+		end
+	end
+end
+
+local function wLogo(parent, size)
+	local holder = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 20), Size = UDim2.fromOffset(size, size), BackgroundTransparency = 1, ZIndex = 8 }, parent)
+	registerLogo(holder, size)
+	return holder
+end
+
+StatusWidget = mkCard(UDim2.new(1, -(SW_W + 12), 0, 70), SW_W, WH)
+Utils.new("UIScale", { Scale = 0.65 }, StatusWidget)
+wDots(StatusWidget, SW_W / 2)
+wLogo(StatusWidget, 36)
+SWDotHalo, UI.SWDot = cDot(StatusWidget, SW_W / 2, 64)
+SWState = cLabel(StatusWidget, 0, 72, SW_W, "Farming", 11, true, Enum.TextXAlignment.Center)
+cLabel(StatusWidget, 0, 98, SW_W, "Honey/h", 9, false, Enum.TextXAlignment.Center)
+SWHoneyH = cLabel(StatusWidget, 0, 108, SW_W, "0", 16, true, Enum.TextXAlignment.Center)
+SWHoneyH.TextTruncate = Enum.TextTruncate.None
+cLabel(StatusWidget, 0, 134, SW_W, "Total honey", 9, false, Enum.TextXAlignment.Center)
+SWSessH = cLabel(StatusWidget, 0, 144, SW_W, "0", 13, true, Enum.TextXAlignment.Center)
+cLabel(StatusWidget, 0, 160, SW_W, "Uptime", 9, false, Enum.TextXAlignment.Center)
+SWUptime = cLabel(StatusWidget, 0, 170, SW_W, "00:00:00", 13, true, Enum.TextXAlignment.Center)
 UI.SWBtn = Utils.new("TextButton", {
-	AnchorPoint = Vector2.new(1, 0),
-	Position = UDim2.new(1, -10, 0, 8),
-	Size = UDim2.fromOffset(60, 22),
+	AnchorPoint = Vector2.new(0.5, 0),
+	Position = UDim2.new(0.5, 0, 0, 206),
+	Size = UDim2.fromOffset(84, 26),
 	BackgroundColor3 = Color3.fromRGB(236, 236, 240),
 	TextColor3 = Color3.fromRGB(14, 14, 18),
 	Font = Enum.Font.GothamBold,
-	TextSize = 10,
+	TextSize = 12,
 	Text = Config.running and "Stop" or "Resume",
 	AutoButtonColor = false,
 	ZIndex = 9,
@@ -7712,67 +7734,42 @@ UI.SWBtn = Utils.new("TextButton", {
 Utils.corner(UI.SWBtn, 8)
 UI.SWBtn.MouseEnter:Connect(function() Services.TweenService:Create(UI.SWBtn, TweenInfo.new(0.15), { BackgroundColor3 = Color3.new(1, 1, 1) }):Play() end)
 UI.SWBtn.MouseLeave:Connect(function() Services.TweenService:Create(UI.SWBtn, TweenInfo.new(0.2), { BackgroundColor3 = Color3.fromRGB(236, 236, 240) }):Play() end)
-SWHoneyH = cLabel(StatusWidget, 12, 34, 104, "0", 24, true)
-SWHoneyH.TextTruncate = Enum.TextTruncate.None
-local SWLogo = Utils.new("Frame", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -10, 0, 34), Size = UDim2.fromOffset(32, 32), BackgroundTransparency = 1, ZIndex = 8 }, StatusWidget)
-registerLogo(SWLogo, 32)
-cDivider(StatusWidget, 68, CW)
-cLabel(StatusWidget, 12, 74, 70, "Total honey", 9, false)
-SWSessH = cLabel(StatusWidget, 12, 85, 76, "0", 12, true)
-cLabel(StatusWidget, CW / 2 + 4, 74, 70, "Uptime", 9, false)
-SWUptime = cLabel(StatusWidget, CW / 2 + 4, 85, 76, "00:00:00", 12, true)
 
-FPSWidget = mkCard(UDim2.new(1, -CW - 12, 0, 184), CW, 118)
-Utils.new("UIScale", { Scale = 0.75 }, FPSWidget)
-FWDotHalo, UI.FWDot = cDot(FPSWidget, 18, 19)
-bindTheme(cLabel(FPSWidget, 30, 11, 70, "FPS monitor", 11, false), "TextColor3", "tx")
+FPSWidget = mkCard(UDim2.new(1, -(SW_W + 12 + MW + 12), 0, 70), MW, WH)
+Utils.new("UIScale", { Scale = 0.6 }, FPSWidget)
+wDots(FPSWidget, MW / 2)
+wLogo(FPSWidget, 36)
+FWDotHalo, UI.FWDot = cDot(FPSWidget, MW / 2, 64)
+cLabel(FPSWidget, 0, 72, MW, "Monitor", 11, true, Enum.TextXAlignment.Center)
+local fwNames = { "FPS", "AVG", "Min", "Max" }
+local fwVals = {}
+for i, n in ipairs(fwNames) do
+	local y0 = 98 + (i - 1) * 30
+	cLabel(FPSWidget, 0, y0, MW, n, 9, false, Enum.TextXAlignment.Center)
+	fwVals[i] = cLabel(FPSWidget, 0, y0 + 10, MW, "0", 14, true, Enum.TextXAlignment.Center)
+end
+FWFps, FWAvg, FWMin, FWMax = fwVals[1], fwVals[2], fwVals[3], fwVals[4]
+UI.FWPing = cLabel(FPSWidget, 0, 0, MW, "0 <font size='9' color='rgb(150,150,160)'>ms</font>", 12, true)
+UI.FWPing.Visible = false
+UI.FWPingAvg = cLabel(FPSWidget, 0, 0, MW, "0 <font size='9' color='rgb(150,150,160)'>ms</font>", 12, true)
+UI.FWPingAvg.Visible = false
 UI.sparkBars = {}
-local spark = Utils.new("Frame", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -10, 0, 8), Size = UDim2.fromOffset(64, 20), BackgroundTransparency = 1, ZIndex = 8 }, FPSWidget)
-for i = 1, 40 do
-	local bar = Utils.new("Frame", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromOffset((i - 1) * 1.6, 20), Size = UDim2.fromOffset(1, 2), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.45, BorderSizePixel = 0, ZIndex = 8 }, spark)
-	UI.sparkBars[i] = bar
-end
-function UI.updateSpark()
-	local hist = Stats.fpsHistory
-	if not hist or #hist == 0 then return end
-	local hi = 1
-	for _, v in ipairs(hist) do if v > hi then hi = v end end
-	local off = 40 - #hist
-	for i = 1, 40 do
-		local v = hist[i - off]
-		local bar = UI.sparkBars[i]
-		if v then
-			Services.TweenService:Create(bar, TweenInfo.new(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(1, math.max(2, math.floor(v / hi * 20))) }):Play()
-		end
-	end
-end
-local colW = (CW - 24) / 4
-local names = { "Current", "Avg", "Min", "Max" }
-local vals = {}
-for i, n in ipairs(names) do
-	cLabel(FPSWidget, 12 + (i - 1) * colW, 36, colW, n, 8, false)
-	vals[i] = cLabel(FPSWidget, 12 + (i - 1) * colW, 47, colW, "0", 12, true)
-end
-FWFps, FWAvg, FWMin, FWMax = vals[1], vals[2], vals[3], vals[4]
-cDivider(FPSWidget, 70, CW)
-cLabel(FPSWidget, 12, 76, 70, "Ping", 9, false)
-UI.FWPing = cLabel(FPSWidget, 12, 87, 76, "0 <font size='9' color='rgb(150,150,160)'>ms</font>", 12, true)
-cLabel(FPSWidget, CW / 2 + 4, 76, 70, "Avg ping", 9, false)
-UI.FWPingAvg = cLabel(FPSWidget, CW / 2 + 4, 87, 76, "0 <font size='9' color='rgb(150,150,160)'>ms</font>", 12, true)
+function UI.updateSpark() end
 UI.FWReset = Utils.new("TextButton", {
-	AnchorPoint = Vector2.new(1, 1),
-	Position = UDim2.new(1, -8, 1, -6),
-	Size = UDim2.fromOffset(34, 14),
-	BackgroundTransparency = 1,
-	Font = Enum.Font.GothamMedium,
-	TextSize = 9,
+	AnchorPoint = Vector2.new(0.5, 0),
+	Position = UDim2.new(0.5, 0, 0, 206),
+	Size = UDim2.fromOffset(72, 26),
+	BackgroundColor3 = Color3.fromRGB(236, 236, 240),
+	TextColor3 = Color3.fromRGB(14, 14, 18),
+	Font = Enum.Font.GothamBold,
+	TextSize = 12,
 	Text = "Reset",
 	AutoButtonColor = false,
 	ZIndex = 9,
 }, FPSWidget)
-bindTheme(UI.FWReset, "TextColor3", "mu")
-UI.FWReset.MouseEnter:Connect(function() UI.FWReset.TextColor3 = Color3.new(1, 1, 1) end)
-UI.FWReset.MouseLeave:Connect(function() bindTheme(UI.FWReset, "TextColor3", "mu") end)
+Utils.corner(UI.FWReset, 8)
+UI.FWReset.MouseEnter:Connect(function() Services.TweenService:Create(UI.FWReset, TweenInfo.new(0.15), { BackgroundColor3 = Color3.new(1, 1, 1) }):Play() end)
+UI.FWReset.MouseLeave:Connect(function() Services.TweenService:Create(UI.FWReset, TweenInfo.new(0.2), { BackgroundColor3 = Color3.fromRGB(236, 236, 240) }):Play() end)
 UI.FWReset.MouseButton1Click:Connect(function()
 	Stats.resetFPS()
 	showToast("FPS stats reset")
@@ -7828,7 +7825,6 @@ local function httpRequest(opts)
 end
 
 local DASHBOARD_URL = "https://vytrix-dashboard-wvse.onrender.com/"
-Config.dashboardUrl = DASHBOARD_URL
 
 local function dashboardBase()
 	return DASHBOARD_URL
