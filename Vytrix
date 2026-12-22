@@ -1273,6 +1273,7 @@ end
 
 local function walkWaypoints(path, gen, serial, interruptFn)
 	local waypoints = path:GetWaypoints()
+	local lastGate, lastGateAt = nil, 0
 	for _, wp in ipairs(waypoints) do
 		local target = wp.Position
 		local stuckJumps = 0
@@ -1301,20 +1302,26 @@ local function walkWaypoints(path, gen, serial, interruptFn)
 			if flat < 3 and math.abs(r2.Position.Y - target.Y) < 6 then
 				break
 			end
-			if os.clock() - t0 > 7 then
+			if os.clock() - t0 > 4 then
 				return false, "waypoint timeout"
 			end
 			if (r2.Position - lastPos).Magnitude > 0.4 then
 				lastPos = r2.Position
 				stuckSince = os.clock()
-			elseif os.clock() - stuckSince > 0.9 then
+			elseif os.clock() - stuckSince > 0.7 then
 				stuckJumps = stuckJumps + 1
-				if stuckJumps > 3 then
+				if stuckJumps > 2 then
 					return false, "stuck"
 				end
 				h2.Jump = true
 				h2:MoveTo(target)
 				stuckSince = os.clock()
+			end
+			-- A real jump gate is handled once; if the character still has not
+			-- moved past it, the route is stuck. Do not keep jumping here.
+			local nowW = os.clock()
+			if lastGate and lastGate == target and nowW - lastGateAt < 2.5 and flat > 5 then
+				return false, "stuck"
 			end
 			task.wait(0.1)
 		end
@@ -1344,7 +1351,33 @@ function Mover.moveTo(targetPos, gen, useTween, interruptFn)
 	local serial = Runtime.moveSerial or 0
 	Mover.updatePathVisual(root.Position, targetPos)
 	local goal = groundedGoal(targetPos, char)
+	-- Walk straight to the target when it is close and clearly reachable.
+	-- This keeps farming inside a field from starting a new path every step.
 	local ok, why = false, "no attempt"
+	if dist <= 70 then
+		local straight = groundedGoal(targetPos, char)
+		local _, hS, rS = Game.character()
+		if hS and rS then
+			hS:MoveTo(straight)
+			local walkEnd = os.clock() + math.clamp(dist / math.max(14, hS.WalkSpeed or 16), 0.15, 3)
+			local lastP, stuckT = rS.Position, os.clock()
+			while Mover.isValid(gen) and Runtime.moveSerial == serial and os.clock() < walkEnd do
+				if interruptFn and interruptFn() then break end
+				local _, h2, r2 = Game.character()
+				if not h2 or not r2 or h2.Health <= 0 then break end
+				local dFlat = Vector3.new(r2.Position.X - straight.X, 0, r2.Position.Z - straight.Z).Magnitude
+				if dFlat <= 3.5 then ok = true; why = "walked"; break end
+				if (r2.Position - lastP).Magnitude > 0.35 then lastP = r2.Position; stuckT = os.clock()
+				elseif os.clock() - stuckT > 0.8 then break end
+				h2:MoveTo(straight)
+				task.wait(0.08)
+			end
+			if ok then
+				recordSuccess(targetPos)
+				return true
+			end
+		end
+	end
 	for _ = 1, 2 do
 		local path, perr = computeRoute(root.Position, goal)
 		if not path then
@@ -1363,7 +1396,7 @@ function Mover.moveTo(targetPos, gen, useTween, interruptFn)
 			end
 		end
 	end
-	if not ok and (useTween or dist > 90) and Mover.isValid(gen) and Runtime.moveSerial == serial and not Mover.isBlacklisted(targetPos) then
+	if not ok and (useTween or dist > 110) and Mover.isValid(gen) and Runtime.moveSerial == serial and not Mover.isBlacklisted(targetPos) then
 		ok = Mover.tweenTo(targetPos, gen, nil, interruptFn)
 		why = ok and "tween fallback" or "tween failed"
 	end
@@ -2287,7 +2320,7 @@ local function inFieldBounds(fp, pos, pad, maxY)
 	return math.abs(lp.X) <= fp.Size.X * 0.5 + p and math.abs(lp.Z) <= fp.Size.Z * 0.5 + p and math.abs(lp.Y) <= my
 end
 
-local function walkOrMoveToPart(part, gen, speedHint, useTween)
+local function walkOrMoveToPart(part, gen, speedHint, useTween, maxWait)
 	local _, hum, root = Game.character()
 	if not part or not part.Parent or not hum or not root then
 		return false
@@ -2296,14 +2329,14 @@ local function walkOrMoveToPart(part, gen, speedHint, useTween)
 	local walkPos = Vector3.new(targetPos.X, root.Position.Y, targetPos.Z)
 	local dist = (walkPos - root.Position).Magnitude
 	Actions.dig()
-	if useTween and dist > 26 then
+	if useTween and dist > 45 then
 		Mover.moveTo(Vector3.new(targetPos.X, targetPos.Y + 1.5, targetPos.Z), gen, false)
 		return true
 	end
-	if dist <= 28 then
+	if dist <= 45 then
 		hum:MoveTo(walkPos)
 		local spd = speedHint or 30
-		local dl = os.clock() + math.clamp(dist / spd, 0.1, 0.9)
+		local dl = os.clock() + (maxWait or math.clamp(dist / spd, 0.15, 1.1))
 		while Mover.isValid(gen) and part.Parent and os.clock() < dl do
 			local _, _, r = Game.character()
 			if not r then
@@ -2314,6 +2347,7 @@ local function walkOrMoveToPart(part, gen, speedHint, useTween)
 				break
 			end
 			hum:MoveTo(Vector3.new(part.Position.X, r.Position.Y, part.Position.Z))
+			Actions.dig()
 			Services.RunService.Heartbeat:Wait()
 		end
 	else
@@ -3205,7 +3239,7 @@ function Actions.farmFieldStep(fp, gen)
 	Actions.tickMaterials()
 	Actions.tickStarSaw(gen)
 	Actions.placeSprinkler(fp, gen)
-	if Actions.popStarBubbleRouteStep(fp, gen) then
+	if Config.farmBubbles and Actions.popStarBubbleRouteStep(fp, gen) then
 		Actions.dig()
 		return true
 	end
@@ -3276,8 +3310,19 @@ function Actions.farmFieldStep(fp, gen)
 		elseif pname == "Collect Pollen Blooms" then
 			acted = Actions.farmBloomsStep(fp, gen)
 		elseif pname == "Collect Field Tokens" then
-			local preferToken = tokDist < math.huge and (hasLink or tokPrioDist < math.huge) and pDist > math.min(tokDist, tokPrioDist) + 4
-			if kind == "gold_bubble" and pDist <= 38 and Runtime.goldStreak < 2 and not preferToken then
+			-- Bubbles are small and short-lived, so pop them when they are close
+			-- even if a token is nearer to the edge of the field.
+			local closeBubble = obj ~= nil and kind ~= "fuzz_bomb" and pDist <= 16
+			local preferToken = tokDist < math.huge
+				and (hasLink or tokPrioDist < math.huge)
+				and pDist > math.min(tokDist, tokPrioDist) + 4
+				and not closeBubble
+			if obj and part and closeBubble then
+				acted = Actions.farmParticleTarget(fp, gen)
+				if acted then
+					Runtime.goldStreak = (kind == "gold_bubble") and ((Runtime.goldStreak or 0) + 1) or 0
+				end
+			elseif kind == "gold_bubble" and pDist <= 38 and Runtime.goldStreak < 2 and not preferToken then
 				acted = Actions.farmParticleTarget(fp, gen)
 				if acted then Runtime.goldStreak = Runtime.goldStreak + 1 end
 			elseif obj and part and not preferToken and (pDist <= tokDist or (not hasLink and kind == "fuzz_bomb" and pDist <= 28)) then
@@ -3307,14 +3352,28 @@ function Actions.farmFieldStep(fp, gen)
 		end
 	end
 	if not acted then
-		for _ = 1, 3 do
-			if not Mover.isValid(gen) then
+		-- Continuous patrol: walk a short straight leg between flower rows while
+		-- digging, instead of running pathfinding for every step.
+		local _, humP, rootP = Game.character()
+		local rng = Random.new(os.clock() * 1000)
+		for _ = 1, 2 do
+			if not Mover.isValid(gen) or not rootP or not humP then
 				break
 			end
-			local lx = (math.random() - 0.5) * math.max(8, fp.Size.X * 0.8)
-			local lz = (math.random() - 0.5) * math.max(8, fp.Size.Z * 0.8)
-			Mover.moveTo(fp.CFrame:PointToWorldSpace(Vector3.new(lx, 3, lz)), gen, false)
-			Actions.dig()
+			local lx = (rng:NextNumber() - 0.5) * math.max(8, fp.Size.X * 0.85)
+			local lz = (rng:NextNumber() - 0.5) * math.max(8, fp.Size.Z * 0.85)
+			local spot = fp.CFrame:PointToWorldSpace(Vector3.new(lx, 3, lz))
+			local _, hNow, rNow = Game.character()
+			if not hNow or not rNow then break end
+			hNow:MoveTo(Vector3.new(spot.X, rNow.Position.Y, spot.Z))
+			local dl = os.clock() + 0.35
+			while Mover.isValid(gen) and os.clock() < dl do
+				Actions.dig()
+				if Actions.popStarBubbleRouteStep and Actions.popStarBubbleRouteStep(fp, gen) then break end
+				local _, _, rr = Game.character()
+				if not rr or Vector3.new(spot.X - rr.Position.X, 0, spot.Z - rr.Position.Z).Magnitude <= 4 then break end
+				Services.RunService.Heartbeat:Wait()
+			end
 		end
 	end
 	Actions.dig()
@@ -3389,19 +3448,24 @@ function Actions.collectFieldToken(fieldPart, gen)
 	local target = chosen.Position + Vector3.new(0, 1.5, 0)
 	local d = Vector3.new(target.X - root.Position.X, 0, target.Z - root.Position.Z).Magnitude
 	Actions.dig()
-	if d <= 18 then
-		hum:MoveTo(target)
-		local dl = os.clock() + math.clamp(d / 28, 0.15, 0.7)
-		while Mover.isValid(gen) and chosen.Parent and (tokenHiddenByPerf() or chosen.Transparency < 0.85) and os.clock() < dl do
-			local _, _, r = Game.character()
-			if not r or Vector3.new(target.X - r.Position.X, 0, target.Z - r.Position.Z).Magnitude <= 3.5 then
-				break
-			end
-			task.wait(0.05)
+	-- Grabbing a token must never stop the farm loop for long: walk/collect
+	-- briefly, and fall back to a short walk only when far away.
+	if d <= 34 then
+		hum:MoveTo(Vector3.new(target.X, root.Position.Y, target.Z))
+		local dl = os.clock() + math.clamp(d / 34, 0.12, 0.6)
+		while Mover.isValid(gen) and os.clock() < dl do
+			local _, h, r = Game.character()
+			if not h or not r then break end
+			local cur = Vector3.new(target.X - r.Position.X, 0, target.Z - r.Position.Z).Magnitude
+			if cur <= 3.5 then break end
+			h:MoveTo(Vector3.new(target.X, r.Position.Y, target.Z))
+			Actions.dig()
+			Services.RunService.Heartbeat:Wait()
 		end
 	else
 		Mover.moveTo(target, gen, false)
 	end
+	Actions.dig()
 	return true
 end
 
@@ -6304,21 +6368,20 @@ function Coordinator.step(gen)
 				if not lp or (root.Position - lp).Magnitude > 2.5 then
 					Runtime.stuckPos = root.Position
 					Runtime.stuckAt = nowS
-				elseif nowS - (Runtime.stuckAt or nowS) > 6 then
-					Runtime.stuckAt = nowS
-					local _, sh = Game.character()
-					if sh then
-						local ang = math.random() * math.pi * 2
-						local off = Vector3.new(math.cos(ang), 0, math.sin(ang)) * 10
-						pcall(function()
-							sh:ChangeState(Enum.HumanoidStateType.GettingUp)
-							sh:MoveTo(root.Position + off)
-							sh.Jump = true
-						end)
-						task.wait(0.8)
+					elseif nowS - (Runtime.stuckAt or nowS) > 6 then
+						Runtime.stuckAt = nowS
+						-- Nudge out of a corner once, then keep working; do not jump in place.
+						local _, sh = Game.character()
+						if sh then
+							local ang = math.random() * math.pi * 2
+							local off = Vector3.new(math.cos(ang), 0, math.sin(ang)) * 10
+							pcall(function()
+								sh:ChangeState(Enum.HumanoidStateType.GettingUp)
+								sh:MoveTo(root.Position + off)
+							end)
+						end
 					end
-				end
-				Actions.farmFieldStep(fp, gen)
+					Actions.farmFieldStep(fp, gen)
 			end
 		else
 			if Runtime.lastLoggedState ~= "nofield:" .. fieldName then
