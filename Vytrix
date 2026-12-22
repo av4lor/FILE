@@ -6865,6 +6865,14 @@ local function renderLogo(holder, size, logoIdx, animated)
 			ZIndex = holder.ZIndex + 1,
 		}, holder)
 		UI.logoSheet.images[logo] = true
+		local shade = Utils.new("UIGradient", {
+			Color = ColorSequence.new({
+				ColorSequenceKeypoint.new(0, Color3.new(1, 1, 1)),
+				ColorSequenceKeypoint.new(0.5, Color3.new(1, 1, 1)),
+				ColorSequenceKeypoint.new(1, Color3.fromRGB(105, 105, 118)),
+			}),
+		}, logo)
+		Services.TweenService:Create(shade, TweenInfo.new(4, Enum.EasingStyle.Linear, Enum.EasingDirection.Out, -1), { Rotation = 360 }):Play()
 	else
 		Utils.new("TextLabel", {
 			Size = UDim2.fromScale(1, 1),
@@ -6936,8 +6944,9 @@ local RootFrame = Utils.new("Frame", {
 local function calcFitScale()
 	local cam = workspace.CurrentCamera
 	local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
-	local fit = math.min(1, (vp.X - 24) / 920, (vp.Y - 24) / 580)
-	return math.clamp(fit * ((tonumber(Config.menuScale) or 100) / 100), 0.45, 1.35)
+	local room = math.min((vp.X - 16) / 920, (vp.Y - 16) / 580)
+	local wanted = math.min(1, room) * ((tonumber(Config.menuScale) or 100) / 100)
+	return math.clamp(math.min(wanted, room), 0.25, 1.35)
 end
 local RootScale = Utils.new("UIScale", {
 	Scale = calcFitScale(),
@@ -7438,6 +7447,40 @@ local function playRestoreAnim()
 end
 
 RestorePill.MouseButton1Click:Connect(playRestoreAnim)
+do
+	local viewportConn = nil
+	local function keepOnScreen(frame)
+		local cam = workspace.CurrentCamera
+		if not (cam and frame and frame.Parent and frame.Visible) then return end
+		local vp, pos, size = cam.ViewportSize, frame.AbsolutePosition, frame.AbsoluteSize
+		local dx = math.clamp(pos.X, 0, math.max(0, vp.X - size.X)) - pos.X
+		local dy = math.clamp(pos.Y, 0, math.max(0, vp.Y - size.Y)) - pos.Y
+		if dx ~= 0 or dy ~= 0 then
+			local at = frame.Position
+			frame.Position = UDim2.new(at.X.Scale, at.X.Offset + dx, at.Y.Scale, at.Y.Offset + dy)
+		end
+	end
+	local function refit()
+		RootScale.Scale = calcFitScale()
+		RootFrame.Position = UDim2.fromScale(0.5, 0.5)
+		task.delay(0.1, function()
+			if not Runtime.alive then return end
+			keepOnScreen(StatusWidget)
+			keepOnScreen(FPSWidget)
+			keepOnScreen(RestorePill)
+		end)
+	end
+	local function watchCamera()
+		if viewportConn then viewportConn:Disconnect() end
+		local cam = workspace.CurrentCamera
+		if not cam then return end
+		viewportConn = cam:GetPropertyChangedSignal("ViewportSize"):Connect(refit)
+		table.insert(Runtime.connections, viewportConn)
+		refit()
+	end
+	table.insert(Runtime.connections, workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(watchCamera))
+	watchCamera()
+end
 
 local MinBtn = Utils.new("TextButton", {
 	AnchorPoint = Vector2.new(1, 0.5),
@@ -8193,7 +8236,7 @@ local function sendWebhook(isTest)
 	local embedList = { {
 		title = isTest and "mist-v4 webhook test" or "mist-v4 status",
 		description = isTest and "Webhook is connected." or nil,
-		color = 16766720,
+		color = 3816000 --[[ dark grey 0x3A3A40 ]],
 		author = { name = "mist-v4 · " .. LocalPlayer.Name, icon_url = logoUrl },
 		thumbnail = logoUrl and { url = logoUrl } or nil,
 		fields = (not reportBase) and fields or nil,
@@ -8202,7 +8245,7 @@ local function sendWebhook(isTest)
 	} }
 	if reportBase then
 		embedList[1].image = { url = reportBase .. "/card.png" .. stamp }
-		embedList[2] = { color = 16766720, image = { url = reportBase .. "/graphs.png" .. stamp } }
+		embedList[2] = { color = 3816000 --[[ dark grey 0x3A3A40 ]], image = { url = reportBase .. "/graphs.png" .. stamp } }
 	end
 	local body = Services.HttpService:JSONEncode({
 		username = "mist-v4",
@@ -10123,129 +10166,77 @@ UI.BootText = Utils.new("TextLabel", {
 bindTheme(UI.BootText, "TextColor3", "mu")
 
 playBootIntro = function()
+	-- Same sequence as the dashboard boot: dim, star, name, progress line, Ready, expanding ring, fade out.
 	local TS = Services.TweenService
 	local function tw(inst, t, props, style, dir)
 		TS:Create(inst, TweenInfo.new(t, style or Enum.EasingStyle.Quint, dir or Enum.EasingDirection.Out), props):Play()
 	end
-	local function loop(inst, t, props, reverses)
-		TS:Create(inst, TweenInfo.new(t, reverses and Enum.EasingStyle.Sine or Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1, reverses or false), props):Play()
-	end
-	if UI.BootRoot then
-		UI.BootRoot:Destroy()
-	end
-	local root = Utils.new("Frame", { Name = "VytrixBoot", Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 1, ZIndex = 200 }, ScreenGui)
+	if UI.BootRoot then UI.BootRoot:Destroy() end
+	if UI.BootOverlay then UI.BootOverlay.Visible = false end
+
+	local root = Utils.new("Frame", {
+		Name = "BootRoot", Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.fromRGB(3, 3, 6),
+		BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 200, Active = true,
+	}, ScreenGui)
 	UI.BootRoot = root
-	tw(root, 0.4, { BackgroundTransparency = 0.6 })
-	MainWindow.Visible = false
-	AppShell.Visible = false
 
-	local accent, accent2 = accentColor(), accent2Color()
-	root.BackgroundColor3 = accent:Lerp(Color3.new(0, 0, 0), 0.5) -- dimmed theme-colour overlay
-	local corners = { { 0, 0, accent }, { 1, 0, accent2 }, { 0, 1, accent2 }, { 1, 1, accent } }
-	for i, c in ipairs(corners) do
-		for ring = 1, 5 do
-			local size = 110 + ring * 90
-			local glow = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(c[1], c[2]), Size = UDim2.fromOffset(size, size), BackgroundColor3 = c[3], BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 200 }, root)
-			Utils.corner(glow, size)
-			tw(glow, 0.6, { BackgroundTransparency = 0.9 })
-			task.delay(0.6 + i * 0.15, function()
-				if glow.Parent then
-					loop(glow, 1.4, { Size = UDim2.fromOffset(size + 50, size + 50), BackgroundTransparency = 0.95 }, true)
-				end
-			end)
-		end
-	end
-
-	-- Expanding circle pulses out from the logo, as in the reference video
-	task.spawn(function()
-		while UI.BootRoot == root do
-			local pulse = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.45), Size = UDim2.fromOffset(120, 120), BackgroundTransparency = 1, ZIndex = 199 }, root)
-			Utils.corner(pulse, 999)
-			local pulseStroke = Utils.stroke(pulse, accent, 3, 0.1)
-			tw(pulse, 1.3, { Size = UDim2.fromOffset(460, 460) }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-			tw(pulseStroke, 1.3, { Transparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-			task.delay(1.35, function()
-				if pulse.Parent then pulse:Destroy() end
-			end)
-			task.wait(0.5)
-		end
-	end)
-
-	local center = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.45), Size = UDim2.fromOffset(230, 230), BackgroundTransparency = 1, ZIndex = 201 }, root)
-	local scale = Utils.new("UIScale", { Scale = 0 }, center)
-	tw(scale, 0.7, { Scale = 1 }, Enum.EasingStyle.Back)
-
-	local rings = { { 216, 2, 1.6, 1, accent }, { 186, 3, 2.4, -1, Color3.new(1, 1, 1) }, { 156, 2, 3.2, 1, accent2 } }
-	for _, r in ipairs(rings) do
-		local ring = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(r[1], r[1]), BackgroundTransparency = 1, ZIndex = 202 }, center)
-		Utils.corner(ring, r[1])
-		local stroke = Utils.stroke(ring, r[5], r[2], 0)
-		local grad = Utils.new("UIGradient", { Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.45, 0.85), NumberSequenceKeypoint.new(0.55, 1), NumberSequenceKeypoint.new(1, 0.1) }) }, stroke)
-		loop(grad, r[3], { Rotation = 360 * r[4] })
-	end
-
-	for i = 1, 3 do
-		local orbit = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(216, 216), BackgroundTransparency = 1, Rotation = i * 120, ZIndex = 203 }, center)
-		local dot = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0), Size = UDim2.fromOffset(9, 9), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, ZIndex = 204 }, orbit)
-		Utils.corner(dot, 9)
-		Utils.stroke(dot, accent, 3, 0.55)
-		loop(orbit, 2.1, { Rotation = i * 120 + 360 })
-	end
-
-	local logo = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(120, 120), BackgroundTransparency = 1, ZIndex = 205 }, center)
-	renderLogo(logo, 120)
-
-	local title = Utils.new("TextLabel", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.45, 148), Size = UDim2.fromOffset(300, 34), BackgroundTransparency = 1, Font = Enum.Font.GothamBlack, TextSize = 30, Text = "", TextColor3 = Color3.new(1, 1, 1), TextStrokeTransparency = 0.6, ZIndex = 205 }, root)
-	local bar = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.45, 182), Size = UDim2.fromOffset(240, 4), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.82, BorderSizePixel = 0, ZIndex = 204 }, root)
-	Utils.corner(bar, 4)
-	local fill = Utils.new("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, ZIndex = 205 }, bar)
-	Utils.corner(fill, 4)
-	local fillGrad = Utils.new("UIGradient", { Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, accent), ColorSequenceKeypoint.new(0.5, Color3.new(1, 1, 1)), ColorSequenceKeypoint.new(1, accent2) }), Offset = Vector2.new(-1, 0) }, fill)
-	loop(fillGrad, 1, { Offset = Vector2.new(1, 0) })
-	local status = Utils.new("TextLabel", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.45, 204), Size = UDim2.fromOffset(300, 18), BackgroundTransparency = 1, Font = Enum.Font.GothamMedium, TextSize = 12, Text = "", TextColor3 = Color3.new(1, 1, 1), TextStrokeTransparency = 0.6, ZIndex = 205 }, root)
-
-	for i = 1, 26 do
-		local size = math.random(2, 5)
-		local x = math.random()
-		local mote = Utils.new("Frame", { Position = UDim2.new(x, 0, 1, 10), Size = UDim2.fromOffset(size, size), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.3, BorderSizePixel = 0, ZIndex = 201 }, root)
-		Utils.corner(mote, size)
-		tw(mote, 2.5 + math.random() * 2, { Position = UDim2.new(x + (math.random() - 0.5) * 0.1, 0, math.random() * 0.4, 0), BackgroundTransparency = 1 }, Enum.EasingStyle.Sine)
-	end
+	local row = Utils.new("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(420, 60), BackgroundTransparency = 1, ZIndex = 201,
+	}, root)
+	local star = Utils.new("Frame", {
+		AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 0, 0.5, 0),
+		Size = UDim2.fromOffset(0, 0), BackgroundTransparency = 1, ClipsDescendants = true, ZIndex = 202,
+	}, row)
+	registerLogo(star, 44)
+	local name = Utils.new("TextLabel", {
+		AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 56, 0.5, 0), Size = UDim2.fromOffset(0, 40),
+		BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 34, Text = "mist-v4",
+		TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = Color3.fromRGB(244, 244, 246),
+		TextTransparency = 1, ClipsDescendants = true, ZIndex = 202,
+	}, row)
+	local bar = Utils.new("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0.5, 40), Size = UDim2.fromOffset(0, 2),
+		BackgroundColor3 = Color3.fromRGB(244, 244, 246), BorderSizePixel = 0, ZIndex = 202,
+	}, root)
+	local ready = Utils.new("TextLabel", {
+		AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0.5, 52), Size = UDim2.fromOffset(200, 16),
+		BackgroundTransparency = 1, Font = Enum.Font.Gotham, TextSize = 11, Text = "READY",
+		TextColor3 = Color3.fromRGB(201, 201, 208), TextTransparency = 1, ZIndex = 202,
+	}, root)
+	local ring = Utils.new("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(40, 40),
+		BackgroundTransparency = 1, ZIndex = 201,
+	}, root)
+	Utils.corner(ring, 999)
+	local ringStroke = Utils.stroke(ring, Color3.new(1, 1, 1), 1.5, 0.3)
 
 	task.spawn(function()
-		local name = "mist-v4"
-		for i = 1, #name do
-			if UI.BootRoot ~= root then
-				return
-			end
-			title.Text = name:sub(1, i)
-			task.wait(0.09)
-		end
-	end)
-	task.spawn(function()
-		local steps = { { "Loading interface", 0.25 }, { "Reading your hive", 0.5 }, { "Mapping fields", 0.75 }, { "Ready", 1 } }
-		for _, step in ipairs(steps) do
-			if UI.BootRoot ~= root then
-				return
-			end
-			status.Text = step[1]
-			tw(fill, 0.75, { Size = UDim2.fromScale(step[2], 1) }, Enum.EasingStyle.Sine)
-			task.wait(0.85)
-		end
-	end)
-	task.delay(3.9, function()
-		if UI.BootRoot ~= root then
-			return
-		end
-		tw(scale, 0.4, { Scale = 1.35 }, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
-		tw(root, 0.4, { BackgroundTransparency = 1 })
+		task.wait(0.05)
+		tw(root, 0.5, { BackgroundTransparency = 0.4 }, Enum.EasingStyle.Sine)
+		task.wait(0.3)
+		tw(star, 0.5, { Size = UDim2.fromOffset(44, 44) }, Enum.EasingStyle.Back)
+		task.wait(0.6)
+		tw(name, 0.7, { Size = UDim2.fromOffset(200, 40), TextTransparency = 0 }, Enum.EasingStyle.Quint)
+		task.wait(0.3)
+		tw(bar, 1.1, { Size = UDim2.fromOffset(300, 2) }, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut)
+		task.wait(1.25)
+		tw(ready, 0.4, { TextTransparency = 0 }, Enum.EasingStyle.Sine)
+		task.wait(0.45)
+		tw(ring, 0.9, { Size = UDim2.fromOffset(560, 560) }, Enum.EasingStyle.Quint)
+		tw(ringStroke, 0.9, { Transparency = 1 }, Enum.EasingStyle.Quad)
 		task.wait(0.35)
+		tw(root, 0.6, { BackgroundTransparency = 1 }, Enum.EasingStyle.Sine)
+		tw(name, 0.6, { TextTransparency = 1 }, Enum.EasingStyle.Sine)
+		tw(ready, 0.6, { TextTransparency = 1 }, Enum.EasingStyle.Sine)
+		tw(bar, 0.6, { BackgroundTransparency = 1 }, Enum.EasingStyle.Sine)
+		for _, d in ipairs(star:GetDescendants()) do
+			if d:IsA("ImageLabel") or d:IsA("ImageButton") then tw(d, 0.6, { ImageTransparency = 1 }, Enum.EasingStyle.Sine) end
+		end
+		task.wait(0.7)
 		if UI.BootRoot == root then
-			UI.BootRoot = nil
 			root:Destroy()
-			MainWindow.Visible = true
-			AppShell.Visible = true
-			BgLayer.Visible = true
+			UI.BootRoot = nil
 		end
 	end)
 end
