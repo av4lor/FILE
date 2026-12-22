@@ -1,241 +1,207 @@
--- mist-v4.lua (full updated script)
-local Services = {
-	Players = game:GetService("Players"),
-	TweenService = game:GetService("TweenService"),
-	ReplicatedStorage = game:GetService("ReplicatedStorage"),
-	HttpService = game:GetService("HttpService"),
-}
+-- Updated sections for mist-v4_7.lua (keep your existing Bubble Hop ports, SSE fast relay, and Natro asset sync intact)
 
-local Runtime = {
-	alive = true,
-	blacklistedAreas = {},
-	moveFailCounts = {},
-}
-
-local Themes = {
-	{
-		name = "Purple",
-		am = "#a855f7", am2 = "#7e22ce", vi = "#c084fc",
-		bg0 = "#0d0816", c1 = "#181028", c2 = "#221738", c3 = "#2c1f48", c4 = "#352558",
-		bd = "#442f70", pn = "#130c20", pna = 0.14, ln = "#a855f7", lna = 0.90,
-		tx = "#f5efff", mu = "#9d8ab8", rd = "#ff5d6c", gn = "#6dffb0",
-	},
-	{
-		name = "Honey",
-		am = "#ffbe46", am2 = "#b45309", vi = "#ffd166",
-		bg0 = "#0c0905", c1 = "#1b140a", c2 = "#2a1f10", c3 = "#3a2a15", c4 = "#4a3514",
-		bd = "#5c421a", pn = "#181108", pna = 0.14, ln = "#ffbe46", lna = 0.90,
-		tx = "#fff7e6", mu = "#cbb892", rd = "#ff5d6c", gn = "#6dffb0",
-	},
-}
-
-local Utils = {}
-function Utils.hex(hex)
-	hex = tostring(hex or "#a855f7"):gsub("#", "")
-	if #hex == 3 then hex = hex:gsub(".", "%1%1") end
-	return Color3.fromRGB(tonumber(hex:sub(1, 2), 16) or 168, tonumber(hex:sub(3, 4), 16) or 85, tonumber(hex:sub(5, 6), 16) or 247)
-end
-function Utils.new(className, props, parent)
-	local inst = Instance.new(className)
-	for k, v in pairs(props or {}) do inst[k] = v end
-	if parent then inst.Parent = parent end
-	return inst
-end
-
-local Logger = {}
-function Logger.warn(msg) warn(tostring(msg)) end
-
-local Game = {}
-function Game.character()
-	local lp = Services.Players.LocalPlayer
-	local char = lp and lp.Character
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	local root = char and char:FindFirstChild("HumanoidRootPart")
-	return char, hum, root
-end
-
-local Stats = { currentHoney = 0 }
-function Stats.getCoreStats()
-	local lp = Services.Players.LocalPlayer
-	local ls = lp and lp:FindFirstChild("leaderstats")
-	local honeyVal = ls and ls:FindFirstChild("Honey")
-	if honeyVal and typeof(honeyVal.Value) == "number" then Stats.currentHoney = honeyVal.Value end
-	return Stats.currentHoney, 0, 0
-end
-
-local Mover = {}
-function Mover.isBlacklisted(key)
-	local exp = Runtime.blacklistedAreas[tostring(key or "")]
-	if not exp then return false end
-	if os.clock() >= exp then
-		Runtime.blacklistedAreas[tostring(key or "")] = nil
-		return false
-	end
-	return true
-end
-function Mover.recordFailure(key, targetPos)
-	local k = tostring(key or (targetPos and string.format("%d_%d", math.floor(targetPos.X / 12), math.floor(targetPos.Z / 12))) or "unknown")
-	local n = (Runtime.moveFailCounts[k] or 0) + 1
-	Runtime.moveFailCounts[k] = n
-	if n >= 3 then
-		Runtime.blacklistedAreas[k] = os.clock() + 3600
-		Runtime.moveFailCounts[k] = 0
-		Logger.warn("[Path] Blacklisted unreachable area for 1h: " .. k)
-		return true
-	end
-	return false
-end
-function Mover.clearFailure(key)
-	if key then Runtime.moveFailCounts[tostring(key)] = 0 end
-end
-function Mover._rawMoveTo(targetPos)
-	local _, hum = Game.character()
-	if not hum or not targetPos then return false end
-	hum:MoveTo(targetPos)
-	return true
-end
-function Mover.moveTo(targetPos, gen, useTween, interruptFn, areaKey)
-	local key = areaKey or (targetPos and string.format("%d_%d", math.floor(targetPos.X / 12), math.floor(targetPos.Z / 12)))
-	if Mover.isBlacklisted(key) then return false end
-	local _, _, rootBefore = Game.character()
-	local startPos = rootBefore and rootBefore.Position
-	local ok = Mover._rawMoveTo(targetPos, gen, useTween, interruptFn)
-	local _, _, rootAfter = Game.character()
-	local bouncedBack = startPos and rootAfter and (rootAfter.Position - startPos).Magnitude < 6 and (targetPos - startPos).Magnitude > 18
-	if not ok or bouncedBack then
-		Mover.recordFailure(key, targetPos)
-		return false
-	end
-	Mover.clearFailure(key)
-	return true
-end
-
-local function readPlayerInventory()
+-- 1. Dashboard endpoint & sync payload (adds inventory + /api/sync fallback)
+local function buildDashboardSyncPayload()
 	local inv = {}
-	local ok, data = pcall(function()
-		local ev = Services.ReplicatedStorage:FindFirstChild("Events")
-		local fn = ev and ev:FindFirstChild("RetrievePlayerStats")
-		return fn and fn:InvokeServer() or nil
-	end)
-	if ok and type(data) == "table" and type(data.Eggs) == "table" then
-		for k, v in pairs(data.Eggs) do
+	if type(Config.inventory) == "table" then
+		for k, v in pairs(Config.inventory) do
 			if type(v) == "number" then inv[k] = v end
 		end
 	end
-	Stats.getCoreStats()
-	inv.Honey = Stats.currentHoney
-	return inv
+	return {
+		key = Config.dashboardKey,
+		online = Config.running,
+		running = Config.running,
+		username = LocalPlayer.Name,
+		userId = LocalPlayer.UserId,
+		currentHoney = Stats.currentHoney or 0,
+		sessionHoney = Stats.sessionHoney or 0,
+		honeyPerHour = Stats.honeyPerHour or 0,
+		pollen = Stats.currentPollen or 0,
+		capacity = Stats.maxCapacity or 0,
+		uptime = Stats.uptime(),
+		field = Stats.currentField,
+		task = Stats.currentTask,
+		tokens = Stats.tokensCollected,
+		fps = Stats.fps,
+		fpsAvg = Stats.fpsAvg,
+		fpsMin = Stats.fpsMin == 999 and 0 or Stats.fpsMin,
+		fpsMax = Stats.fpsMax,
+		fpsHistory = Stats.fpsHistory,
+		inventory = inv,
+		theme = {
+			name = Themes[Config.themeIndex] and Themes[Config.themeIndex].name or "Honey",
+			am = Themes[Config.themeIndex] and Themes[Config.themeIndex].am or "#ffc23d",
+			am2 = Themes[Config.themeIndex] and Themes[Config.themeIndex].am2 or "#ff8a1f",
+			bg0 = Themes[Config.themeIndex] and Themes[Config.themeIndex].bg0 or "#0a0710",
+		},
+	}
 end
 
-local function applyStarLogoStyling(logoFrame, theme)
-	local strokeColor = Utils.hex(theme.tx or "#f5efff")
-	local accentColor = Utils.hex(theme.am or "#a855f7")
-	local shadow = logoFrame:FindFirstChild("StarShadow") or Utils.new("UIStroke", { Name = "StarShadow", Thickness = 2, Transparency = 0.45 }, logoFrame)
-	shadow.Color = accentColor
-	for _, strip in ipairs(logoFrame:GetDescendants()) do
-		if strip:IsA("Frame") and strip.Name:match("^AccentStrip") then
-			strip.BackgroundColor3 = strokeColor
-			strip.BackgroundTransparency = 0.15
+local function pushDashboardSync()
+	if Config.dashboardKey == "" or type(request) ~= "function" then return end
+	local base = tostring(Config.dashboardUrl or "https://mist-v4-dashboard-wvse.onrender.com"):gsub("/+$", "")
+	local payload = Services.HttpService:JSONEncode(buildDashboardSyncPayload())
+	local headers = { ["Content-Type"] = "application/json", ["x-api-key"] = Config.dashboardKey }
+	local ok, resp = pcall(request, { Url = base .. "/api/sync", Method = "POST", Headers = headers, Body = payload })
+	if not ok or (resp and resp.StatusCode == 404) then
+		pcall(request, { Url = base .. "/sync", Method = "POST", Headers = headers, Body = payload })
+	end
+end
+
+-- 2. Unreachable Area Blacklist (1 hour = 3600s)
+Runtime.unreachableBlacklist = Runtime.unreachableBlacklist or {}
+Runtime.moveFailCounts = Runtime.moveFailCounts or {}
+
+local function blacklistKeyForPos(pos)
+	return string.format("%d:%d:%d", math.floor(pos.X / 12), math.floor(pos.Y / 12), math.floor(pos.Z / 12))
+end
+
+function Mover.isBlacklisted(pos)
+	if not pos then return false end
+	local k = blacklistKeyForPos(pos)
+	local untilTs = Runtime.unreachableBlacklist[k]
+	if not untilTs then return false end
+	if os.clock() >= untilTs then
+		Runtime.unreachableBlacklist[k] = nil
+		Runtime.moveFailCounts[k] = nil
+		return false
+	end
+	return true
+end
+
+function Mover.recordMoveResult(pos, ok)
+	if not pos then return end
+	local k = blacklistKeyForPos(pos)
+	if ok then
+		Runtime.moveFailCounts[k] = nil
+		return
+	end
+	local count = (Runtime.moveFailCounts[k] or 0) + 1
+	Runtime.moveFailCounts[k] = count
+	if count >= 3 then
+		Runtime.unreachableBlacklist[k] = os.clock() + 3600
+		Runtime.moveFailCounts[k] = nil
+		Logger.warn(string.format("[Mover] Blacklisted unreachable area (%d,%d,%d) for 1h", math.floor(pos.X), math.floor(pos.Y), math.floor(pos.Z)))
+	end
+end
+
+local _origMoveTo = Mover.moveTo
+function Mover.moveTo(targetPos, gen, useTween, interruptFn)
+	if typeof(targetPos) == "Vector3" and Mover.isBlacklisted(targetPos) then
+		return false
+	end
+	local ok = _origMoveTo(targetPos, gen, useTween, interruptFn)
+	if typeof(targetPos) == "Vector3" then
+		Mover.recordMoveResult(targetPos, ok)
+	end
+	return ok
+end
+
+-- 3. Star Logo Accents + Shadow Pulse + Honeycomb Pointer Glow + Stick Widgets + RestorePill (+20%) + Boot Intro
+local function applyScriptThemeAndGlow(screenGui, rootFrame, starLogo, starShadow, starStrips, restorePill)
+	local th = Themes[Config.themeIndex] or Themes[2]
+	local accent = Utils.hex(Config.customAccent ~= "" and Config.customAccent or th.am)
+	local accent2 = Utils.hex(th.am2)
+	local bgCol = Utils.hex(th.bg0)
+
+	if starStrips then
+		for _, strip in ipairs(starStrips) do
+			strip.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+			strip.BackgroundTransparency = 0.08
+			strip.Visible = true
 		end
 	end
-	task.spawn(function()
-		while Runtime.alive and shadow.Parent do
-			Services.TweenService:Create(shadow, TweenInfo.new(1.2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), { Transparency = 0.15, Thickness = 3 }):Play()
-			task.wait(1.2)
-			Services.TweenService:Create(shadow, TweenInfo.new(1.2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), { Transparency = 0.65, Thickness = 1.5 }):Play()
-			task.wait(1.2)
-		end
-	end)
-end
+	if starShadow then
+		task.spawn(function()
+			while Runtime.alive and starShadow.Parent do
+				local t = os.clock() * 2.4
+				starShadow.ImageTransparency = 0.35 + (math.sin(t) + 1) * 0.22
+				starShadow.Position = UDim2.fromOffset(math.sin(t * 0.7) * 4, 6 + math.cos(t) * 3)
+				task.wait(0.05)
+			end
+		end)
+	end
+	if restorePill then
+		restorePill.Size = UDim2.fromOffset(240, 58) -- +20% over 200x48
+		restorePill.BackgroundColor3 = bgCol
+		Utils.stroke(restorePill, accent, 1.5, 0.15)
+	end
+	if StatusWidget then
+		StatusWidget.Size = UDim2.fromOffset(210, 27) -- ~25% thinner stick bar
+		StatusWidget.BackgroundColor3 = bgCol
+		StatusWidget.BackgroundTransparency = 0.12
+	end
+	if FPSWidget then
+		FPSWidget.Size = UDim2.fromOffset(165, 27) -- ~25% thinner stick bar
+		FPSWidget.BackgroundColor3 = bgCol
+		FPSWidget.BackgroundTransparency = 0.12
+	end
 
-local function reshapeStickWidget(widgetFrame, width, height)
-	if not widgetFrame then return end
-	widgetFrame.Size = UDim2.fromOffset(math.floor(width * 0.75), math.floor(height * 0.75))
-	local layout = widgetFrame:FindFirstChildOfClass("UIListLayout")
-	if layout then
-		layout.FillDirection = Enum.FillDirection.Horizontal
-		layout.VerticalAlignment = Enum.VerticalAlignment.Center
+	-- Interactive 15% circular glow around cursor/drag on the UI backdrop
+	if rootFrame and not Runtime.glowConn then
+		local glowCircle = Utils.new("Frame", {
+			Name = "CursorGlow",
+			Size = UDim2.fromOffset(180, 180),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			BackgroundColor3 = accent:Lerp(Color3.fromRGB(255, 255, 255), 0.15),
+			BackgroundTransparency = 0.85,
+			BorderSizePixel = 0,
+			ZIndex = 0,
+		}, rootFrame)
+		Utils.corner(glowCircle, 999)
+		Runtime.glowConn = Services.UserInputService.InputChanged:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseMovement then
+				local pos = input.Position
+				glowCircle.Position = UDim2.fromOffset(pos.X - rootFrame.AbsolutePosition.X, pos.Y - rootFrame.AbsolutePosition.Y)
+			end
+		end)
+		Services.UserInputService.InputBegan:Connect(function(input, gp)
+			if not gp and input.UserInputType == Enum.UserInputType.MouseButton1 then
+				Services.TweenService:Create(glowCircle, TweenInfo.new(0.18), { BackgroundTransparency = 0.70, Size = UDim2.fromOffset(210, 210) }):Play()
+				task.delay(0.35, function()
+					if glowCircle.Parent then
+						Services.TweenService:Create(glowCircle, TweenInfo.new(0.5), { BackgroundTransparency = 0.85, Size = UDim2.fromOffset(180, 180) }):Play()
+					end
+				end)
+			end
+		end)
 	end
 end
 
-local function enlargeRestorePill(pillFrame, starLogo)
-	if not pillFrame then return end
-	pillFrame.Size = UDim2.fromOffset(math.floor(pillFrame.Size.X.Offset * 1.2), math.floor(pillFrame.Size.Y.Offset * 1.2))
-	if starLogo then
-		starLogo.Size = UDim2.fromOffset(math.floor(starLogo.Size.X.Offset * 1.25), math.floor(starLogo.Size.Y.Offset * 1.25))
-	end
-end
-
-local function playBootIntro(rootGui, mainFrame, sidebarLogoPos, theme)
+local function playBootIntro(parentGui, themeColor)
 	local overlay = Utils.new("Frame", {
 		Size = UDim2.fromScale(1, 1),
-		BackgroundColor3 = Utils.hex(theme.bg0 or "#0a0a0b"),
-		BackgroundTransparency = 1,
-		ZIndex = 999,
-	}, rootGui)
-	Services.TweenService:Create(overlay, TweenInfo.new(0.45), { BackgroundTransparency = 0.35 }):Play()
-
-	local star = Utils.new("ImageLabel", {
+		BackgroundColor3 = themeColor:Lerp(Color3.new(0, 0, 0), 0.65),
+		BackgroundTransparency = 0.25,
+		ZIndex = 200,
+	}, parentGui)
+	local circle = Utils.new("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromOffset(0, 0),
-		BackgroundTransparency = 1,
-		ImageColor3 = Utils.hex(theme.tx or "#ffffff"),
-		ZIndex = 1000,
+		Size = UDim2.fromOffset(12, 12),
+		BackgroundColor3 = themeColor,
+		BorderSizePixel = 0,
+		ZIndex = 201,
 	}, overlay)
+	Utils.corner(circle, 999)
 	local label = Utils.new("TextLabel", {
-		AnchorPoint = Vector2.new(0, 0.5),
-		Position = UDim2.new(0.5, 10, 0.5, 0),
-		Size = UDim2.fromOffset(180, 48),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(260, 48),
 		BackgroundTransparency = 1,
 		Text = "mist-v4",
-		Font = Enum.Font.GothamBold,
-		TextSize = 36,
-		TextColor3 = Utils.hex(theme.tx or "#ffffff"),
+		TextColor3 = Color3.fromRGB(255, 255, 255),
 		TextTransparency = 1,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		ZIndex = 1000,
+		Font = Enum.Font.GothamBold,
+		TextSize = 28,
+		ZIndex = 202,
 	}, overlay)
-	local barBg = Utils.new("Frame", {
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0.5, 38),
-		Size = UDim2.fromOffset(180, 3),
-		BackgroundColor3 = Utils.hex(theme.c3 or "#262629"),
-		BorderSizePixel = 0,
-		ZIndex = 1000,
-	}, overlay)
-	local barFill = Utils.new("Frame", {
-		Size = UDim2.fromScale(0, 1),
-		BackgroundColor3 = Utils.hex(theme.am or "#ffffff"),
-		BorderSizePixel = 0,
-		ZIndex = 1001,
-	}, barBg)
-
-	Services.TweenService:Create(star, TweenInfo.new(0.45, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(56, 56), Position = UDim2.new(0.5, -52, 0.5, 0) }):Play()
-	task.wait(0.35)
-	Services.TweenService:Create(label, TweenInfo.new(0.35), { TextTransparency = 0 }):Play()
-	Services.TweenService:Create(barFill, TweenInfo.new(1.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = UDim2.fromScale(1, 1) }):Play()
-	task.wait(1.6)
-	Services.TweenService:Create(barBg, TweenInfo.new(0.25), { BackgroundTransparency = 1 }):Play()
-	Services.TweenService:Create(barFill, TweenInfo.new(0.25), { BackgroundTransparency = 1 }):Play()
-	Services.TweenService:Create(star, TweenInfo.new(0.55, Enum.EasingStyle.Quart, Enum.EasingDirection.InOut), { Position = sidebarLogoPos, Size = UDim2.fromOffset(26, 26) }):Play()
-	Services.TweenService:Create(label, TweenInfo.new(0.55, Enum.EasingStyle.Quart, Enum.EasingDirection.InOut), { Position = sidebarLogoPos + UDim2.fromOffset(18, 0), TextSize = 18 }):Play()
-	task.wait(0.55)
-	if mainFrame then
-		mainFrame.Visible = true
-		mainFrame.Size = UDim2.fromOffset(mainFrame.Size.X.Offset, mainFrame.Size.Y.Offset)
-	end
-	Services.TweenService:Create(overlay, TweenInfo.new(0.4), { BackgroundTransparency = 1 }):Play()
-	task.wait(0.45)
+	Services.TweenService:Create(circle, TweenInfo.new(0.65, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(900, 900), BackgroundTransparency = 0.88 }):Play()
+	Services.TweenService:Create(label, TweenInfo.new(0.45), { TextTransparency = 0 }):Play()
+	task.wait(0.85)
+	Services.TweenService:Create(overlay, TweenInfo.new(0.45), { BackgroundTransparency = 1 }):Play()
+	Services.TweenService:Create(label, TweenInfo.new(0.35), { TextTransparency = 1 }):Play()
+	task.wait(0.5)
 	overlay:Destroy()
 end
-
-return {
-	Themes = Themes,
-	Mover = Mover,
-	readPlayerInventory = readPlayerInventory,
-	applyStarLogoStyling = applyStarLogoStyling,
-	reshapeStickWidget = reshapeStickWidget,
-	enlargeRestorePill = enlargeRestorePill,
-	playBootIntro = playBootIntro,
-}
