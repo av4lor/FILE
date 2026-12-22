@@ -4428,18 +4428,58 @@ end
 function Actions.nectarHours()
 	local result = {}
 	local gui = LocalPlayer:FindFirstChild("PlayerGui")
-	local screen = gui and gui:FindFirstChild("ScreenGui")
-	if not screen then
+	if not gui then
 		return result, false
 	end
 	local detected = 0
-	for _, object in ipairs(screen:GetDescendants()) do
+	local function take(nectar, bar)
+		if not nectar or not bar or not bar:IsA("GuiObject") then return end
+		local ratio = math.clamp((bar.AbsoluteSize and bar.AbsoluteSize.Y > 0) and (bar.AbsoluteSize.Y / 40) or bar.Size.Y.Scale, 0, 1)
+		if ratio <= 0 then ratio = bar.Size.Y.Scale end
+		local hours = math.clamp(ratio * 24, 0, 24)
+		if result[nectar] == nil or hours > result[nectar] then
+			result[nectar] = hours
+		end
+		detected = detected + 1
+	end
+	for _, object in ipairs(gui:GetDescendants()) do
 		if object.Name == "BG" then
-			local icon, bar = object:FindFirstChild("Icon"), object:FindFirstChild("Bar")
-			if icon and icon:IsA("ImageLabel") and bar and bar:IsA("GuiObject") then
-				local nectar = Actions.NectarIcons[icon.Image:match("%d+") or ""]
-				if nectar then
-					result[nectar] = math.clamp(bar.Size.Y.Scale * 24, 0, 24)
+			local icon = object:FindFirstChild("Icon", true)
+			local bar = object:FindFirstChild("Bar", true)
+			if icon and icon:IsA("ImageLabel") and bar then
+				local id = icon.Image and icon.Image:match("%d+") or ""
+				local nectar = Actions.NectarIcons[id]
+				local nm = (object.Parent and tostring(object.Parent.Name) or object.Name):lower()
+				if not nectar then
+					for key in pairs(Actions.NectarFields) do
+						if nm:find(key, 1, true) then nectar = key break end
+					end
+				end
+				take(nectar, bar)
+			end
+		end
+		if object:IsA("GuiObject") then
+			local nm = tostring(object.Name):lower()
+			for key in pairs(Actions.NectarFields) do
+				if nm == key or nm == key .. "bar" or nm == key .. "fill" or nm == key .. "nectar" then
+					local child = object:FindFirstChild("Bar", true) or object:FindFirstChild("Fill", true) or object
+					take(key, child)
+					break
+				end
+			end
+		end
+	end
+	-- Fallback: ClientStatCache may hold nectar hours directly.
+	if detected == 0 then
+		local stats = Actions.statCache()
+		local src = type(stats) == "table" and (stats.Nectars or stats.nectars or stats.Nectar) or nil
+		if type(src) == "table" then
+			for key in pairs(Actions.NectarFields) do
+				local raw = src[key] or src[key:sub(1, 1):upper() .. key:sub(2)]
+				local num = tonumber(raw)
+				if not num and type(raw) == "table" then num = tonumber(raw.Hours or raw.hours or raw.Time or raw.Value) end
+				if num then
+					result[key] = math.clamp(num, 0, 24)
 					detected = detected + 1
 				end
 			end
@@ -8123,6 +8163,31 @@ function Actions.buffSeconds(name)
 	return 0
 end
 
+function Actions.buffStacks(name)
+	local info = Actions.getBuffStart(name)
+	if type(info) == "table" then
+		for _, key in ipairs({ "Stacks", "Stack", "Count", "StacksCount", "Amount", "Level" }) do
+			local n = tonumber(info[key])
+			if n and n > 0 then
+				return math.floor(n)
+			end
+		end
+		if tonumber(info.TimeLeft) and tonumber(info.TimeLeft) > 0 then
+			return 1
+		end
+		if info.Active == true or info.active == true then
+			return 1
+		end
+	elseif type(info) == "number" then
+		if info > 0 then
+			return 1
+		end
+	elseif info == true then
+		return 1
+	end
+	return 0
+end
+
 function Actions.statCache()
 	local now = os.clock()
 	if Runtime.statCache and now - (Runtime.statCacheAt or 0) < 4 then
@@ -8414,15 +8479,20 @@ local function scanPlantersState()
 				break
 			end
 		end
+		local pname = Actions.planterName(p)
+		local baseHours = tonumber(Actions.PlanterHours[pname]) or 0
+		local leftSec = math.max(0, math.floor((1 - growth / 100) * baseHours * 3600))
 		table.insert(out, {
 			id = tostring(p.ActorID or ""),
-			name = Actions.planterName(p),
-			planter = Actions.planterName(p),
+			name = pname,
+			planter = pname,
 			type = tostring(p.Type or ""),
 			field = fld and fld.Name or "Unknown",
 			nectar = nectar,
 			pct = growth,
 			growthPct = growth,
+			leftSec = leftSec,
+			hours = baseHours,
 			smoking = smoking,
 			active = active,
 			status = status,
@@ -8516,6 +8586,11 @@ local function syncDashboard()
 		tokens = Stats.tokensCollected or 0,
 		plantersHarvested = Stats.plantersHarvested or 0,
 		sproutsDone = Stats.sproutsDone or 0,
+		bossKills = Stats.bossKills or 0,
+		vicKills = Stats.vicKills or 0,
+		bugKills = Stats.bugKills or 0,
+		questsDone = Stats.questsDone or 0,
+		disconnects = Stats.disconnects or 0,
 		running = Config.running == true,
 		hive = hiveSlots,
 		hiveAvailable = hiveAvailable,
@@ -8740,11 +8815,16 @@ task.spawn(function()
 			local sample = { t = os.time() * 1000, honey = Stats.currentHoney or 0, bp = bpPct, s = activityState() }
 			table.insert(UI.dashHist.samples, sample)
 			while #UI.dashHist.samples > 360 do table.remove(UI.dashHist.samples, 1) end
+			Stats.bossKills = Stats.bossKills or 0
+			Stats.vicKills = Stats.vicKills or 0
+			Stats.bugKills = Stats.bugKills or 0
+			Stats.questsDone = Stats.questsDone or 0
+			Stats.disconnects = Stats.disconnects or 0
 			for _, name in ipairs(TrackedBuffs) do
 				local arr = UI.dashHist.buffs[name]
 				if not arr then arr = {} UI.dashHist.buffs[name] = arr end
-				local okB, left = pcall(Actions.buffSeconds, name)
-				table.insert(arr, (okB and tonumber(left)) or 0)
+				local okB, stacks = pcall(Actions.buffStacks, name)
+				table.insert(arr, (okB and tonumber(stacks)) or 0)
 				while #arr > 360 do table.remove(arr, 1) end
 			end
 			if n % 60 == 0 then
