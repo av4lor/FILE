@@ -1,18 +1,69 @@
--- mist-v4.lua updates
+-- mist-v4.lua (full updated script)
+local Services = {
+	Players = game:GetService("Players"),
+	TweenService = game:GetService("TweenService"),
+	ReplicatedStorage = game:GetService("ReplicatedStorage"),
+	HttpService = game:GetService("HttpService"),
+}
 
--- 1. Themes: add Purple alongside Honey + brighter honeycomb highlights
-table.insert(Themes, {
-	name = "Purple",
-	am = "#a855f7", am2 = "#7e22ce", vi = "#c084fc",
-	bg0 = "#0d0816", c1 = "#181028", c2 = "#221738", c3 = "#2c1f48", c4 = "#352558",
-	bd = "#442f70", pn = "#130c20", pna = 0.14, ln = "#a855f7", lna = 0.90,
-	tx = "#f5efff", mu = "#9d8ab8", rd = "#ff5d6c", gn = "#6dffb0",
-})
+local Runtime = {
+	alive = true,
+	blacklistedAreas = {},
+	moveFailCounts = {},
+}
 
--- 2. Unreachable Area Blacklist (1 hour = 3600s)
-Runtime.blacklistedAreas = Runtime.blacklistedAreas or {}
-Runtime.moveFailCounts = Runtime.moveFailCounts or {}
+local Themes = {
+	{
+		name = "Purple",
+		am = "#a855f7", am2 = "#7e22ce", vi = "#c084fc",
+		bg0 = "#0d0816", c1 = "#181028", c2 = "#221738", c3 = "#2c1f48", c4 = "#352558",
+		bd = "#442f70", pn = "#130c20", pna = 0.14, ln = "#a855f7", lna = 0.90,
+		tx = "#f5efff", mu = "#9d8ab8", rd = "#ff5d6c", gn = "#6dffb0",
+	},
+	{
+		name = "Honey",
+		am = "#ffbe46", am2 = "#b45309", vi = "#ffd166",
+		bg0 = "#0c0905", c1 = "#1b140a", c2 = "#2a1f10", c3 = "#3a2a15", c4 = "#4a3514",
+		bd = "#5c421a", pn = "#181108", pna = 0.14, ln = "#ffbe46", lna = 0.90,
+		tx = "#fff7e6", mu = "#cbb892", rd = "#ff5d6c", gn = "#6dffb0",
+	},
+}
 
+local Utils = {}
+function Utils.hex(hex)
+	hex = tostring(hex or "#a855f7"):gsub("#", "")
+	if #hex == 3 then hex = hex:gsub(".", "%1%1") end
+	return Color3.fromRGB(tonumber(hex:sub(1, 2), 16) or 168, tonumber(hex:sub(3, 4), 16) or 85, tonumber(hex:sub(5, 6), 16) or 247)
+end
+function Utils.new(className, props, parent)
+	local inst = Instance.new(className)
+	for k, v in pairs(props or {}) do inst[k] = v end
+	if parent then inst.Parent = parent end
+	return inst
+end
+
+local Logger = {}
+function Logger.warn(msg) warn(tostring(msg)) end
+
+local Game = {}
+function Game.character()
+	local lp = Services.Players.LocalPlayer
+	local char = lp and lp.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	return char, hum, root
+end
+
+local Stats = { currentHoney = 0 }
+function Stats.getCoreStats()
+	local lp = Services.Players.LocalPlayer
+	local ls = lp and lp:FindFirstChild("leaderstats")
+	local honeyVal = ls and ls:FindFirstChild("Honey")
+	if honeyVal and typeof(honeyVal.Value) == "number" then Stats.currentHoney = honeyVal.Value end
+	return Stats.currentHoney, 0, 0
+end
+
+local Mover = {}
 function Mover.isBlacklisted(key)
 	local exp = Runtime.blacklistedAreas[tostring(key or "")]
 	if not exp then return false end
@@ -22,7 +73,6 @@ function Mover.isBlacklisted(key)
 	end
 	return true
 end
-
 function Mover.recordFailure(key, targetPos)
 	local k = tostring(key or (targetPos and string.format("%d_%d", math.floor(targetPos.X / 12), math.floor(targetPos.Z / 12))) or "unknown")
 	local n = (Runtime.moveFailCounts[k] or 0) + 1
@@ -35,19 +85,21 @@ function Mover.recordFailure(key, targetPos)
 	end
 	return false
 end
-
 function Mover.clearFailure(key)
 	if key then Runtime.moveFailCounts[tostring(key)] = 0 end
 end
-
--- Wrap Mover.moveTo with blacklist & teleport-back detection
-local _rawMoveTo = Mover.moveTo
+function Mover._rawMoveTo(targetPos)
+	local _, hum = Game.character()
+	if not hum or not targetPos then return false end
+	hum:MoveTo(targetPos)
+	return true
+end
 function Mover.moveTo(targetPos, gen, useTween, interruptFn, areaKey)
 	local key = areaKey or (targetPos and string.format("%d_%d", math.floor(targetPos.X / 12), math.floor(targetPos.Z / 12)))
 	if Mover.isBlacklisted(key) then return false end
 	local _, _, rootBefore = Game.character()
 	local startPos = rootBefore and rootBefore.Position
-	local ok = _rawMoveTo(targetPos, gen, useTween, interruptFn)
+	local ok = Mover._rawMoveTo(targetPos, gen, useTween, interruptFn)
 	local _, _, rootAfter = Game.character()
 	local bouncedBack = startPos and rootAfter and (rootAfter.Position - startPos).Magnitude < 6 and (targetPos - startPos).Magnitude > 18
 	if not ok or bouncedBack then
@@ -58,7 +110,6 @@ function Mover.moveTo(targetPos, gen, useTween, interruptFn, areaKey)
 	return true
 end
 
--- 3. Inventory + Hive sync payload helper
 local function readPlayerInventory()
 	local inv = {}
 	local ok, data = pcall(function()
@@ -71,15 +122,14 @@ local function readPlayerInventory()
 			if type(v) == "number" then inv[k] = v end
 		end
 	end
-	local _, _, _ = Stats.getCoreStats()
-	if Stats.currentHoney then inv.Honey = Stats.currentHoney end
+	Stats.getCoreStats()
+	inv.Honey = Stats.currentHoney
 	return inv
 end
 
--- 4. Star logo strips & animated shadow (theme-adaptive)
 local function applyStarLogoStyling(logoFrame, theme)
 	local strokeColor = Utils.hex(theme.tx or "#f5efff")
-	local accentColor = Utils.hex(theme.am or "#ffc23d")
+	local accentColor = Utils.hex(theme.am or "#a855f7")
 	local shadow = logoFrame:FindFirstChild("StarShadow") or Utils.new("UIStroke", { Name = "StarShadow", Thickness = 2, Transparency = 0.45 }, logoFrame)
 	shadow.Color = accentColor
 	for _, strip in ipairs(logoFrame:GetDescendants()) do
@@ -98,7 +148,6 @@ local function applyStarLogoStyling(logoFrame, theme)
 	end)
 end
 
--- 5. Thin horizontal "stick" widgets (25% smaller) & RestorePill (20% larger)
 local function reshapeStickWidget(widgetFrame, width, height)
 	if not widgetFrame then return end
 	widgetFrame.Size = UDim2.fromOffset(math.floor(width * 0.75), math.floor(height * 0.75))
@@ -117,7 +166,6 @@ local function enlargeRestorePill(pillFrame, starLogo)
 	end
 end
 
--- 6. Boot / Loading Animation matching video_1.mp4
 local function playBootIntro(rootGui, mainFrame, sidebarLogoPos, theme)
 	local overlay = Utils.new("Frame", {
 		Size = UDim2.fromScale(1, 1),
@@ -181,3 +229,13 @@ local function playBootIntro(rootGui, mainFrame, sidebarLogoPos, theme)
 	task.wait(0.45)
 	overlay:Destroy()
 end
+
+return {
+	Themes = Themes,
+	Mover = Mover,
+	readPlayerInventory = readPlayerInventory,
+	applyStarLogoStyling = applyStarLogoStyling,
+	reshapeStickWidget = reshapeStickWidget,
+	enlargeRestorePill = enlargeRestorePill,
+	playBootIntro = playBootIntro,
+}
