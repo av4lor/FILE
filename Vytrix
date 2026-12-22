@@ -589,7 +589,7 @@ local DefaultConfig = {
 	whShowConsole = false,
 	whShowGraphs = true,
 	dashboardKey = "",
-	dashboardUrl = "https://mist-v4-dashboard-wvse.onrender.com",
+	dashboardUrl = "https://vytrix-dashboard-wvse.onrender.com/",
 }
 
 local Config = Utils.copy(DefaultConfig)
@@ -7827,7 +7827,7 @@ local function httpRequest(opts)
 	return res
 end
 
-local DASHBOARD_URL = "https://mist-v4-dashboard-wvse.onrender.com"
+local DASHBOARD_URL = "https://vytrix-dashboard-wvse.onrender.com/"
 Config.dashboardUrl = DASHBOARD_URL
 
 local function dashboardBase()
