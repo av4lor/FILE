@@ -412,7 +412,7 @@ local DefaultConfig = {
 	walkspeed = 50,
 	walkdynamic = false,
 	walkmult = 1.5,
-	tweenSpeed = 6,
+	tweenSpeed = 8,
 	farmSprouts = false,
 	sproutpriority = {},
 	farmbasic = true,
@@ -598,7 +598,7 @@ local DefaultConfig = {
 	whShowConsole = false,
 	whShowGraphs = true,
 	dashboardKey = "",
-	dashboardUrl = "https://vytrix-dashboard-wvse.onrender.com",
+	dashboardUrl = "https://mist-v4.onrender.com",
 }
 
 DefaultConfig.abilityTokens = {}
@@ -1282,7 +1282,7 @@ local function walkWaypoints(path, gen, serial, interruptFn)
 			return false, "dead"
 		end
 		hum:MoveTo(target)
-		if wp.Action == Enum.PathWaypointAction.Jump then
+		if wp.Action == Enum.PathWaypointAction.Jump and target.Y - root.Position.Y > 2.5 then
 			hum.Jump = true
 		end
 		local lastPos, stuckSince = root.Position, os.clock()
@@ -1312,7 +1312,9 @@ local function walkWaypoints(path, gen, serial, interruptFn)
 				if stuckJumps > 3 then
 					return false, "stuck"
 				end
-				h2.Jump = true
+				if target.Y - r2.Position.Y > 2.5 then
+					h2.Jump = true
+				end
 				h2:MoveTo(target)
 				stuckSince = os.clock()
 			end
@@ -1342,9 +1344,23 @@ function Mover.moveTo(targetPos, gen, useTween, interruptFn)
 		end
 	end)
 	local serial = Runtime.moveSerial or 0
+	-- Trips (to a field, NPC, mob, task) use the normal tween right away: no walking first.
+	if useTween or dist > 60 then
+		return Mover.tweenTo(targetPos, gen, nil, interruptFn)
+	end
 	Mover.updatePathVisual(root.Position, targetPos)
 	local goal = groundedGoal(targetPos, char)
 	local ok, why = false, "no attempt"
+	-- Short, level moves walk straight there, without pathfinding jump points.
+	if math.abs(goal.Y - root.Position.Y) < 6 then
+		local direct = { GetWaypoints = function() return { { Position = goal, Action = Enum.PathWaypointAction.Walk } } end }
+		if walkWaypoints(direct, gen, serial, interruptFn) then
+			return true
+		end
+		if not Mover.isValid(gen) or Runtime.moveSerial ~= serial or (interruptFn and interruptFn()) then
+			return false
+		end
+	end
 	for _ = 1, 2 do
 		local path, perr = computeRoute(root.Position, goal)
 		if not path then
@@ -1633,7 +1649,11 @@ local function tokenUsable(tok, maxTrans)
 	if tokenHiddenByPerf() then
 		return true
 	end
-	return tok.Transparency <= (maxTrans or 0.9)
+	if tok.Transparency <= (maxTrans or 0.9) then
+		return true
+	end
+	-- A recognised ability token that is fading is still collectable.
+	return tok.Transparency <= 0.92 and Actions.tokenKind(tok) ~= nil
 end
 
 -- Real tokens fade slightly while alive; ghost tokens are almost invisible.
@@ -2151,7 +2171,16 @@ function Actions.findParticleTarget(fieldPart)
 	local halfX, halfZ = fieldPart.Size.X * 0.5 + 4, fieldPart.Size.Z * 0.5 + 4
 	local bestObj, bestPart, bestKind = nil, nil, nil
 	local bestPrio, bestDist = 99, math.huge
-	for _, obj in ipairs(particles:GetChildren()) do
+	local candidates = {}
+	for _, child in ipairs(particles:GetChildren()) do
+		candidates[#candidates + 1] = child
+		if child:IsA("Folder") then
+			for _, inner in ipairs(child:GetChildren()) do
+				candidates[#candidates + 1] = inner
+			end
+		end
+	end
+	for _, obj in ipairs(candidates) do
 		local kind, prio = Actions.classifyParticleTarget(obj)
 		if kind then
 			local allowed = (kind == "fuzz_bomb" and Config.farmFuzzBombs) or ((kind == "gold_bubble" or kind == "bubble") and Config.farmBubbles)
@@ -2172,6 +2201,17 @@ function Actions.findParticleTarget(fieldPart)
 				end
 			end
 		end
+	end
+	if not bestObj and os.clock() - (Runtime.particleReportAt or 0) > 60 then
+		Runtime.particleReportAt = os.clock()
+		local seen, names = {}, {}
+		for _, obj in ipairs(candidates) do
+			if not seen[obj.Name] and #names < 30 then
+				seen[obj.Name] = true
+				names[#names + 1] = obj.Name
+			end
+		end
+		Logger.info("[Particles] no bubble/fuzz target; names here: " .. table.concat(names, ", "))
 	end
 	return bestObj, bestPart, bestKind
 end
@@ -2313,7 +2353,8 @@ local function walkOrMoveToPart(part, gen, speedHint, useTween)
 			if cur <= 3.5 then
 				break
 			end
-			hum:MoveTo(Vector3.new(part.Position.X, r.Position.Y, part.Position.Z))
+			local flat = Vector3.new(part.Position.X - r.Position.X, 0, part.Position.Z - r.Position.Z)
+			hum:MoveTo(Vector3.new(part.Position.X, r.Position.Y, part.Position.Z) + flat.Unit * 5)
 			Services.RunService.Heartbeat:Wait()
 		end
 	else
@@ -3029,7 +3070,7 @@ end
 
 local function findBestBalloonSpot(fp)
 	local bFolder = workspace:FindFirstChild("Balloons")
-	local fb = bFolder and bFolder:FindFirstChild("FieldBalloons")
+	local fb = bFolder and (bFolder:FindFirstChild("FieldBalloons") or bFolder)
 	if not fb or not fp then
 		return nil
 	end
@@ -3107,10 +3148,6 @@ function Actions.farmUnderCloudStep(fp, gen)
 	if not Config.farmUnderCloud or not fp then
 		return false
 	end
-	if isCloudBuffMax() then
-		Runtime.waitingForCloudBuff = false
-		return false
-	end
 	local cloud = findNearestCloudInField(fp)
 	if not cloud then
 		return false
@@ -3122,9 +3159,22 @@ function Actions.farmUnderCloudStep(fp, gen)
 	end
 	local target = Vector3.new(cloud.Position.X, root.Position.Y, cloud.Position.Z)
 	Actions.dig()
-	if (target - root.Position).Magnitude > 4 then
+	if (target - root.Position).Magnitude <= 9 then
+		-- already under the cloud: keep collecting the tokens beneath it
+		local cols = workspace:FindFirstChild("Collectibles")
+		for _, tok in ipairs(cols and cols:GetChildren() or {}) do
+			if tokenUsable(tok, tokenMaxTrans()) and Actions.tokenAllowed(tok)
+				and not (Runtime.touchedTokens and Runtime.touchedTokens[tok])
+				and Vector3.new(tok.Position.X - cloud.Position.X, 0, tok.Position.Z - cloud.Position.Z).Magnitude <= 11 then
+				Runtime.touchedTokens = Runtime.touchedTokens or {}
+				Runtime.touchedTokens[tok] = os.clock()
+				walkOrMoveToPart(tok, gen, 34, false)
+				break
+			end
+		end
+	else
 		hum:MoveTo(target)
-		local dl = os.clock() + 0.55
+		local dl = os.clock() + math.clamp((target - root.Position).Magnitude / math.max(16, hum.WalkSpeed) + 0.3, 0.4, 5)
 		while Mover.isValid(gen) and cloud.Parent and os.clock() < dl do
 			local _, _, r = Game.character()
 			if not r or Vector3.new(cloud.Position.X - r.Position.X, 0, cloud.Position.Z - r.Position.Z).Magnitude <= 4 then
@@ -3276,11 +3326,11 @@ function Actions.farmFieldStep(fp, gen)
 		elseif pname == "Collect Pollen Blooms" then
 			acted = Actions.farmBloomsStep(fp, gen)
 		elseif pname == "Collect Field Tokens" then
-			local preferToken = tokDist < math.huge and (hasLink or tokPrioDist < math.huge) and pDist > math.min(tokDist, tokPrioDist) + 4
+			local preferToken = tokDist < math.huge and (hasLink or tokPrioDist <= 25)
 			if kind == "gold_bubble" and pDist <= 38 and Runtime.goldStreak < 2 and not preferToken then
 				acted = Actions.farmParticleTarget(fp, gen)
 				if acted then Runtime.goldStreak = Runtime.goldStreak + 1 end
-			elseif obj and part and not preferToken and (pDist <= tokDist or (not hasLink and kind == "fuzz_bomb" and pDist <= 28)) then
+			elseif obj and part and not preferToken and (pDist <= tokDist or (not hasLink and pDist <= 40)) then
 				acted = Actions.farmParticleTarget(fp, gen)
 				if acted then
 					Runtime.goldStreak = (kind == "gold_bubble") and (Runtime.goldStreak + 1) or 0
@@ -3347,7 +3397,7 @@ function Actions.collectFieldToken(fieldPart, gen)
 	end
 	local now = os.clock()
 	for k, t in pairs(Runtime.touchedTokens) do
-		if not k.Parent or now - t > 1.2 then
+		if not k.Parent or now - t > 4 then
 			Runtime.touchedTokens[k] = nil
 		end
 	end
@@ -3389,18 +3439,19 @@ function Actions.collectFieldToken(fieldPart, gen)
 	local target = chosen.Position + Vector3.new(0, 1.5, 0)
 	local d = Vector3.new(target.X - root.Position.X, 0, target.Z - root.Position.Z).Magnitude
 	Actions.dig()
-	if d <= 18 then
-		hum:MoveTo(target)
-		local dl = os.clock() + math.clamp(d / 28, 0.15, 0.7)
-		while Mover.isValid(gen) and chosen.Parent and (tokenHiddenByPerf() or chosen.Transparency < 0.85) and os.clock() < dl do
-			local _, _, r = Game.character()
-			if not r or Vector3.new(target.X - r.Position.X, 0, target.Z - r.Position.Z).Magnitude <= 3.5 then
-				break
-			end
-			task.wait(0.05)
+	-- Walk straight to the token: no pathfinding, no jumps, no blacklisting, and enough time to get there.
+	hum:MoveTo(target)
+	local speed = math.max(16, hum.WalkSpeed)
+	local dl = os.clock() + math.clamp(d / speed + 0.4, 0.4, 5)
+	while Mover.isValid(gen) and chosen.Parent and tokenUsable(chosen, 0.92) and os.clock() < dl do
+		local _, h, r = Game.character()
+		if not h or not r or Vector3.new(chosen.Position.X - r.Position.X, 0, chosen.Position.Z - r.Position.Z).Magnitude <= 3 then
+			break
 		end
-	else
-		Mover.moveTo(target, gen, false)
+		-- aim a few studs past the token so the character runs through it without braking
+		local way = Vector3.new(chosen.Position.X - r.Position.X, 0, chosen.Position.Z - r.Position.Z).Unit
+		h:MoveTo(chosen.Position + way * 5)
+		Services.RunService.Heartbeat:Wait()
 	end
 	return true
 end
@@ -6065,7 +6116,7 @@ function Actions.tunnelEntry(boss, gen, character)
 	if root.Position.Y > 20 or root.Position.X < 260 then
 		if not Actions.bossRamp or not Actions.bossRamp.Parent then
 			local ramp = Instance.new("Part")
-			ramp.Name, ramp.Anchored, ramp.CanCollide, ramp.Transparency = "VytrixTunnelRamp", true, true, 1
+			ramp.Name, ramp.Anchored, ramp.CanCollide, ramp.Transparency = "MistV4TunnelRamp", true, true, 1
 			ramp.Position, ramp.Orientation, ramp.Size = Vector3.new(284.25, 75, -61), Vector3.new(135, 0, 0), Vector3.new(10, 1, 30)
 			ramp.Parent = workspace
 			Actions.bossRamp = ramp
@@ -6299,25 +6350,6 @@ function Coordinator.step(gen)
 				Logger.info("[Move] Heading to " .. fieldName)
 				Mover.moveTo(fp.Position + Vector3.new(0, 3, 0), gen, true)
 			else
-				local nowS = os.clock()
-				local lp = Runtime.stuckPos
-				if not lp or (root.Position - lp).Magnitude > 2.5 then
-					Runtime.stuckPos = root.Position
-					Runtime.stuckAt = nowS
-				elseif nowS - (Runtime.stuckAt or nowS) > 6 then
-					Runtime.stuckAt = nowS
-					local _, sh = Game.character()
-					if sh then
-						local ang = math.random() * math.pi * 2
-						local off = Vector3.new(math.cos(ang), 0, math.sin(ang)) * 10
-						pcall(function()
-							sh:ChangeState(Enum.HumanoidStateType.GettingUp)
-							sh:MoveTo(root.Position + off)
-							sh.Jump = true
-						end)
-						task.wait(0.8)
-					end
-				end
 				Actions.farmFieldStep(fp, gen)
 			end
 		else
@@ -6356,7 +6388,7 @@ function Coordinator.startLoop()
 				if not ok then
 					Logger.err("[Coordinator] " .. tostring(err))
 				end
-				task.wait(0.18)
+				task.wait(0.03)
 			else
 				Stats.currentTask = "Stopped"
 				if Runtime.lastLoggedState ~= "stopped" then
@@ -7150,7 +7182,7 @@ local function renderLogo(holder, size, logoIdx, animated)
 	holder.BackgroundTransparency = 1
 	if UI.logoSheet.asset then
 		local logo = Utils.new("ImageLabel", {
-			Name = "VytrixLogo",
+			Name = "MistV4Logo",
 			Size = UDim2.fromScale(1, 1),
 			BackgroundTransparency = 1,
 			Image = UI.logoSheet.asset,
@@ -7545,7 +7577,7 @@ BrandLabel = Utils.new("TextLabel", {
 	TextSize = 16,
 	TextXAlignment = Enum.TextXAlignment.Left,
 	RichText = true,
-	Text = "VYTRIX",
+	Text = "mist-v4",
 	ZIndex = 12,
 }, TopBar)
 bindTheme(BrandLabel, "TextColor3", "tx")
@@ -8083,6 +8115,30 @@ UI.FWReset.MouseButton1Click:Connect(function()
 	showToast("FPS stats reset")
 end)
 
+-- Enlarge the two floating panels and everything inside them.
+do
+	local function stretch(card, width, height, sx, sy)
+		for _, o in ipairs(card:GetDescendants()) do
+			if o:IsA("GuiObject") then
+				local p, s = o.Position, o.Size
+				local square = s.X.Offset == s.Y.Offset and s.X.Offset > 0
+				o.Position = UDim2.new(p.X.Scale, math.floor(p.X.Offset * sx + 0.5), p.Y.Scale, math.floor(p.Y.Offset * sy + 0.5))
+				o.Size = UDim2.new(s.X.Scale, math.floor(s.X.Offset * sx + 0.5), s.Y.Scale, math.floor(s.Y.Offset * (square and sx or sy) + 0.5))
+				if o:IsA("TextLabel") or o:IsA("TextButton") then
+					o.TextSize = math.floor(o.TextSize * sx + 0.5)
+				end
+			end
+		end
+		card.Size = UDim2.fromOffset(width, height)
+	end
+	local statusW, statusH = 75, SWSH * 2 -- 25% wider, 2x taller
+	local monitorW, monitorH = 69, math.floor(SWHH * 1.75) -- 15% wider, 1.75x taller
+	stretch(StatusWidget, statusW, statusH, 1.25, 2)
+	stretch(FPSWidget, monitorW, monitorH, 1.15, 1.75)
+	StatusWidget.Position = UDim2.new(1, -statusW - 12, 0, 70)
+	FPSWidget.Position = UDim2.new(1, -monitorW - 12, 0, 70 + statusH + 6)
+end
+
 function UI.updatePing()
 	local item = game:GetService("Stats").Network.ServerStatsItem["Data Ping"]
 	local ms = math.floor(item:GetValue() + 0.5)
@@ -8132,7 +8188,7 @@ local function httpRequest(opts)
 end
 
 -- Fixed dashboard link. Users cannot change it.
-local FIXED_DASHBOARD_URL = "https://vytrix-dashboard-wvse.onrender.com"
+local FIXED_DASHBOARD_URL = "https://mist-v4.onrender.com"
 local function dashboardBase()
 	return FIXED_DASHBOARD_URL
 end
@@ -8658,7 +8714,7 @@ local function buildMultipart(boundary, payloadJson, pngBytes)
 		"Content-Type: application/json\r\n\r\n",
 		payloadJson,
 		"\r\n--" .. boundary .. "\r\n",
-		'Content-Disposition: form-data; name="files[0]"; filename="vytrix-graphs.png"\r\n',
+		'Content-Disposition: form-data; name="files[0]"; filename="mist-v4-graphs.png"\r\n',
 		"Content-Type: image/png\r\n\r\n",
 		pngBytes,
 		"\r\n--" .. boundary .. "--\r\n",
@@ -8683,7 +8739,7 @@ local function sendWebhook(isTest, opts)
 	end
 	local fields = {}
 	if isTest then
-		webhookField(fields, "Status", "Webhook connected. VYTRIX sends session reports here.", false)
+		webhookField(fields, "Status", "Webhook connected. mist-v4 sends session reports here.", false)
 		webhookField(fields, "Dashboard", dashboardBase() ~= "" and dashboardBase() or "Not set", false)
 	else
 		local hph, sess = Stats.honeyPerHour or 0, Stats.sessionHoney or 0
@@ -8757,20 +8813,20 @@ local function sendWebhook(isTest, opts)
 		end
 	end
 	local embed = {
-		author = { name = "VYTRIX · " .. tostring(LocalPlayer.Name) },
+		author = { name = "mist-v4 · " .. tostring(LocalPlayer.Name) },
 		title = isTest and "Webhook connected" or ("Session report · " .. tostring(Stats.currentField or "Unknown field")),
 		color = 16098596,
 		fields = fields,
-		footer = { text = "VYTRIX · " .. tostring(LocalPlayer.Name) .. (isTest and "" or (" · " .. os.date("%H:%M:%S"))) },
+		footer = { text = "mist-v4 · " .. tostring(LocalPlayer.Name) .. (isTest and "" or (" · " .. os.date("%H:%M:%S"))) },
 		timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
 	}
 	if png then
-		embed.image = { url = "attachment://vytrix-graphs.png" }
+		embed.image = { url = "attachment://mist-v4-graphs.png" }
 	end
-	local payload = Services.HttpService:JSONEncode({ username = "VYTRIX", embeds = { embed } })
+	local payload = Services.HttpService:JSONEncode({ username = "mist-v4", embeds = { embed } })
 	local res, err
 	if png then
-		local boundary = "VYTRIX" .. tostring(math.random(100000, 999999)) .. tostring(os.time())
+		local boundary = "mist-v4" .. tostring(math.random(100000, 999999)) .. tostring(os.time())
 		local body = buildMultipart(boundary, payload, png)
 		res, err = httpRequest({
 			Url = url,
@@ -10734,7 +10790,7 @@ for i, th in ipairs(Themes) do
 		applyThemeAll()
 		refreshAllLogos()
 		refreshSliderStyles()
-		BrandLabel.Text = "VYTRIX"
+		BrandLabel.Text = "mist-v4"
 		thNameLbl.Text = th.name .. " theme"
 		for j, st in ipairs(swButtons) do
 			st.Transparency = (j == i) and 0 or 1
@@ -10797,7 +10853,7 @@ UI.BootTitle = Utils.new("TextLabel", {
 	Font = Enum.Font.GothamBold,
 	TextSize = 28,
 	TextXAlignment = Enum.TextXAlignment.Left,
-	Text = "VYTRIX",
+	Text = "mist-v4",
 	TextTransparency = 1,
 	ZIndex = 203,
 }, UI.BootLockup)
@@ -10848,7 +10904,7 @@ playBootIntro = function()
 	if UI.BootRoot then
 		UI.BootRoot:Destroy()
 	end
-	local root = Utils.new("Frame", { Name = "VytrixBoot", Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 1, ZIndex = 200 }, ScreenGui)
+	local root = Utils.new("Frame", { Name = "MistV4Boot", Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 1, ZIndex = 200 }, ScreenGui)
 	UI.BootRoot = root
 	tw(root, 0.4, { BackgroundTransparency = 0.6 })
 	MainWindow.Visible = false
@@ -10981,7 +11037,7 @@ aiBox.FocusLost:Connect(function()
 		applyThemeAll()
 		refreshAllLogos()
 		refreshSliderStyles()
-		BrandLabel.Text = "VYTRIX"
+		BrandLabel.Text = "mist-v4"
 		saveConfig()
 		showToast("Custom accent applied")
 	end
@@ -11122,8 +11178,8 @@ addButton(cfgBak, "Import config (paste from clipboard)", "Paste", function()
 	end
 end, true)
 
-local cfgLg = select(2, makeCard(cfgPage, "VYTRIX Branding", false, 2))
-addNote(cfgLg, "The VYTRIX star logo is used across the main window, status widget, and session panels.")
+local cfgLg = select(2, makeCard(cfgPage, "mist-v4 Branding", false, 2))
+addNote(cfgLg, "The mist-v4 star logo is used across the main window, status widget, and session panels.")
 
 local cfgSl = select(2, makeCard(cfgPage, "Slider style (15 animated)", false, 3))
 makeSubTabs(cfgPage, 1, {
@@ -11213,7 +11269,6 @@ addSlider(whMain, "Graph Send Interval", 5, 180, function() return Config.graphI
 
 local whDash = select(2, makeCard(whL, "Dashboard Connection", true, 2))
 addKeyInput(whDash, "Dashboard Key", "Paste your vytx_ key from the dashboard", function() return Config.dashboardKey end, function(v) Config.dashboardKey = v end)
-addNote(whDash, "Dashboard URL is fixed: https://vytrix-dashboard-wvse.onrender.com")
 addNote(whDash, "Generate a key on the dashboard and paste it above.")
 addButton(whDash, "Dashboard connection", "Sync now", function()
 	local ok, msg = UI.syncNow()
