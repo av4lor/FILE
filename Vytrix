@@ -7834,6 +7834,25 @@ end
 
 UI.dashHist = UI.dashHist or { hps = {}, bp = {} }
 
+local function inventoryCounts()
+	local out = {}
+	local okInv, inv = pcall(function()
+		return require(Services.ReplicatedStorage.ClientStatCache):Update("Inventory")
+	end)
+	if okInv and type(inv) == "table" then
+		for k, v in pairs(inv) do
+			if type(v) == "number" then
+				out[tostring(k)] = v
+			elseif type(v) == "table" and type(v.Amount) == "number" then
+				out[tostring(k)] = v.Amount
+			end
+		end
+	end
+	local honey = Stats.getCoreStats()
+	if type(honey) == "number" then out.Honey = honey end
+	return out
+end
+
 local function scanHiveSlots()
 	local slots, seen = {}, {}
 	local owned = Game.ownHive()
@@ -7866,28 +7885,44 @@ local function scanHiveSlots()
 			if not seen[coordKey] then
 				seen[coordKey] = true
 				local level = nil
-				local lvlGui = cell:FindFirstChild("Level", true)
-				if lvlGui and lvlGui:IsA("TextLabel") then
-					level = tonumber(string.match(lvlGui.Text, "%d+"))
+				for _, d in ipairs(cell:GetDescendants()) do
+					if d.Name == "Level" then
+						if d:IsA("TextLabel") then
+							level = tonumber(string.match(d.Text, "%d+"))
+						elseif d:IsA("NumberValue") or d:IsA("IntValue") then
+							level = tonumber(d.Value)
+						else
+							local lbl = d:FindFirstChildWhichIsA("TextLabel", true)
+							level = lbl and tonumber(string.match(lbl.Text, "%d+")) or nil
+						end
+					end
+					if level then break end
 				end
 				if not level then
 					level = tonumber(readValue(cell, { "BeeLevel" }))
 				end
-				if not level then
-					-- Level is drawn as text on the cell GUI (same as the reference scraper)
-					local lvlGui = cell:FindFirstChild("Level", true)
-					local lvlLabel = lvlGui and (lvlGui:IsA("TextLabel") and lvlGui or lvlGui:FindFirstChildWhichIsA("TextLabel", true))
-					level = lvlLabel and tonumber(string.match(lvlLabel.Text, "%d+")) or nil
-				end
 				level = level or 1
 				local giftedValue = readValue(cell, { "Gifted" })
-				if giftedValue == nil and cell:IsA("BasePart") then
-					local h, s = cell.Color:ToHSV()
-					giftedValue = (h >= 0.10 and h <= 0.17 and s > 0.5) or false
+				local function isGold(c)
+					local h, sat = c:ToHSV()
+					return h >= 0.10 and h <= 0.17 and sat > 0.5
 				end
+				if giftedValue == nil then
+					if cell:IsA("BasePart") then
+						giftedValue = isGold(cell.Color)
+					elseif cell:IsA("GuiObject") then
+						giftedValue = isGold(cell.BackgroundColor3)
+					end
+					local stroke = cell:FindFirstChildWhichIsA("UIStroke", true)
+					if giftedValue ~= true and stroke and isGold(stroke.Color) then
+						giftedValue = true
+					end
+				end
+				local decal = cell:FindFirstChildWhichIsA("Decal", true)
+				local assetId = decal and tostring(decal.Texture):match("%d+") or nil
 				local mutationValue = readValue(cell, { "Mutation" })
 				table.insert(slots, {
-					x = cellX, y = cellY, beeType = beeName, bee = beeName, name = beeName,
+					x = cellX, y = cellY, beeType = beeName, bee = beeName, name = beeName, assetId = assetId,
 					cell = tostring(cell.Name), level = math.clamp(math.floor(level), 1, 24),
 					gifted = giftedValue == true or tostring(giftedValue):lower() == "true",
 					mutation = mutationValue and tostring(mutationValue) or "",
@@ -8009,6 +8044,7 @@ local function syncDashboard()
 		sproutsDone = Stats.sproutsDone or 0,
 		running = Config.running == true,
 		hive = hiveSlots,
+		inventory = inventoryCounts(),
 		hiveAvailable = hiveAvailable,
 		nectars = nectarData,
 		nectarsAvailable = nectarOk and nectarAvailable or false,
