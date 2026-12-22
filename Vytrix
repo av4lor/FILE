@@ -237,6 +237,7 @@ local Themes = {
 	{ name = "Sunset", am = "#ffb347", am2 = "#ff5e62", vi = "#c471ed", bg0 = "#120815", c1 = "#241028", c2 = "#2f1634", c3 = "#3b1d40", c4 = "#4a2150", bd = "#65306b", pn = "#1e0e20", pna = 0.18, ln = "#ffb347", lna = 0.82, tx = "#fff4eb", mu = "#b58fae", rd = "#ff5d6c", gn = "#6dffb0" },
 	{ name = "Ocean", am = "#5eead4", am2 = "#0ea5e9", vi = "#818cf8", bg0 = "#04101a", c1 = "#0a1f30", c2 = "#102a40", c3 = "#163650", c4 = "#15395a", bd = "#24506f", pn = "#081824", pna = 0.18, ln = "#5eead4", lna = 0.84, tx = "#ecfeff", mu = "#89aabd", rd = "#ff5d6c", gn = "#6dffb0" },
 	{ name = "Dashboard Dark", am = "#f4f4f5", am2 = "#b9b9bf", vi = "#b9b9bf", bg0 = "#0a0a0b", c1 = "#111112", c2 = "#171718", c3 = "#1f1f21", c4 = "#242426", bd = "#262629", pn = "#0e0e0f", pna = 0.20, ln = "#34343a", lna = 0.84, tx = "#f4f4f5", mu = "#8d8d95", rd = "#ff5d6c", gn = "#6dffb0" },
+	{ name = "Purple", am = "#c084fc", am2 = "#7c3aed", vi = "#a78bfa", bg0 = "#0b0614", c1 = "#1a0f2e", c2 = "#241540", c3 = "#2c1b4d", c4 = "#33205a", bd = "#4a2f7a", pn = "#140b24", pna = 0.18, ln = "#c084fc", lna = 0.84, tx = "#f5efff", mu = "#a596c2", rd = "#ff5d6c", gn = "#6dffb0" },
 }
 
 local LogoNames = { "mist-v4 Star" }
@@ -1247,6 +1248,24 @@ function Mover.moveTo(targetPos, gen, useTween, interruptFn)
 	end
 	local _, _, rootNow = Game.character()
 	return rootNow ~= nil and (rootNow.Position - targetPos).Magnitude <= 6
+end
+
+local rawMoveTo = Mover.moveTo
+Mover.unreachable = {}
+function Mover.moveTo(targetPos, gen, useTween, interruptFn)
+	local key = string.format("%d:%d", math.floor(targetPos.X / 6), math.floor(targetPos.Z / 6))
+	local blockedUntil = Mover.unreachable[key]
+	if blockedUntil and os.time() < blockedUntil then
+		return false
+	end
+	local ok = rawMoveTo(targetPos, gen, useTween, interruptFn)
+	if not ok and interruptFn == nil and Mover.isValid(gen) and not Runtime.cancelRequested then
+		local _, _, root = Game.character()
+		if root and (root.Position - targetPos).Magnitude > 6 then
+			Mover.unreachable[key] = os.time() + 3600
+		end
+	end
+	return ok
 end
 
 local Actions = {}
@@ -4874,16 +4893,24 @@ Tasks["Toys"] = {
 				end
 				return okI
 			end
-			blenderCall("CollectOrder")
+			local collected = blenderCall("CollectOrder")
+			local orderMsg = "skipped (Spends Ingredients & Tickets is off)"
 			if Config.blenderSpend then
 				task.wait(0.3)
-				local key = tostring(recipe):gsub("%s+", "")
-				local placed, res = Game.invokeRemote("BlenderCommand", "PlaceOrder", { Recipe = key, Count = count })
-				if not placed then
-					Game.fireRemote("BlenderCommand", "PlaceOrder", { Recipe = key, Count = count })
+				local names = { tostring(recipe), (tostring(recipe):gsub("%s+", "")) }
+				orderMsg = "order failed"
+				for _, key in ipairs(names) do
+					local placed, res = Game.invokeRemote("BlenderCommand", "PlaceOrder", { Recipe = key, Count = count })
+					if placed then
+						orderMsg = "ordered " .. key .. " x" .. tostring(count) .. (res ~= nil and (" (" .. tostring(res) .. ")") or "")
+						break
+					end
 				end
 			end
-			Logger.task("[Blender] Visited Blender, collected" .. (Config.blenderSpend and (" & ordered " .. recipe .. " x" .. tostring(count)) or ""))
+			if not collected then
+				Logger.warn("[Blender] CollectOrder remote not reachable; claim may not have run")
+			end
+			Logger.task("[Blender] Visited Blender, claimed/skipped previous order; " .. orderMsg)
 		else
 			Logger.warn("[Blender] Blender toy not found in workspace.Toys")
 		end
@@ -7224,7 +7251,7 @@ BrandLabel = Utils.new("TextLabel", {
 	TextSize = 16,
 	TextXAlignment = Enum.TextXAlignment.Left,
 	RichText = true,
-	Text = "soren",
+	Text = "mist-v4",
 	ZIndex = 12,
 }, TopBar)
 bindTheme(BrandLabel, "TextColor3", "tx")
@@ -7270,8 +7297,8 @@ Utils.corner(SearchBadge, 10)
 
 RestorePill = Utils.new("TextButton", {
 	Name = "RestoreSquircle",
-	Position = UDim2.new(0.5, -13, 0, 14),
-	Size = UDim2.fromOffset(33, 33),
+	Position = UDim2.new(0.5, -16, 0, 14),
+	Size = UDim2.fromOffset(40, 40),
 	Text = "",
 	Visible = false,
 	AutoButtonColor = false,
@@ -7368,8 +7395,8 @@ local function playMinimizeAnim()
 		Services.TweenService:Create(MinAnimOrbScale, TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut), { Scale = 0.8 }):Play()
 		task.delay(0.26, function()
 			RestorePill.Visible = true
-			RestorePill.Size = UDim2.fromOffset(29, 29)
-			Services.TweenService:Create(RestorePill, TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(41, 41) }):Play()
+			RestorePill.Size = UDim2.fromOffset(35, 35)
+			Services.TweenService:Create(RestorePill, TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(49, 49) }):Play()
 			MinAnimOverlay.Visible = false
 			RootScale.Scale = fit
 			minAnimating = false
@@ -7666,6 +7693,7 @@ end
 local CW = 176
 
 StatusWidget = mkCard(UDim2.new(1, -CW - 12, 0, 70), CW, 102)
+Utils.new("UIScale", { Scale = 0.75 }, StatusWidget)
 SWDotHalo, UI.SWDot = cDot(StatusWidget, 18, 19)
 SWState = cLabel(StatusWidget, 30, 11, 78, "Farming", 11, false)
 bindTheme(SWState, "TextColor3", "tx")
@@ -7695,6 +7723,7 @@ cLabel(StatusWidget, CW / 2 + 4, 74, 70, "Uptime", 9, false)
 SWUptime = cLabel(StatusWidget, CW / 2 + 4, 85, 76, "00:00:00", 12, true)
 
 FPSWidget = mkCard(UDim2.new(1, -CW - 12, 0, 184), CW, 118)
+Utils.new("UIScale", { Scale = 0.75 }, FPSWidget)
 FWDotHalo, UI.FWDot = cDot(FPSWidget, 18, 19)
 bindTheme(cLabel(FPSWidget, 30, 11, 70, "FPS monitor", 11, false), "TextColor3", "tx")
 UI.sparkBars = {}
@@ -7798,12 +7827,11 @@ local function httpRequest(opts)
 	return res
 end
 
+local DASHBOARD_URL = "https://mist-v4-dashboard-wvse.onrender.com"
+Config.dashboardUrl = DASHBOARD_URL
+
 local function dashboardBase()
-	local base = tostring(Config.dashboardUrl or ""):gsub("%s+", ""):gsub("/+$", "")
-	if base ~= "" and not base:find("^https?://") then
-		base = "https://" .. base
-	end
-	return base
+	return DASHBOARD_URL
 end
 
 UI.dashHist = UI.dashHist or { hps = {}, bp = {} }
@@ -7839,7 +7867,14 @@ local function scanHiveSlots()
 			local coordKey = tostring(cellX) .. ":" .. tostring(cellY)
 			if not seen[coordKey] then
 				seen[coordKey] = true
-				local level = tonumber(readValue(cell, { "Level", "BeeLevel" }))
+				local level = nil
+				local lvlGui = cell:FindFirstChild("Level", true)
+				if lvlGui and lvlGui:IsA("TextLabel") then
+					level = tonumber(string.match(lvlGui.Text, "%d+"))
+				end
+				if not level then
+					level = tonumber(readValue(cell, { "BeeLevel" }))
+				end
 				if not level then
 					-- Level is drawn as text on the cell GUI (same as the reference scraper)
 					local lvlGui = cell:FindFirstChild("Level", true)
@@ -8003,6 +8038,12 @@ local function syncDashboard()
 		Logger.warn("dashboard sync rejected: HTTP " .. tostring(code) .. " " .. tostring(res.Body))
 		return false, "HTTP " .. tostring(code) .. (code == 401 and " (key not accepted)" or "")
 	end
+	local okJson, parsed = pcall(function()
+		return Services.HttpService:JSONDecode(res.Body)
+	end)
+	if okJson and type(parsed) == "table" and type(parsed.reportId) == "string" then
+		UI.reportId = parsed.reportId
+	end
 	if not UI.dashConnected then
 		UI.dashConnected = true
 		Logger.info("dashboard connected")
@@ -8113,18 +8154,25 @@ local function sendWebhook(isTest)
 	end
 	local base = dashboardBase()
 	local logoUrl = base ~= "" and (base .. "/mist-v4_Logo.png") or nil
+	local reportBase = (UI.reportId and base ~= "") and (base .. "/report/" .. UI.reportId) or nil
+	local stamp = "?t=" .. tostring(os.time())
+	local embedList = { {
+		title = isTest and "mist-v4 webhook test" or "mist-v4 status",
+		description = isTest and "Webhook is connected." or nil,
+		color = 16766720,
+		thumbnail = logoUrl and { url = logoUrl } or nil,
+		fields = (not reportBase) and fields or nil,
+		footer = { text = LocalPlayer.Name },
+		timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+	} }
+	if reportBase then
+		embedList[1].image = { url = reportBase .. "/card.png" .. stamp }
+		embedList[2] = { color = 16766720, image = { url = reportBase .. "/graphs.png" .. stamp } }
+	end
 	local body = Services.HttpService:JSONEncode({
-		username = "soren",
+		username = "mist-v4",
 		avatar_url = logoUrl,
-		embeds = { {
-			title = isTest and "soren webhook test" or "soren status",
-			description = isTest and "Webhook is connected." or nil,
-			color = 16766720,
-			thumbnail = logoUrl and { url = logoUrl } or nil,
-			fields = fields,
-			footer = { text = "soren | " .. LocalPlayer.Name },
-			timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
-		} },
+		embeds = embedList,
 	})
 	local res, err = httpRequest({ Url = url, Method = "POST", Headers = { ["Content-Type"] = "application/json" }, Body = body })
 	if not res then
@@ -9935,7 +9983,7 @@ for i, th in ipairs(Themes) do
 		applyThemeAll()
 		refreshAllLogos()
 		refreshSliderStyles()
-		BrandLabel.Text = "soren"
+		BrandLabel.Text = "mist-v4"
 		thNameLbl.Text = th.name .. " theme"
 		for j, st in ipairs(swButtons) do
 			st.Transparency = (j == i) and 0 or 1
@@ -9998,7 +10046,7 @@ UI.BootTitle = Utils.new("TextLabel", {
 	Font = Enum.Font.GothamBold,
 	TextSize = 28,
 	TextXAlignment = Enum.TextXAlignment.Left,
-	Text = "soren",
+	Text = "mist-v4",
 	TextTransparency = 1,
 	ZIndex = 203,
 }, UI.BootLockup)
@@ -10182,7 +10230,7 @@ aiBox.FocusLost:Connect(function()
 		applyThemeAll()
 		refreshAllLogos()
 		refreshSliderStyles()
-		BrandLabel.Text = "soren"
+		BrandLabel.Text = "mist-v4"
 		saveConfig()
 		showToast("Custom accent applied")
 	end
@@ -10323,8 +10371,8 @@ addButton(cfgBak, "Import config (paste from clipboard)", "Paste", function()
 	end
 end, true)
 
-local cfgLg = select(2, makeCard(cfgPage, "soren Branding", false, 2))
-addNote(cfgLg, "The supplied soren silver-star dashboard logo is used consistently across the main window, status widget, and session panels. Legacy logo variants have been removed.")
+local cfgLg = select(2, makeCard(cfgPage, "mist-v4 Branding", false, 2))
+addNote(cfgLg, "The supplied mist-v4 silver-star dashboard logo is used consistently across the main window, status widget, and session panels. Legacy logo variants have been removed.")
 
 local cfgSl = select(2, makeCard(cfgPage, "Slider style (15 animated)", false, 3))
 local slGrid = Utils.new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, ClipsDescendants = true }, cfgSl)
@@ -10408,7 +10456,6 @@ addSlider(whMain, "Graph Send Interval", 5, 180, function() return Config.graphI
 
 local whDash = select(2, makeCard(whL, "Dashboard Connection", true, 2))
 addKeyInput(whDash, "Dashboard Key", "Paste your vytx_ key from the dashboard", function() return Config.dashboardKey end, function(v) Config.dashboardKey = v end)
-addKeyInput(whDash, "Dashboard URL", "https://mist-v4-dashboard-wvse.onrender.com", function() return Config.dashboardUrl end, function(v) Config.dashboardUrl = v end)
 addNote(whDash, "Generate a key on the dashboard and paste it above.")
 addButton(whDash, "Dashboard connection", "Sync now", function()
 	local ok, msg = UI.syncNow()
