@@ -7304,8 +7304,9 @@ RestorePill = Utils.new("TextButton", {
 	ClipsDescendants = true,
 	ZIndex = 100,
 }, ScreenGui)
-bindTheme(RestorePill, "BackgroundColor3", "pn")
+bindTheme(RestorePill, "BackgroundColor3", "c2")
 Utils.corner(RestorePill, 8)
+Utils.new("UIScale", { Scale = 0.75 }, RestorePill)
 local rpSt = Utils.stroke(RestorePill, accentColor(), 1, 0.3)
 bindTheme(rpSt, "Color", "am")
 local rpSheen = Utils.new("Frame", {
@@ -7631,9 +7632,10 @@ local function mkCard(defaultPos, w, h)
 		ClipsDescendants = true,
 		ZIndex = 5,
 	}, ScreenGui)
-	Utils.corner(c, 14)
+	Utils.corner(c, 18)
 	Utils.stroke(c, Color3.new(1, 1, 1), 1, 0.88)
-	local g = Utils.new("UIGradient", { Rotation = 125, Color = ColorSequence.new(Color3.fromRGB(40, 40, 46), Color3.fromRGB(11, 11, 13)) }, c)
+	bindTheme(c, "BackgroundColor3", "c1")
+	local g = Utils.new("UIGradient", { Rotation = 125, Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromRGB(255, 255, 255)) }, c)
 	local sheen = Utils.new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 6 }, c)
 	local sg = Utils.new("UIGradient", { Rotation = 20, Offset = Vector2.new(-1.2, 0), Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.45, 1), NumberSequenceKeypoint.new(0.5, 0.93), NumberSequenceKeypoint.new(0.55, 1), NumberSequenceKeypoint.new(1, 1) }) }, sheen)
 	sheen.BackgroundTransparency = 0
@@ -8073,7 +8075,7 @@ local function sendWebhook(isTest)
 	addField("Pollen", Utils.fmtHoney(Stats.currentPollen or 0) .. " / " .. Utils.fmtHoney(Stats.maxCapacity or 0), true)
 	addField("Task", tostring(Stats.currentTask or "?") .. " @ " .. tostring(Stats.currentField or "?"), true)
 	if Config.whShowItems ~= false then
-		addField("Session items", string.format("Tokens collected: %d\nSprouts completed: %d\nPlanters harvested: %d", Stats.tokensCollected or 0, Stats.sproutsDone or 0, Stats.plantersHarvested or 0), false)
+		addField("Session items", string.format("Sprouts completed: %d\nPlanters harvested: %d", Stats.sproutsDone or 0, Stats.plantersHarvested or 0), false)
 	end
 	if Config.whShowBalloon ~= false then
 		local balloonOk, balloon, balloonRoot = pcall(Actions.findOwnHiveBalloon)
@@ -8156,9 +8158,10 @@ local function sendWebhook(isTest)
 		title = isTest and "mist-v4 webhook test" or "mist-v4 status",
 		description = isTest and "Webhook is connected." or nil,
 		color = 16766720,
+		author = { name = "mist-v4 · " .. LocalPlayer.Name, icon_url = logoUrl },
 		thumbnail = logoUrl and { url = logoUrl } or nil,
 		fields = (not reportBase) and fields or nil,
-		footer = { text = LocalPlayer.Name },
+		footer = { text = "mist-v4 live status" },
 		timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
 	} }
 	if reportBase then
@@ -9259,6 +9262,7 @@ bindTheme(UI.StatsState, "TextColor3", "mu")
 local sCnt = select(2, makeCard(sR, "Task & Farm Counters", false, 1))
 UI.StatsTokens = Utils.new("TextLabel", { Size = UDim2.new(1, 0, 0, 16), BackgroundTransparency = 1, Font = Enum.Font.Gotham, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, Text = "Tokens Collected: 0" }, sCnt)
 bindTheme(UI.StatsTokens, "TextColor3", "tx")
+UI.StatsTokens.Visible = false
 UI.StatsPlanters = Utils.new("TextLabel", { Size = UDim2.new(1, 0, 0, 16), BackgroundTransparency = 1, Font = Enum.Font.Gotham, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, Text = "Planters Harvested: 0" }, sCnt)
 bindTheme(UI.StatsPlanters, "TextColor3", "tx")
 UI.StatsTasks = Utils.new("TextLabel", { Size = UDim2.new(1, 0, 0, 16), BackgroundTransparency = 1, Font = Enum.Font.Gotham, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, Text = "Tasks (Start / Done / Err): 0 / 0 / 0" }, sCnt)
@@ -10868,7 +10872,6 @@ task.spawn(function()
 				UI.StatsBag.Text = string.format("Bag: %s / %s (%d%%)", Utils.fmtHoney(p), Utils.fmtHoney(c), math.floor(ratio * 100 + 0.5))
 				UI.StatsUptime.Text = "Uptime: " .. up
 				UI.StatsState.Text = "Task: " .. Stats.currentTask .. "  |  " .. Stats.currentField
-				UI.StatsTokens.Text = "Tokens Collected: " .. tostring(Stats.tokensCollected)
 				UI.StatsPlanters.Text = "Planters Harvested: " .. tostring(Stats.plantersHarvested)
 				if UI.ActiveQuestLabel and UI.ActiveQuestLabel.Parent then UI.ActiveQuestLabel.Text = tostring(Runtime.activeQuestText or "Waiting for quest scan...") end
 				UI.StatsTasks.Text = string.format("Tasks (Start / Done / Err): %d / %d / %d", Stats.tasksStarted, Stats.tasksDone, Stats.tasksErrored)
