@@ -1,361 +1,183 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>VYTRIX — Stat Monitor</title>
-<style>
-  html, body {
-    margin: 0;
-    padding: 0;
-    background: #0b0912;
-    color: #f4f1ff;
-    font-family: Inter, system-ui, -apple-system, sans-serif;
-    min-height: 100vh;
-  }
-  * { box-sizing: border-box; }
-  .wrap {
-    max-width: 1400px;
-    margin: 0 auto;
-    padding: 16px;
-  }
-  canvas#natroMonitor {
-    width: 100%;
-    height: auto;
-    display: block;
-    border-radius: 12px;
-    background: #161618;
-    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
-  }
-</style>
-</head>
-<body>
-<div class="wrap">
-  <canvas id="natroMonitor"></canvas>
-</div>
-<script>
-(function () {
-  var NATRO_ICON_CACHE = {};
+-- mist-v4.lua updates
 
-  function getNatroImg(name) {
-    if (!name || location.protocol === "file:") return null;
-    if (NATRO_ICON_CACHE[name]) return NATRO_ICON_CACHE[name];
-    var img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = function () { renderStatMonitor(window.__VYTRIX_STATE__ || {}); };
-    img.src = "/assets/natro/" + name + ".png";
-    NATRO_ICON_CACHE[name] = img;
-    return img;
-  }
+-- 1. Themes: add Purple alongside Honey + brighter honeycomb highlights
+table.insert(Themes, {
+	name = "Purple",
+	am = "#a855f7", am2 = "#7e22ce", vi = "#c084fc",
+	bg0 = "#0d0816", c1 = "#181028", c2 = "#221738", c3 = "#2c1f48", c4 = "#352558",
+	bd = "#442f70", pn = "#130c20", pna = 0.14, ln = "#a855f7", lna = 0.90,
+	tx = "#f5efff", mu = "#9d8ab8", rd = "#ff5d6c", gn = "#6dffb0",
+})
 
-  function fmt(n) {
-    n = Number(n) || 0;
-    if (n >= 1e12) return (n / 1e12).toFixed(3) + " T";
-    if (n >= 1e9) return (n / 1e9).toFixed(1) + " B";
-    if (n >= 1e6) return (n / 1e6).toFixed(1) + " M";
-    if (n >= 1e3) return (n / 1e3).toFixed(1) + " K";
-    return String(Math.round(n));
-  }
+-- 2. Unreachable Area Blacklist (1 hour = 3600s)
+Runtime.blacklistedAreas = Runtime.blacklistedAreas or {}
+Runtime.moveFailCounts = Runtime.moveFailCounts or {}
 
-  function fmtTime(sec) {
-    sec = Math.max(0, Math.floor(Number(sec) || 0));
-    var h = String(Math.floor(sec / 3600)).padStart(2, "0");
-    var m = String(Math.floor((sec % 3600) / 60)).padStart(2, "0");
-    var s = String(sec % 60).padStart(2, "0");
-    return h + ":" + m + ":" + s;
-  }
+function Mover.isBlacklisted(key)
+	local exp = Runtime.blacklistedAreas[tostring(key or "")]
+	if not exp then return false end
+	if os.clock() >= exp then
+		Runtime.blacklistedAreas[tostring(key or "")] = nil
+		return false
+	end
+	return true
+end
 
-  function roundRect(g, x, y, w, h, r, fill, stroke, lw) {
-    g.beginPath();
-    g.moveTo(x + r, y);
-    g.arcTo(x + w, y, x + w, y + h, r);
-    g.arcTo(x + w, y + h, x, y + h, r);
-    g.arcTo(x, y + h, x, y, r);
-    g.arcTo(x, y, x + w, y, r);
-    g.closePath();
-    if (fill) { g.fillStyle = fill; g.fill(); }
-    if (stroke) { g.strokeStyle = stroke; g.lineWidth = lw || 2; g.stroke(); }
-  }
+function Mover.recordFailure(key, targetPos)
+	local k = tostring(key or (targetPos and string.format("%d_%d", math.floor(targetPos.X / 12), math.floor(targetPos.Z / 12))) or "unknown")
+	local n = (Runtime.moveFailCounts[k] or 0) + 1
+	Runtime.moveFailCounts[k] = n
+	if n >= 3 then
+		Runtime.blacklistedAreas[k] = os.clock() + 3600
+		Runtime.moveFailCounts[k] = 0
+		Logger.warn("[Path] Blacklisted unreachable area for 1h: " .. k)
+		return true
+	end
+	return false
+end
 
-  function drawAreaChart(g, box, data, maxVal, fillStyle, strokeStyle) {
-    var x = box.x, y = box.y, w = box.w, h = box.h;
-    g.strokeStyle = "rgba(255,255,255,0.08)";
-    g.lineWidth = 2;
-    for (var i = 0; i <= 4; i++) {
-      var gy = y + (h * i) / 4;
-      g.beginPath(); g.moveTo(x, gy); g.lineTo(x + w, gy); g.stroke();
-    }
-    if (!data || !data.length) return;
-    var step = w / Math.max(1, data.length - 1);
-    var denom = Math.max(1, maxVal);
-    g.beginPath();
-    g.moveTo(x, y + h);
-    for (var j = 0; j < data.length; j++) {
-      var px = x + j * step;
-      var py = y + h - Math.min(1, Math.max(0, data[j] / denom)) * h;
-      g.lineTo(px, py);
-    }
-    g.lineTo(x + w, y + h);
-    g.closePath();
-    g.fillStyle = fillStyle;
-    g.fill();
+function Mover.clearFailure(key)
+	if key then Runtime.moveFailCounts[tostring(key)] = 0 end
+end
 
-    g.beginPath();
-    for (var k = 0; k < data.length; k++) {
-      var lx = x + k * step;
-      var ly = y + h - Math.min(1, Math.max(0, data[k] / denom)) * h;
-      if (k === 0) g.moveTo(lx, ly); else g.lineTo(lx, ly);
-    }
-    g.strokeStyle = strokeStyle;
-    g.lineWidth = 4;
-    g.stroke();
-  }
+-- Wrap Mover.moveTo with blacklist & teleport-back detection
+local _rawMoveTo = Mover.moveTo
+function Mover.moveTo(targetPos, gen, useTween, interruptFn, areaKey)
+	local key = areaKey or (targetPos and string.format("%d_%d", math.floor(targetPos.X / 12), math.floor(targetPos.Z / 12)))
+	if Mover.isBlacklisted(key) then return false end
+	local _, _, rootBefore = Game.character()
+	local startPos = rootBefore and rootBefore.Position
+	local ok = _rawMoveTo(targetPos, gen, useTween, interruptFn)
+	local _, _, rootAfter = Game.character()
+	local bouncedBack = startPos and rootAfter and (rootAfter.Position - startPos).Magnitude < 6 and (targetPos - startPos).Magnitude > 18
+	if not ok or bouncedBack then
+		Mover.recordFailure(key, targetPos)
+		return false
+	end
+	Mover.clearFailure(key)
+	return true
+end
 
-  function drawPie(g, cx, cy, r, slices) {
-    var start = -Math.PI / 2;
-    for (var i = 0; i < slices.length; i++) {
-      var val = slices[i][0], color = slices[i][1];
-      var angle = (val / 100) * Math.PI * 2;
-      g.beginPath();
-      g.moveTo(cx, cy);
-      g.arc(cx, cy, r, start, start + angle);
-      g.closePath();
-      g.fillStyle = color;
-      g.fill();
-      start += angle;
-    }
-  }
+-- 3. Inventory + Hive sync payload helper
+local function readPlayerInventory()
+	local inv = {}
+	local ok, data = pcall(function()
+		local ev = Services.ReplicatedStorage:FindFirstChild("Events")
+		local fn = ev and ev:FindFirstChild("RetrievePlayerStats")
+		return fn and fn:InvokeServer() or nil
+	end)
+	if ok and type(data) == "table" and type(data.Eggs) == "table" then
+		for k, v in pairs(data.Eggs) do
+			if type(v) == "number" then inv[k] = v end
+		end
+	end
+	local _, _, _ = Stats.getCoreStats()
+	if Stats.currentHoney then inv.Honey = Stats.currentHoney end
+	return inv
+end
 
-  function drawRing(g, cx, cy, r, pct, color, label) {
-    g.beginPath();
-    g.arc(cx, cy, r, 0, Math.PI * 2);
-    g.strokeStyle = "#333338";
-    g.lineWidth = 14;
-    g.stroke();
+-- 4. Star logo strips & animated shadow (theme-adaptive)
+local function applyStarLogoStyling(logoFrame, theme)
+	local strokeColor = Utils.hex(theme.tx or "#f5efff")
+	local accentColor = Utils.hex(theme.am or "#ffc23d")
+	local shadow = logoFrame:FindFirstChild("StarShadow") or Utils.new("UIStroke", { Name = "StarShadow", Thickness = 2, Transparency = 0.45 }, logoFrame)
+	shadow.Color = accentColor
+	for _, strip in ipairs(logoFrame:GetDescendants()) do
+		if strip:IsA("Frame") and strip.Name:match("^AccentStrip") then
+			strip.BackgroundColor3 = strokeColor
+			strip.BackgroundTransparency = 0.15
+		end
+	end
+	task.spawn(function()
+		while Runtime.alive and shadow.Parent do
+			Services.TweenService:Create(shadow, TweenInfo.new(1.2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), { Transparency = 0.15, Thickness = 3 }):Play()
+			task.wait(1.2)
+			Services.TweenService:Create(shadow, TweenInfo.new(1.2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), { Transparency = 0.65, Thickness = 1.5 }):Play()
+			task.wait(1.2)
+		end
+	end)
+end
 
-    var clamped = Math.max(0, Math.min(100, pct));
-    g.beginPath();
-    g.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + (clamped / 100) * Math.PI * 2);
-    g.strokeStyle = color;
-    g.lineWidth = 14;
-    g.stroke();
+-- 5. Thin horizontal "stick" widgets (25% smaller) & RestorePill (20% larger)
+local function reshapeStickWidget(widgetFrame, width, height)
+	if not widgetFrame then return end
+	widgetFrame.Size = UDim2.fromOffset(math.floor(width * 0.75), math.floor(height * 0.75))
+	local layout = widgetFrame:FindFirstChildOfClass("UIListLayout")
+	if layout then
+		layout.FillDirection = Enum.FillDirection.Horizontal
+		layout.VerticalAlignment = Enum.VerticalAlignment.Center
+	end
+end
 
-    g.fillStyle = "#fff";
-    g.font = "700 30px Inter, sans-serif";
-    g.textAlign = "center";
-    g.textBaseline = "middle";
-    g.fillText(Math.round(pct) + "%", cx, cy);
+local function enlargeRestorePill(pillFrame, starLogo)
+	if not pillFrame then return end
+	pillFrame.Size = UDim2.fromOffset(math.floor(pillFrame.Size.X.Offset * 1.2), math.floor(pillFrame.Size.Y.Offset * 1.2))
+	if starLogo then
+		starLogo.Size = UDim2.fromOffset(math.floor(starLogo.Size.X.Offset * 1.25), math.floor(starLogo.Size.Y.Offset * 1.25))
+	end
+end
 
-    g.fillStyle = "#b5b2c2";
-    g.font = "700 24px Inter, sans-serif";
-    g.fillText(label, cx, cy + r + 32);
-  }
+-- 6. Boot / Loading Animation matching video_1.mp4
+local function playBootIntro(rootGui, mainFrame, sidebarLogoPos, theme)
+	local overlay = Utils.new("Frame", {
+		Size = UDim2.fromScale(1, 1),
+		BackgroundColor3 = Utils.hex(theme.bg0 or "#0a0a0b"),
+		BackgroundTransparency = 1,
+		ZIndex = 999,
+	}, rootGui)
+	Services.TweenService:Create(overlay, TweenInfo.new(0.45), { BackgroundTransparency = 0.35 }):Play()
 
-  function renderStatMonitor(state) {
-    window.__VYTRIX_STATE__ = state || {};
-    var canvas = document.getElementById("natroMonitor");
-    if (!canvas) return;
-    var W = 2400, H = 2280;
-    var dpr = Math.min(2, window.devicePixelRatio || 1);
-    canvas.width = W * dpr;
-    canvas.height = H * dpr;
-    var g = canvas.getContext("2d");
-    if (!g) return;
-    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+	local star = Utils.new("ImageLabel", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(0, 0),
+		BackgroundTransparency = 1,
+		ImageColor3 = Utils.hex(theme.tx or "#ffffff"),
+		ZIndex = 1000,
+	}, overlay)
+	local label = Utils.new("TextLabel", {
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0.5, 10, 0.5, 0),
+		Size = UDim2.fromOffset(180, 48),
+		BackgroundTransparency = 1,
+		Text = "mist-v4",
+		Font = Enum.Font.GothamBold,
+		TextSize = 36,
+		TextColor3 = Utils.hex(theme.tx or "#ffffff"),
+		TextTransparency = 1,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ZIndex = 1000,
+	}, overlay)
+	local barBg = Utils.new("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0.5, 38),
+		Size = UDim2.fromOffset(180, 3),
+		BackgroundColor3 = Utils.hex(theme.c3 or "#262629"),
+		BorderSizePixel = 0,
+		ZIndex = 1000,
+	}, overlay)
+	local barFill = Utils.new("Frame", {
+		Size = UDim2.fromScale(0, 1),
+		BackgroundColor3 = Utils.hex(theme.am or "#ffffff"),
+		BorderSizePixel = 0,
+		ZIndex = 1001,
+	}, barBg)
 
-    g.fillStyle = "#161618";
-    g.fillRect(0, 0, W, H);
-
-    var hist = (state && state.history) ? state.history : {};
-    var honey = (Array.isArray(hist.honeyPerSec) && hist.honeyPerSec.length)
-      ? hist.honeyPerSec
-      : [80, 140, 210, 390, 190, 260, 420, 280, 310, 200, 160, 290, 340, 220, 180, 270, 310, 240];
-    var bag = (Array.isArray(hist.backpack) && hist.backpack.length)
-      ? hist.backpack
-      : [10, 35, 90, 15, 50, 95, 20, 65, 98, 25, 45, 85, 10, 70, 95, 30, 55, 100];
-    var maxH = Math.max.apply(null, [1].concat(honey)) * 1.1;
-
-    var leftW = 1620;
-    roundRect(g, 40, 40, leftW, 430, 14, "#1e1e20", "#2f2f33", 3);
-    g.fillStyle = "#fff"; g.font = "700 28px Inter, sans-serif"; g.textAlign = "center"; g.textBaseline = "alphabetic";
-    g.fillText("HONEY/SEC", 40 + leftW / 2, 78);
-    var hGrad = g.createLinearGradient(0, 105, 0, 405);
-    hGrad.addColorStop(0, "rgba(110, 200, 90, 0.72)");
-    hGrad.addColorStop(1, "rgba(65, 120, 55, 0.28)");
-    drawAreaChart(g, { x: 160, y: 105, w: leftW - 180, h: 300 }, honey, maxH, hGrad, "#7ae067");
-    g.fillStyle = "#d0d0d8"; g.font = "600 20px Inter, sans-serif"; g.textAlign = "right";
-    for (var i = 0; i <= 4; i++) {
-      g.fillText(fmt(maxH * (1 - i / 4)), 145, 112 + i * 75);
-    }
-
-    roundRect(g, 40, 500, leftW, 270, 14, "#1e1e20", "#2f2f33", 3);
-    g.fillStyle = "#fff"; g.font = "700 28px Inter, sans-serif"; g.textAlign = "center";
-    g.fillText("BACKPACK", 40 + leftW / 2, 536);
-    var bGrad = g.createLinearGradient(0, 560, 0, 725);
-    bGrad.addColorStop(0, "rgba(220, 60, 40, 0.90)");
-    bGrad.addColorStop(0.5, "rgba(235, 180, 50, 0.75)");
-    bGrad.addColorStop(1, "rgba(60, 180, 110, 0.55)");
-    drawAreaChart(g, { x: 160, y: 560, w: leftW - 180, h: 165 }, bag, 100, bGrad, "#f07a40");
-    g.fillStyle = "#d0d0d8"; g.font = "600 20px Inter, sans-serif"; g.textAlign = "right";
-    var bagLbls = ["100%", "50%", "0%"];
-    for (var b = 0; b < bagLbls.length; b++) g.fillText(bagLbls[b], 145, 568 + b * 82);
-
-    roundRect(g, 40, 800, leftW, 1440, 14, "#1e1e20", "#2f2f33", 3);
-    g.fillStyle = "#fff"; g.font = "700 28px Inter, sans-serif"; g.textAlign = "center";
-    g.fillText("BUFF UPTIME", 40 + leftW / 2, 838);
-
-    var buffRows = [
-      ["boost", "pBMboost", "#4a8ef7", "line"],
-      ["haste", "pBMhaste", "#e8e8ee", "line"],
-      ["focus", "pBMfocus", "#39d944", "line"],
-      ["bombcombo", "pBMbombcombo", "#c9ccd8", "line"],
-      ["balloonaura", "pBMballoonaura", "#6f86ff", "line"],
-      ["inspire", "pBMinspire", "#f5d742", "line"],
-      ["reindeerfetch", "pBMreindeerfetch", "#d95b5b", "line"],
-      ["honeymark", "pBMhoneymark", "#e3c53b", "block"],
-      ["pollenmark", "pBMpollenmark", "#3bd16f", "block"],
-      ["festivemark", "pBMfestivemark", "#e05252", "block"],
-      ["popstar", "pBMpopstar", "#4d9ef7", "block"],
-      ["melody", "pBMmelody", "#d8d8e0", "block"],
-      ["bear", "pBMbear", "#c48a4f", "block"],
-      ["babylove", "pBMbabylove", "#f28cb1", "block"],
-      ["jbshare", "pBMjbshare", "#6bd1ff", "block"],
-      ["guiding", "pBMguiding", "#e8e2c5", "block"]
-    ];
-
-    var ry = 875;
-    var histBuffs = hist.buffs || {};
-    for (var idx = 0; idx < buffRows.length; idx++) {
-      var key = buffRows[idx][0];
-      var iconName = buffRows[idx][1];
-      var color = buffRows[idx][2];
-      var mode = buffRows[idx][3];
-      var rh = mode === "line" ? 102 : 44;
-      var icon = getNatroImg(iconName);
-      if (icon && icon.complete && icon.naturalWidth > 0) {
-        g.drawImage(icon, 74, ry + rh / 2 - 22, 44, 44);
-      } else {
-        roundRect(g, 74, ry + rh / 2 - 20, 40, 40, 6, color + "33", color, 2);
-      }
-      var vals = (Array.isArray(histBuffs[key]) && histBuffs[key].length) ? histBuffs[key] : null;
-      if (!vals) {
-        vals = [];
-        for (var v = 0; v < 36; v++) {
-          vals.push(Math.sin(v * 0.7 + idx) > -0.1 ? (mode === "line" ? 5 + (v % 6) : 1) : 0);
-        }
-      }
-      if (mode === "line") {
-        drawAreaChart(g, { x: 160, y: ry, w: leftW - 180, h: rh }, vals, Math.max.apply(null, [10].concat(vals)), color + "33", color);
-      } else {
-        var bw = (leftW - 180) / vals.length;
-        for (var c = 0; c < vals.length; c++) {
-          if (vals[c] > 0) {
-            g.fillStyle = color;
-            g.fillRect(160 + c * bw, ry + 4, Math.max(2, bw - 3), rh - 8);
-          }
-        }
-      }
-      ry += rh + (mode === "line" ? 18 : 10);
-    }
-
-    var rx = 1700, rw = 660;
-    roundRect(g, rx, 40, rw, 500, 14, "#1e1e20", "#2f2f33", 3);
-    g.fillStyle = "#fff"; g.font = "700 28px Inter, sans-serif"; g.textAlign = "center";
-    g.fillText("LAST HOUR", rx + rw / 2, 78);
-    g.font = "600 24px Inter, sans-serif"; g.textAlign = "right"; g.fillStyle = "#d0d0d8";
-    g.fillText("Honey Earned", rx + 310, 128);
-    g.fillText("Hourly Average", rx + 310, 166);
-    g.textAlign = "left"; g.fillStyle = "#fff";
-    g.fillText(fmt(state && state.sessionHoney ? state.sessionHoney : 484200000000), rx + 335, 128);
-    g.fillText(fmt(state && state.honeyPerHour ? state.honeyPerHour : 372400000000), rx + 335, 166);
-    drawPie(g, rx + 210, 260, 62, [[78, "#5cd64b"], [11, "#f0c93d"], [11, "#4d7ef7"]]);
-    drawAreaChart(g, { x: rx + 70, y: 350, w: rw - 110, h: 155 }, honey, maxH, hGrad, "#7ae067");
-
-    roundRect(g, rx, 570, rw, 530, 14, "#1e1e20", "#2f2f33", 3);
-    g.fillStyle = "#fff"; g.font = "700 28px Inter, sans-serif"; g.textAlign = "center";
-    g.fillText("SESSION", rx + rw / 2, 608);
-    g.font = "600 24px Inter, sans-serif"; g.textAlign = "right"; g.fillStyle = "#d0d0d8";
-    g.fillText("Current Honey", rx + 310, 658);
-    g.fillText("Session Honey", rx + 310, 696);
-    g.fillText("Session Time", rx + 310, 734);
-    g.textAlign = "left"; g.fillStyle = "#fff";
-    g.fillText(fmt(state && state.currentHoney ? state.currentHoney : 4876000000000), rx + 335, 658);
-    g.fillText(fmt(state && state.sessionHoney ? state.sessionHoney : 749100000000), rx + 335, 696);
-    g.fillText(fmtTime(state && state.uptime ? state.uptime : 7241), rx + 335, 734);
-    drawPie(g, rx + 210, 825, 62, [[77, "#5cd64b"], [11, "#f0c93d"], [11, "#4d7ef7"]]);
-    var sessLine = [];
-    for (var s = 0; s < honey.length; s++) sessLine.push(honey[s] + s * 25);
-    drawAreaChart(g, { x: rx + 70, y: 920, w: rw - 110, h: 145 }, sessLine, maxH + honey.length * 25, "rgba(77, 140, 247, 0.35)", "#4d9ef7");
-
-    roundRect(g, rx, 1130, rw, 300, 14, "#1e1e20", "#2f2f33", 3);
-    g.fillStyle = "#fff"; g.font = "700 28px Inter, sans-serif"; g.textAlign = "center";
-    g.fillText("BUFFS", rx + rw / 2, 1168);
-    var nec = (state && state.nectars) ? state.nectars : {};
-    var nectars = [
-      ["COM", nec.comforting != null ? nec.comforting : 77, "#5caeff"],
-      ["MOT", nec.motivating != null ? nec.motivating : 66, "#a855f7"],
-      ["SAT", nec.satisfying != null ? nec.satisfying : 64, "#ff6bd6"],
-      ["REF", nec.refreshing != null ? nec.refreshing : 27, "#52d96b"],
-      ["INV", nec.invigorating != null ? nec.invigorating : 0, "#ff5d6c"]
-    ];
-    for (var n = 0; n < nectars.length; n++) {
-      drawRing(g, rx + 82 + n * 124, 1300, 44, nectars[n][1], nectars[n][2], nectars[n][0]);
-    }
-
-    roundRect(g, rx, 1460, rw, 230, 14, "#1e1e20", "#2f2f33", 3);
-    g.fillStyle = "#fff"; g.font = "700 28px Inter, sans-serif"; g.textAlign = "center";
-    g.fillText("PLANTERS", rx + rw / 2, 1498);
-    var planters = (state && Array.isArray(state.planters) && state.planters.length) ? state.planters : [
-      { field: "Sunflower", status: "Ready" },
-      { field: "Blue Flower", status: "Ready" },
-      { field: "Spider", status: "Ready" }
-    ];
-    for (var p = 0; p < Math.min(3, planters.length); p++) {
-      var px = rx + 115 + p * 215;
-      roundRect(g, px - 42, 1528, 84, 72, 12, "#2a2a30", "#3d3d45", 2);
-      g.fillStyle = "#fff"; g.font = "700 22px Inter, sans-serif"; g.textAlign = "center";
-      g.fillText(planters[p].field || "Empty", px, 1630);
-      g.fillStyle = "#9be8c1"; g.font = "600 18px Inter, sans-serif";
-      g.fillText(planters[p].status || "Ready", px, 1658);
-    }
-
-    roundRect(g, rx, 1720, rw, 290, 14, "#1e1e20", "#2f2f33", 3);
-    g.fillStyle = "#fff"; g.font = "700 28px Inter, sans-serif"; g.textAlign = "center";
-    g.fillText("STATS", rx + rw / 2, 1758);
-    var st = (state && state.stats) ? state.stats : {};
-    var statRows = [
-      ["Total Boss Kills", st.bossKills != null ? st.bossKills : 1],
-      ["Total Vic Kills", st.vicKills != null ? st.vicKills : 0],
-      ["Total Bug Kills", st.bugKills != null ? st.bugKills : 5],
-      ["Total Planters", st.planters != null ? st.planters : 1],
-      ["Quests Done", st.quests != null ? st.quests : 0],
-      ["Disconnects", st.disconnects != null ? st.disconnects : 0]
-    ];
-    for (var r = 0; r < statRows.length; r++) {
-      g.fillStyle = "#d0d0d8"; g.font = "600 22px Inter, sans-serif"; g.textAlign = "right";
-      g.fillText(statRows[r][0], rx + 360, 1806 + r * 32);
-      g.fillStyle = "#fff"; g.font = "700 22px Inter, sans-serif"; g.textAlign = "left";
-      g.fillText(String(statRows[r][1]), rx + 388, 1806 + r * 32);
-    }
-
-    roundRect(g, rx, 2040, rw, 200, 14, "#1e1e20", "#2f2f33", 3);
-    g.fillStyle = "#a855f7"; g.font = "700 30px Inter, sans-serif"; g.textAlign = "center";
-    g.fillText("VYTRIX • mist-v4 StatMonitor", rx + rw / 2, 2096);
-    g.fillStyle = "#d0d0d8"; g.font = "600 22px Inter, sans-serif";
-    g.fillText(new Date().toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }), rx + rw / 2, 2138);
-    g.fillStyle = "#52d96b"; g.font = "600 20px Inter, sans-serif";
-    g.fillText("Live Relay Sync: Connected", rx + rw / 2, 2174);
-    g.fillStyle = "#ffbe46"; g.font = "600 20px Inter, sans-serif";
-    g.fillText("mist-v4 Dashboard", rx + rw / 2, 2208);
-  }
-
-  window.renderStatMonitor = renderStatMonitor;
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", function () { renderStatMonitor({}); });
-  } else {
-    renderStatMonitor({});
-  }
-})();
-</script>
-</body>
-</html>
+	Services.TweenService:Create(star, TweenInfo.new(0.45, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(56, 56), Position = UDim2.new(0.5, -52, 0.5, 0) }):Play()
+	task.wait(0.35)
+	Services.TweenService:Create(label, TweenInfo.new(0.35), { TextTransparency = 0 }):Play()
+	Services.TweenService:Create(barFill, TweenInfo.new(1.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = UDim2.fromScale(1, 1) }):Play()
+	task.wait(1.6)
+	Services.TweenService:Create(barBg, TweenInfo.new(0.25), { BackgroundTransparency = 1 }):Play()
+	Services.TweenService:Create(barFill, TweenInfo.new(0.25), { BackgroundTransparency = 1 }):Play()
+	Services.TweenService:Create(star, TweenInfo.new(0.55, Enum.EasingStyle.Quart, Enum.EasingDirection.InOut), { Position = sidebarLogoPos, Size = UDim2.fromOffset(26, 26) }):Play()
+	Services.TweenService:Create(label, TweenInfo.new(0.55, Enum.EasingStyle.Quart, Enum.EasingDirection.InOut), { Position = sidebarLogoPos + UDim2.fromOffset(18, 0), TextSize = 18 }):Play()
+	task.wait(0.55)
+	if mainFrame then
+		mainFrame.Visible = true
+		mainFrame.Size = UDim2.fromOffset(mainFrame.Size.X.Offset, mainFrame.Size.Y.Offset)
+	end
+	Services.TweenService:Create(overlay, TweenInfo.new(0.4), { BackgroundTransparency = 1 }):Play()
+	task.wait(0.45)
+	overlay:Destroy()
+end
