@@ -8004,8 +8004,11 @@ local function syncDashboard()
 	end
 	local code = res.StatusCode or res.status_code
 	if code ~= 200 then
-		Logger.warn("dashboard sync rejected: HTTP " .. tostring(code) .. " " .. tostring(res.Body))
-		return false, "HTTP " .. tostring(code) .. (code == 401 and " (key not accepted)" or "")
+		Logger.warn("dashboard sync rejected: HTTP " .. tostring(code) .. " from " .. base .. " " .. tostring(res.Body))
+		if code == 404 then
+			Logger.warn("No dashboard server answers at " .. base .. ". Open that address in a browser: it should show the dashboard. If it says Not Found, the Render service name is wrong; copy the exact URL from Render into Webhook > Dashboard URL.")
+		end
+		return false, "HTTP " .. tostring(code) .. (code == 401 and " (key not accepted)" or code == 404 and " (no dashboard at " .. base .. ")" or "")
 	end
 	if not UI.dashConnected then
 		UI.dashConnected = true
