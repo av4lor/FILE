@@ -338,6 +338,8 @@ local DefaultConfig = {
 	relaunch = true,
 	relaunchDelay = 5,
 	selectedField = "Pepper Patch",
+	followBoostedField = false,
+	movementMode = "Walk",
 	autoFarm = true,
 	autoSprinkler = true,
 	sprinklerPosition = "Center",
@@ -1377,6 +1379,11 @@ local function walkWaypoints(path, gen, serial, interruptFn)
 end
 
 function Mover.moveTo(targetPos, gen, useTween, interruptFn)
+	if Config.movementMode == "Tween" then
+		useTween = true
+	elseif Config.movementMode == "Walk" then
+		useTween = false
+	end
 	local char, hum, root = Game.character()
 	if not hum or not root or hum.Health <= 0 then
 		return false
@@ -10305,6 +10312,8 @@ runTab("farm", function()
 local farmPage = makePage("farm", "Farming")
 local farmL, farmR = makeTwoCols(farmPage, 2)
 local fMain = select(2, makeCard(farmL, "Farming & Field", true, 1))
+addToggle(fMain, "Follow boosted field", function() return Config.followBoostedField end, function(v) Config.followBoostedField = v end, { pageId = "farm", cardTitle = "Farming" })
+addDropdown(fMain, "Movement", { "Walk", "Tween" }, function() return Config.movementMode end, function(v) Config.movementMode = v end, { pageId = "farm", cardTitle = "Farming" })
 addDropdown(fMain, "Select Field", FieldsList, function() return Config.selectedField end, function(v) Config.selectedField = v; Stats.currentField = v end, { pageId = "farm", cardTitle = "Farming" })
 addToggle(fMain, "Auto Farm", function() return Config.autoFarm end, function(v) Config.autoFarm = v end, { pageId = "farm", cardTitle = "Farming" })
 addDropdown(fMain, "Sprinkler Position", { "Center", "Edge", "Corner" }, function() return Config.sprinklerPosition end, function(v) Config.sprinklerPosition = v end, { sub = true, pageId = "farm", cardTitle = "Farming" })
@@ -16930,6 +16939,7 @@ do
 		rbc = ui.AddTab("RBC", "http://www.roblox.com/asset/?id=113324128574355", true),
 		webhook = ui.AddTab("Webhook", "rbxassetid://10723426722", true),
 		config = ui.AddTab("Config", "rbxassetid://10734950309", true),
+		debug = ui.AddTab("Debug", "rbxassetid://10709782845", true),
 		debug = ui.AddTab("Debug", "rbxassetid://10709782845", true),
 	}
 
@@ -52633,7 +52643,7 @@ do
 					local chosenBooster = nil
 					local dice1field = cache.Materials.dice1field
 					local dice2field = cache.Materials.dice2field
-					local field = topBoostField and topBoostField.field or Config.selectedField or cfg.autofarm.field1
+					local field = (Config.followBoostedField and topBoostField and topBoostField.field) or Config.selectedField or cfg.autofarm.field1
 
 					if cfg.boosters.wanted > 2 and not (not topBoostField or topBoostField.amount ~= 1 or not glitter2) then
 						local time = glitter2.time
