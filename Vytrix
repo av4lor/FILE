@@ -1,3 +1,5 @@
+-- mist-v4 webhook identity: display name and avatar (mist-v4 logo on the dashboard server)
+local MIST_AVATAR_URL = "https://mist-v4.onrender.com/mist-v4_Logo.png"
 -- Mist + Atlas integrated build (Stage 5)
 -- Mist UI/dashboard retained; Atlas is the only farming scheduler.
 local PlaceId = 1537690962
@@ -7806,7 +7808,7 @@ local FIXED_DASHBOARD_URL = "https://mist-v4.onrender.com"
 function UI.cleanKey(value)
 	local raw = tostring(value or ""):gsub("[^%w_]", "")
 	raw = raw:lower()
-	return raw:match("mxst_%x%x%x%x%x%x") or raw
+	return raw:match("mxst_%x%x%x%x%x%x") or raw:match("vytx_%x%x%x%x%x%x") or raw
 end
 
 local function dashboardBase()
@@ -8384,7 +8386,7 @@ end
 
 local function syncDashboard()
 	local key = UI.cleanKey(Config.dashboardKey)
-	if key ~= "" and not key:match("^mxst_%x%x%x%x%x%x$") then
+	if key ~= "" and not (key:match("^mxst_%x%x%x%x%x%x$") or key:match("^vytx_%x%x%x%x%x%x$")) then
 		return false, "old or invalid key - generate a new mxst_ key on the dashboard and paste it"
 	end
 	local base = dashboardBase()
@@ -8524,7 +8526,7 @@ local function fetchGraphPng()
 	if base == "" or key == "" then
 		return nil, "dashboard not configured"
 	end
-	if not key:match("^mxst_%x%x%x%x%x%x$") then
+	if not (key:match("^mxst_%x%x%x%x%x%x$") or key:match("^vytx_%x%x%x%x%x%x$")) then
 		return nil, "old or invalid key - generate a new mxst_ key on the dashboard and paste it"
 	end
 	local res, err = httpRequest({
@@ -17594,8 +17596,8 @@ do
 							Url = cfg.webhook.url,
 							Headers = { ["Content-Type"] = "application/json" },
 							Body = HttpService:JSONEncode({
-								username = "Atlas BSS",
-								avatar_url = getUrl("icon.png"),
+								username = "mist-v4",
+								avatar_url = MIST_AVATAR_URL,
 								content = cfg.webhook.disconnectid ~= "" and "<@!" .. cfg.webhook.disconnectid .. "> " .. kickMessage or kickMessage,
 							}),
 						}, "Failed to send webhook:")
@@ -17624,8 +17626,8 @@ do
 								Url = cfg.webhook.url,
 								Headers = { ["Content-Type"] = "application/json" },
 								Body = HttpService:JSONEncode({
-									username = "Atlas BSS",
-									avatar_url = getUrl("icon.png"),
+									username = "mist-v4",
+									avatar_url = MIST_AVATAR_URL,
 									content = cfg.webhook.disconnectid ~= "" and "<@!" .. cfg.webhook.disconnectid .. "> " .. kickMessage or kickMessage,
 								}),
 							}, "Failed to send webhook:")
@@ -52631,7 +52633,7 @@ do
 					local chosenBooster = nil
 					local dice1field = cache.Materials.dice1field
 					local dice2field = cache.Materials.dice2field
-					local field = topBoostField and topBoostField.field or cfg.autofarm.field1
+					local field = topBoostField and topBoostField.field or Config.selectedField or cfg.autofarm.field1
 
 					if cfg.boosters.wanted > 2 and not (not topBoostField or topBoostField.amount ~= 1 or not glitter2) then
 						local time = glitter2.time
@@ -55153,14 +55155,14 @@ do
 			Url = cfg.webhook.url,
 			Headers = { ["Content-Type"] = "application/json" },
 			Body = HttpService:JSONEncode({
-				username = "Atlas BSS",
-				avatar_url = getUrl("icon.png"),
+				username = "mist-v4",
+				avatar_url = MIST_AVATAR_URL,
 				embeds = {
 					{
 						description = message,
 						author = {
 							name = title .. (showExecutor and identifyexecutor and " - " .. identifyexecutor() or ""),
-							icon_url = getUrl("icon.png"),
+							icon_url = MIST_AVATAR_URL,
 						},
 					},
 				},
@@ -55193,7 +55195,7 @@ do
 			if not (existingLength + charCount + #parts[partIndex] + 1 < 3800) then
 				table.insert(extraEmbeds, {
 					description = "```" .. table.concat(chunk, "\n") .. "```",
-					author = { name = title, icon_url = getUrl("icon.png") },
+					author = { name = title, icon_url = MIST_AVATAR_URL },
 				})
 
 				return
@@ -55207,7 +55209,7 @@ do
 		if #chunk > 0 then
 			payload.embeds[embedIndex] = {
 				description = "```" .. table.concat(chunk, "\n") .. "```",
-				author = { name = title, icon_url = getUrl("icon.png") },
+				author = { name = title, icon_url = MIST_AVATAR_URL },
 			}
 		end
 	end
@@ -55249,7 +55251,7 @@ do
 			}, "Failed to get honey image:")
 		end
 
-		local message = { username = "Atlas BSS", avatar_url = getUrl("icon.png"), webhook = cfg.webhook.url }
+		local message = { username = "mist-v4", avatar_url = MIST_AVATAR_URL, webhook = cfg.webhook.url }
 		local embeds = {}
 		local embed = {}
 		local fields = {}
@@ -55263,7 +55265,7 @@ do
 
 		embed.author = {
 			name = (isTest and "Webhook Test" or "Honey Update") .. (identifyexecutor_ and " - " .. identifyexecutor_ or ""),
-			icon_url = getUrl("icon.png"),
+			icon_url = MIST_AVATAR_URL,
 		}
 
 		embed.image = { url = "attachment://image.png" }
@@ -55684,14 +55686,14 @@ Content-Disposition: form-data; name="payload_json"
 			end
 
 			local message = {
-				username = "Atlas BSS",
-				avatar_url = getUrl("icon.png"),
+				username = "mist-v4",
+				avatar_url = MIST_AVATAR_URL,
 				webhook = cfg.webhook.graphurl,
 				embeds = {
 					{
 						author = {
-							name = (isTest and "Webhook Test" or "Atlas BSS") .. (identifyexecutor_ and " - " .. identifyexecutor_ or ""),
-							icon_url = getUrl("icon.png"),
+							name = (isTest and "Webhook Test" or "mist-v4") .. (identifyexecutor_ and " - " .. identifyexecutor_ or ""),
+							icon_url = MIST_AVATAR_URL,
 						},
 						image = { url = "attachment://image.png" },
 					},
