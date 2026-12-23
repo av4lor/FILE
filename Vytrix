@@ -626,6 +626,14 @@ end
 
 -- ===== Auto-save (ported from Bubble Hop: App:QueueSave / App:Save / Logic.merge) =====
 local ConfigSaver = { dirty = false, queued = false }
+-- Profiles store a copy of Config. The dashboard key must never come back from a profile, otherwise an
+-- old key saved in a profile overwrites the newly pasted one on every launch.
+local function profileCopy(cfg)
+	local c = Utils.copy(cfg)
+	c.dashboardKey = nil
+	return c
+end
+
 function ConfigSaver.flush()
 	ConfigSaver.dirty = false
 	if not Compat.canFile then return end
@@ -638,7 +646,7 @@ function ConfigSaver.flush()
 		ConfigSaver.warned = true
 		warn("[mist-v4] config save failed: " .. tostring(err))
 	end
-	Profiles[ActiveProfile] = Utils.copy(Config)
+	Profiles[ActiveProfile] = profileCopy(Config)
 	saveProfiles()
 end
 -- Every change marks the config dirty; one write runs 0.25 s after the last change.
@@ -703,7 +711,10 @@ local function loadConfig()
 					if type(profile.taskPriorities) == "table" then
 						profile.taskPriorities = Utils.orderWithDefaults(profile.taskPriorities, TaskPriorityDefault)
 					end
+					local savedKey = Config.dashboardKey
+					profile.dashboardKey = nil
 					ConfigSaver.merge(Config, profile)
+					if savedKey and savedKey ~= "" then Config.dashboardKey = savedKey end
 				end
 			end
 		end
@@ -9097,8 +9108,10 @@ local function sendWebhook(isTest, opts)
 			Logger.warn("webhook graph skipped: " .. tostring(pngErr))
 		end
 	end
+	local logoUrl = dashboardBase() .. "/mist-v4_Logo.png"
 	local embed = {
-		author = { name = "mist-v4 · " .. tostring(LocalPlayer.Name) },
+		author = { name = "mist-v4 · " .. tostring(LocalPlayer.Name), icon_url = logoUrl },
+		thumbnail = { url = logoUrl },
 		title = isTest and "Webhook connected" or ("Session report · " .. tostring(Stats.currentField or "Unknown field")),
 		color = 16098596,
 		fields = fields,
@@ -9108,7 +9121,7 @@ local function sendWebhook(isTest, opts)
 	if png then
 		embed.image = { url = "attachment://mist-v4-graphs.png" }
 	end
-	local payload = Services.HttpService:JSONEncode({ username = "mist-v4", embeds = { embed } })
+	local payload = Services.HttpService:JSONEncode({ username = "mist-v4", avatar_url = logoUrl, embeds = { embed } })
 	local res, err
 	if png then
 		local boundary = "mist-v4" .. tostring(math.random(100000, 999999)) .. tostring(os.time())
@@ -11469,7 +11482,7 @@ addButton(cfgProf, "Save current as profile", "Create", function()
 		showToast("Enter a profile name")
 		return
 	end
-	Profiles[n] = Utils.copy(Config)
+	Profiles[n] = profileCopy(Config)
 	ActiveProfile = n
 	newProfBox.Text = ""
 	saveProfiles()
