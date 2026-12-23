@@ -1102,6 +1102,57 @@ function Mover.isValid(gen)
 	return Runtime.alive and Config.running and gen == Runtime.generation
 end
 
+function Mover.flightPath(startPos, targetPos)
+	local cruise = math.max(startPos.Y, targetPos.Y) + 14
+	local danger = {}
+	for _, h in ipairs(Actions.hazards(Actions.dodgeRadius())) do
+		danger[#danger + 1] = h
+	end
+	for k, expires in pairs(Mover.blacklist) do
+		local bp = Mover.blacklistPos[k]
+		if bp and os.time() < expires then
+			danger[#danger + 1] = { position = bp, radius = 14 }
+		end
+	end
+	local function segmentHits(a, b)
+		local ab = Vector3.new(b.X - a.X, 0, b.Z - a.Z)
+		local len = ab.Magnitude
+		for _, h in ipairs(danger) do
+			local hp = Vector3.new(h.position.X, 0, h.position.Z)
+			local ap = Vector3.new(a.X, 0, a.Z)
+			local t = len > 0.01 and math.clamp((hp - ap):Dot(ab) / (len * len), 0, 1) or 0
+			local closest = ap + ab * t
+			if (closest - hp).Magnitude < h.radius then
+				return h
+			end
+		end
+		return nil
+	end
+	local hit = segmentHits(startPos, targetPos)
+	if not hit then
+		return { targetPos }
+	end
+	local flatDir = Vector3.new(targetPos.X - startPos.X, 0, targetPos.Z - startPos.Z)
+	local side = flatDir.Magnitude > 0.01 and flatDir.Unit:Cross(Vector3.yAxis) or Vector3.xAxis
+	local mid = (startPos + targetPos) * 0.5
+	local best, bestClear = nil, -math.huge
+	for _, sign in ipairs({ 1, -1 }) do
+		for _, extra in ipairs({ 0, 12, 24 }) do
+			local detour = Vector3.new(mid.X + side.X * sign * (hit.radius + extra), cruise, mid.Z + side.Z * sign * (hit.radius + extra))
+			local clear = math.huge
+			for _, h in ipairs(danger) do
+				clear = math.min(clear, (Vector3.new(detour.X - h.position.X, 0, detour.Z - h.position.Z)).Magnitude - h.radius)
+			end
+			if clear > bestClear then
+				best, bestClear = detour, clear
+			end
+		end
+	end
+	local up = Vector3.new(startPos.X, cruise, startPos.Z)
+	local over = Vector3.new(targetPos.X, cruise, targetPos.Z)
+	return { up, best, over, targetPos }
+end
+
 function Mover.tweenTo(targetPos, gen, speed, interruptFn)
 	local char, hum, root = Game.character()
 	if not char or not hum or not root then
@@ -1166,24 +1217,28 @@ function Mover.tweenTo(targetPos, gen, speed, interruptFn)
 	orient.Parent = root
 	Runtime.moveObjects = { align, orient, attachment }
 	local maximum = os.clock() + 30
-	local deadline = math.min(maximum, os.clock() + dist / math.max(10, curSpeed) + 3)
-	while Mover.isValid(gen)
-		and Runtime.moveSerial == serial
-		and root.Parent
-		and hum.Health > 0
-		and (root.Position - targetPos).Magnitude > 2
-		and os.clock() < deadline
-		and (not interruptFn or not interruptFn())
-	do
-		local vel = overrideSpeed or (math.clamp(tonumber(Config.tweenSpeed) or 6, 1, 12) * 10)
-		if align.MaxVelocity ~= vel then
+	local path = Mover.flightPath(startPos, targetPos)
+	for _, wp in ipairs(path) do
+		align.Position = wp
+		local deadline = math.min(maximum, os.clock() + (root.Position - wp).Magnitude / math.max(10, curSpeed) + 3)
+		while Mover.isValid(gen)
+			and Runtime.moveSerial == serial
+			and root.Parent
+			and hum.Health > 0
+			and (root.Position - wp).Magnitude > 2.5
+			and os.clock() < deadline
+			and (not interruptFn or not interruptFn())
+		do
+			local vel = overrideSpeed or (math.clamp(tonumber(Config.tweenSpeed) or 6, 1, 12) * 10)
 			align.MaxVelocity = vel
-			deadline = math.min(maximum, os.clock() + (root.Position - targetPos).Magnitude / math.max(10, vel) + 3)
+			pcall(function()
+				root.AssemblyAngularVelocity = Vector3.zero
+			end)
+			task.wait(0.05)
 		end
-		pcall(function()
-			root.AssemblyAngularVelocity = Vector3.zero
-		end)
-		task.wait(0.05)
+		if not (Mover.isValid(gen) and Runtime.moveSerial == serial and root.Parent and hum.Health > 0) then
+			break
+		end
 	end
 	local arrived = Mover.isValid(gen)
 		and Runtime.moveSerial == serial
@@ -1223,6 +1278,7 @@ end
 local PathfindingService = game:GetService("PathfindingService")
 
 Mover.blacklist = {}
+Mover.blacklistPos = {}
 Mover.failCounts = {}
 Mover.BLACKLIST_SECONDS = 3600
 Mover.MAX_FAILS = 3
@@ -1251,6 +1307,7 @@ local function recordFailure(pos, reason)
 	if n >= Mover.MAX_FAILS then
 		Mover.failCounts[k] = nil
 		Mover.blacklist[k] = os.time() + Mover.BLACKLIST_SECONDS
+		Mover.blacklistPos[k] = pos
 		Logger.warn("[Mover] area blacklisted for 1 hour after " .. Mover.MAX_FAILS .. " failed routes: " .. tostring(reason))
 	else
 		Logger.info("[Mover] route failed (" .. n .. "/" .. Mover.MAX_FAILS .. "): " .. tostring(reason))
@@ -1508,16 +1565,19 @@ function Actions.getSprinklerCount()
 	return 1, "Sprinkler"
 end
 
-function Actions.sprinklerSpots(count, size, radius)
-	local r = math.min(radius or 14, math.max(4, math.min(size.X, size.Z) * 0.5 - 6))
-	if count <= 1 then
+function Actions.sprinklerSpots(count)
+	local r = 15
+	local spots = {}
+	local n = math.max(1, math.min(count or 1, 4))
+	if n == 1 then
 		return { { 0, 0 } }
-	elseif count == 2 then
-		return { { r, 0 }, { -r, 0 } }
-	elseif count == 3 then
-		return { { 0, r }, { -r * 0.866, -r * 0.5 }, { r * 0.866, -r * 0.5 } }
 	end
-	return { { r, r }, { -r, r }, { -r, -r }, { r, -r } }
+	local offsetDeg = n == 4 and 45 or 90
+	for i = 0, n - 1 do
+		local a = math.rad(offsetDeg + i * 360 / n)
+		table.insert(spots, { math.cos(a) * r, math.sin(a) * r })
+	end
+	return spots
 end
 
 local function jumpAndBuild(gen)
@@ -1552,15 +1612,19 @@ function Actions.placeSprinkler(fieldPart, gen)
 	Runtime.lastSprinklerField = fieldPart.Name
 	Runtime.lastSprinklerAt = now
 	local count, sprName = Actions.getSprinklerCount()
-	local topY = fieldPart.Position.Y + fieldPart.Size.Y * 0.5 + 3
 	local placed = 0
-	for _, offset in ipairs(Actions.sprinklerSpots(count, fieldPart.Size)) do
+	for _, offset in ipairs(Actions.sprinklerSpots(count)) do
 		if not Mover.isValid(gen) then
 			break
 		end
-		local spot = Vector3.new(fieldPart.Position.X + offset[1], topY, fieldPart.Position.Z + offset[2])
-		Mover.moveTo(spot, gen, true)
 		local _, _, root = Game.character()
+		if not root then
+			break
+		end
+		local spot = Vector3.new(fieldPart.Position.X + offset[1], root.Position.Y, fieldPart.Position.Z + offset[2])
+		Mover.moveTo(spot, gen, false)
+		task.wait(0.2)
+		_, _, root = Game.character()
 		if root and Game.inField(root.Position, fieldPart) and jumpAndBuild(gen) then
 			placed = placed + 1
 			task.wait(1)
@@ -1727,6 +1791,10 @@ end
 
 local function tokenUsable(tok, maxTrans)
 	if not tok or not tok.Parent or not tok:IsA("BasePart") then
+		return false
+	end
+	local touchedAt = Runtime.touchedTokens and Runtime.touchedTokens[tok]
+	if touchedAt and os.clock() - touchedAt < 600 then
 		return false
 	end
 	if tokenHiddenByPerf() or tokenVisualsStripped() then
@@ -2333,6 +2401,7 @@ function Actions.collectNearbyLoot(center, radius, gen, maxSec)
 	local rad = radius or 34
 	local deadline = os.clock() + (maxSec or 4)
 	local count = 0
+	local tried = {}
 	while Mover.isValid(gen) and os.clock() < deadline do
 		local _, hum, root = Game.character()
 		if not hum or not root then
@@ -2340,7 +2409,7 @@ function Actions.collectNearbyLoot(center, radius, gen, maxSec)
 		end
 		local bestTok, bestD = nil, math.huge
 		for _, tok in ipairs(cols:GetChildren()) do
-			if tokenUsable(tok, 0.9) and Actions.tokenAllowed(tok) then
+			if not tried[tok] and tokenUsable(tok, 0.9) and Actions.tokenAllowed(tok) then
 				local dc = Vector3.new(tok.Position.X - center.X, 0, tok.Position.Z - center.Z).Magnitude
 				if dc <= rad then
 					local dm = Vector3.new(tok.Position.X - root.Position.X, 0, tok.Position.Z - root.Position.Z).Magnitude
@@ -2355,19 +2424,12 @@ function Actions.collectNearbyLoot(center, radius, gen, maxSec)
 		if not bestTok then
 			break
 		end
-		Actions.dig()
-		local target = bestTok.Position + Vector3.new(0, 1.5, 0)
-		hum:MoveTo(target)
-		local dl = os.clock() + math.clamp(bestD / 32, 0.12, 0.6)
-		while Mover.isValid(gen) and bestTok.Parent and os.clock() < dl do
-			local _, _, r = Game.character()
-			if not r or Vector3.new(target.X - r.Position.X, 0, target.Z - r.Position.Z).Magnitude <= 3.5 then
-				break
-			end
-			Services.RunService.Heartbeat:Wait()
+		tried[bestTok] = true
+		walkOrMoveToPart(bestTok, gen, 30, false)
+		if not bestTok.Parent then
+			count = count + 1
+			Stats.tokensCollected = Stats.tokensCollected + 1
 		end
-		count = count + 1
-		Stats.tokensCollected = Stats.tokensCollected + 1
 	end
 	return count
 end
@@ -2423,38 +2485,41 @@ local function inFieldBounds(fp, pos, pad, maxY)
 	return math.abs(lp.X) <= fp.Size.X * 0.5 + p and math.abs(lp.Z) <= fp.Size.Z * 0.5 + p and math.abs(lp.Y) <= my
 end
 
+local WALK_MAX_STUDS = 60
+
 local function walkOrMoveToPart(part, gen, speedHint, useTween)
 	local _, hum, root = Game.character()
 	if not part or not part.Parent or not hum or not root then
 		return false
 	end
-	local targetPos = part.Position
-	local walkPos = Vector3.new(targetPos.X, root.Position.Y, targetPos.Z)
-	local dist = (walkPos - root.Position).Magnitude
 	Actions.dig()
-	if useTween and dist > 26 then
-		Mover.moveTo(Vector3.new(targetPos.X, targetPos.Y + 1.5, targetPos.Z), gen, false)
-		return true
-	end
-	if dist <= 28 then
-		hum:MoveTo(walkPos)
-		local spd = speedHint or 30
-		local dl = os.clock() + math.clamp(dist / spd, 0.1, 0.9)
-		while Mover.isValid(gen) and part.Parent and os.clock() < dl do
+	local dist = (Vector3.new(part.Position.X, root.Position.Y, part.Position.Z) - root.Position).Magnitude
+	if dist > WALK_MAX_STUDS then
+		Mover.tweenTo(Vector3.new(part.Position.X, part.Position.Y + 1.5, part.Position.Z), gen)
+	else
+		local deadline = os.clock() + math.clamp(dist / (speedHint or 24) + 0.6, 0.8, 4)
+		while Mover.isValid(gen) and part.Parent and os.clock() < deadline do
 			local _, _, r = Game.character()
 			if not r then
 				break
 			end
-			local cur = Vector3.new(part.Position.X - r.Position.X, 0, part.Position.Z - r.Position.Z).Magnitude
-			if cur <= 3.5 then
+			local flat = Vector3.new(part.Position.X - r.Position.X, 0, part.Position.Z - r.Position.Z)
+			if flat.Magnitude <= 3.5 then
 				break
 			end
-			local flat = Vector3.new(part.Position.X - r.Position.X, 0, part.Position.Z - r.Position.Z)
-			hum:MoveTo(Vector3.new(part.Position.X, r.Position.Y, part.Position.Z) + flat.Unit * 5)
+			if Config.autoDodgeMobs and not Actions.safePosition(r.Position, nil, Actions.hazards()) then
+				return false
+			end
+			hum:MoveTo(Vector3.new(part.Position.X, r.Position.Y, part.Position.Z))
 			Services.RunService.Heartbeat:Wait()
 		end
-	else
-		Mover.moveTo(Vector3.new(targetPos.X, targetPos.Y + 1.5, targetPos.Z), gen, false)
+	end
+	if part.Parent then
+		local _, _, rootNow = Game.character()
+		if rootNow and (rootNow.Position - part.Position).Magnitude <= 8 then
+			Runtime.touchedTokens = Runtime.touchedTokens or {}
+			Runtime.touchedTokens[part] = os.clock()
+		end
 	end
 	Actions.dig()
 	return true
@@ -2692,7 +2757,7 @@ function Actions.collectTokenLinkStep(fp, gen)
 		Runtime.touchedTokens = {}
 	end
 	local ok = walkOrMoveToPart(p, gen, 34, false)
-	if ok then
+	if ok and not p.Parent then
 		Runtime.touchedTokens[p] = os.clock()
 		Stats.tokensCollected = Stats.tokensCollected + 1
 		Runtime.goldStreak = 0
@@ -2733,7 +2798,7 @@ function Actions.collectSmileyTokensStep(fp, gen)
 		return false
 	end
 	local ok = walkOrMoveToPart(p, gen, 32, false)
-	if ok then
+	if ok and not p.Parent then
 		Stats.tokensCollected = Stats.tokensCollected + 1
 	end
 	return ok
@@ -3568,6 +3633,29 @@ function Actions.position(instance)
 	return root and root.Position
 end
 
+function Actions.dodgeRadius()
+	return math.clamp(tonumber(Config.dodgeMobRadius) or 18, 10, 40)
+end
+
+function Actions.stepAwayFrom(hazards, gen)
+	local _, _, root = Game.character()
+	if not root then
+		return false
+	end
+	local push = Vector3.zero
+	for _, hazard in ipairs(hazards) do
+		local d = Vector3.new(root.Position.X - hazard.position.X, 0, root.Position.Z - hazard.position.Z)
+		if d.Magnitude < hazard.radius + 6 and d.Magnitude > 0.01 then
+			push = push + d.Unit * (hazard.radius + 6 - d.Magnitude)
+		end
+	end
+	if push.Magnitude < 0.5 then
+		return false
+	end
+	local target = root.Position + push.Unit * math.min(push.Magnitude, 24)
+	return Mover.moveTo(Vector3.new(target.X, root.Position.Y, target.Z), gen, false)
+end
+
 function Actions.hazards(radius, ignoredMonster)
 	local hazards = {}
 	local monsters = workspace:FindFirstChild("Monsters")
@@ -3578,7 +3666,7 @@ function Actions.hazards(radius, ignoredMonster)
 		local center = Actions.position(monster)
 		local humanoid = monster:FindFirstChildOfClass("Humanoid")
 		if center and humanoid and humanoid.Health > 0 then
-			local danger = monster.Name:find("Mondo", 1, true) and 35 or radius or 13
+			local danger = monster.Name:find("Mondo", 1, true) and 35 or radius or Actions.dodgeRadius()
 			for _, name in ipairs(Config.dangermobs) do
 				if type(name) == "string" and monster.Name:find(name, 1, true) then
 					danger = math.max(danger, 40)
@@ -6353,12 +6441,22 @@ Tasks["Combat"] = {
 		Stats.currentTask = "Fighting " .. mName
 		Logger.task("[Combat] Fighting " .. mName)
 		local fightEnd = os.clock() + 35
+		local orbitR = math.max(16, Actions.dodgeRadius() + 2)
 		while Mover.isValid(gen) and m.Parent and mr.Parent and (not mHum or mHum.Health > 0) and os.clock() < fightEnd do
 			lastPos = mr.Position
-			local angle = (os.clock() * 2.2) % (math.pi * 2)
-			local orbitPos = lastPos + Vector3.new(math.cos(angle) * 14, 7, math.sin(angle) * 14)
-			Mover.moveTo(orbitPos, gen, false)
+			local _, _, me = Game.character()
+			local others = Actions.hazards(Actions.dodgeRadius(), m)
+			if Config.autoDodgeMobs and me and not Actions.safePosition(me.Position, nil, others) then
+				Actions.stepAwayFrom(others, gen)
+			elseif Config.autoDodgeMobs and me and Vector3.new(lastPos.X - me.Position.X, 0, lastPos.Z - me.Position.Z).Magnitude < orbitR * 0.6 then
+				Actions.stepAwayFrom({ { position = lastPos, radius = orbitR } }, gen)
+			else
+				local angle = (os.clock() * 2.2) % (math.pi * 2)
+				local orbitPos = lastPos + Vector3.new(math.cos(angle) * orbitR, 7, math.sin(angle) * orbitR)
+				Mover.moveTo(orbitPos, gen, false)
+			end
 			Actions.dig()
+			task.wait(0.1)
 		end
 		if not m.Parent or not mr.Parent or (mHum and mHum.Health <= 0) then
 			local nl = mName:lower()
@@ -8228,10 +8326,11 @@ do
 		end
 		card.Size = UDim2.fromOffset(width, height)
 	end
-	local statusW, statusH = 75, SWSH * 2 -- 25% wider, 2x taller
-	local monitorW, monitorH = 72, math.floor(SWHH * 1.75) -- 20% wider, 1.75x taller
-	stretch(StatusWidget, statusW, statusH, 1.25, 2)
-	stretch(FPSWidget, monitorW, monitorH, 1.2, 1.75)
+	local STATUS_SHRINK, MONITOR_SHRINK = 0.65, 0.6
+	local statusW, statusH = math.floor(75 * STATUS_SHRINK + 0.5), math.floor(SWSH * 2 * STATUS_SHRINK + 0.5)
+	local monitorW, monitorH = math.floor(72 * MONITOR_SHRINK + 0.5), math.floor(SWHH * 1.75 * MONITOR_SHRINK + 0.5)
+	stretch(StatusWidget, statusW, statusH, 1.25 * STATUS_SHRINK, 2 * STATUS_SHRINK)
+	stretch(FPSWidget, monitorW, monitorH, 1.2 * MONITOR_SHRINK, 1.75 * MONITOR_SHRINK)
 	StatusWidget.Position = UDim2.new(1, -statusW - 12, 0, 70)
 	FPSWidget.Position = UDim2.new(1, -monitorW - 12, 0, 70 + statusH + 6)
 end
@@ -8984,7 +9083,10 @@ local function syncDashboard()
 	local code = res.StatusCode or res.status_code
 	if code ~= 200 then
 		Logger.warn("dashboard sync rejected: HTTP " .. tostring(code) .. " " .. tostring(res.Body))
-		return false, "HTTP " .. tostring(code) .. (code == 401 and " (key not accepted)" or "")
+		if code == 401 then
+			return false, "key rejected by " .. FIXED_DASHBOARD_URL .. " - regenerate the Dashboard Key on that site and paste it again"
+		end
+		return false, "HTTP " .. tostring(code)
 	end
 	if not UI.dashConnected then
 		UI.dashConnected = true
@@ -9205,7 +9307,7 @@ local function sendWebhook(isTest, opts)
 	local logoUrl = dashboardBase() .. "/mist-v4_Logo.png"
 	local embed = {
 		author = { name = (isTest and "Webhook Test - " or "Session Report - ") .. tostring(LocalPlayer.Name), icon_url = logoUrl },
-		color = 16098596,
+		color = 3947588,
 		fields = fields,
 		footer = { text = "mist-v4 · " .. tostring(LocalPlayer.Name) .. (isTest and "" or (" · " .. os.date("%H:%M:%S"))) },
 		timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
@@ -9301,20 +9403,21 @@ task.spawn(function()
 end)
 
 task.spawn(function()
-	local last = os.clock()
-	local lastGraph = 0
+	-- Wall-clock times: os.clock() is CPU time and made the first graph wait an hour.
+	local last = -math.huge
+	local lastGraph = -math.huge
 	while Runtime.alive do
 		task.wait(5)
 		local mins = math.max(1, tonumber(Config.webhookIntervalMin) or 15)
-		if Config.webhookEnabled and os.clock() - last >= mins * 60 then
-			last = os.clock()
+		if Config.webhookEnabled and os.time() - last >= mins * 60 then
+			last = os.time()
 			local gMins = math.max(1, tonumber(Config.graphIntervalMin) or 60)
-			local wantGraph = Config.whShowGraphs ~= false and (os.clock() - lastGraph >= gMins * 60)
+			local wantGraph = Config.whShowGraphs ~= false and (os.time() - lastGraph >= gMins * 60)
 			local okW, sent, msg = pcall(sendWebhook, false, { graph = wantGraph })
 			if not okW then
 				Logger.warn("webhook error: " .. tostring(sent))
-			elseif sent and wantGraph then
-				lastGraph = os.clock()
+			elseif sent and msg == "sent with graph" then
+				lastGraph = os.time()
 			end
 		end
 	end
