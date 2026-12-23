@@ -598,7 +598,8 @@ local DefaultConfig = {
 	whShowConsole = false,
 	whShowGraphs = true,
 	dashboardKey = "",
-	dashboardUrl = "https://mist-v4.onrender.com",
+	remoteControl = true,
+	dashboardUrl = "https://vytrix-dashboard-wvse.onrender.com",
 }
 
 DefaultConfig.abilityTokens = {}
@@ -628,9 +629,15 @@ local ConfigSaver = { dirty = false, queued = false }
 function ConfigSaver.flush()
 	ConfigSaver.dirty = false
 	if not Compat.canFile then return end
-	pcall(function()
-		writefile(Compat.CFG_FILE, Services.HttpService:JSONEncode(Config))
+	local ok, err = pcall(function()
+		local encoded = Services.HttpService:JSONEncode(Config)
+		writefile(Compat.CFG_FILE, encoded)
+		ConfigSaver.last = encoded
 	end)
+	if not ok and not ConfigSaver.warned then
+		ConfigSaver.warned = true
+		warn("[mist-v4] config save failed: " .. tostring(err))
+	end
 	Profiles[ActiveProfile] = Utils.copy(Config)
 	saveProfiles()
 end
@@ -8229,7 +8236,7 @@ local function httpRequest(opts)
 end
 
 -- Fixed dashboard link. Users cannot change it.
-local FIXED_DASHBOARD_URL = "https://mist-v4.onrender.com"
+local FIXED_DASHBOARD_URL = "https://vytrix-dashboard-wvse.onrender.com"
 local function dashboardBase()
 	return FIXED_DASHBOARD_URL
 end
@@ -8600,6 +8607,202 @@ local function scanPlantersState()
 	return out, true
 end
 
+
+local REMOTE_HIDDEN = { dashboardKey = true, dashboardUrl = true, webhookUrl = true, running = true, remoteControl = true }
+
+function UI.remoteSnapshot()
+	local out = {}
+	local function add(entry) table.insert(out, entry) end
+	add({ id = "core|running", page = "general", card = "Session", label = "Running", type = "toggle", value = Config.running == true })
+	add({ id = "core|profile", page = "general", card = "Session", label = "Load profile", type = "select", options = UI.profileNames and UI.profileNames() or {}, value = UI.activeProfile and UI.activeProfile() or "" })
+	for _, d in ipairs(UI.remote.list) do
+		local e = { id = d.id, page = d.page, card = d.card, label = d.label, type = d.type }
+		pcall(function()
+			if d.type == "toggle" then
+				e.value = d.get() == true
+			elseif d.type == "number" then
+				e.value, e.min, e.max, e.step, e.suffix = tonumber(d.get()), d.min, d.max, d.step, d.suffix
+			elseif d.type == "select" then
+				e.value = tostring(d.get())
+				e.options = {}
+				for _, o in ipairs(d.options) do table.insert(e.options, tostring(o)) end
+			elseif d.type == "multi" then
+				e.options, e.value = {}, {}
+				for _, it in ipairs(d.items) do
+					table.insert(e.options, tostring(it))
+					if d.isOn(it) then table.insert(e.value, tostring(it)) end
+				end
+			elseif d.type == "text" then
+				local v = tostring(d.get() or "")
+				if d.secret then e.secret, e.isSet, e.value = true, v ~= "", "" else e.value = v end
+			elseif d.type == "action" then
+				e.button = d.button
+			end
+		end)
+		add(e)
+	end
+	local function walk(tbl, path, depth)
+		local keys = {}
+		for k in pairs(tbl) do
+			if type(k) == "string" then table.insert(keys, k) end
+		end
+		table.sort(keys)
+		for _, k in ipairs(keys) do
+			local v = tbl[k]
+			if not (depth == 1 and REMOTE_HIDDEN[k]) then
+				local p = table.clone(path)
+				table.insert(p, k)
+				local kind = type(v)
+				local entry = { id = "cfg|" .. table.concat(p, "|"), page = "advanced", card = depth == 1 and "Settings" or table.concat(path, " / "), label = k, path = p, value = v }
+				if kind == "boolean" then
+					entry.type = "toggle"
+					add(entry)
+				elseif kind == "number" then
+					entry.type = "number"
+					add(entry)
+				elseif kind == "string" then
+					entry.type = "text"
+					add(entry)
+				elseif kind == "table" and #v > 0 and type(v[1]) == "string" then
+					entry.type = "order"
+					add(entry)
+				elseif kind == "table" and depth < 4 then
+					walk(v, p, depth + 1)
+				end
+			end
+		end
+	end
+	walk(Config, {}, 1)
+	return out
+end
+
+local function remoteSetPath(path, value)
+	if type(path) ~= "table" or #path == 0 or REMOTE_HIDDEN[path[1]] then return false, "not allowed" end
+	local node = Config
+	for i = 1, #path - 1 do
+		node = node[path[i]]
+		if type(node) ~= "table" then return false, "unknown setting" end
+	end
+	local leaf = path[#path]
+	local old = node[leaf]
+	if old == nil or type(old) ~= type(value) then return false, "wrong type" end
+	if type(old) == "table" then
+		if #old ~= #value then return false, "list changed, refresh" end
+		local have = {}
+		for _, v in ipairs(old) do have[v] = (have[v] or 0) + 1 end
+		for _, v in ipairs(value) do
+			if not have[v] or have[v] == 0 then return false, "list changed, refresh" end
+			have[v] = have[v] - 1
+		end
+		for i, v in ipairs(value) do old[i] = v end
+	elseif path[1] == "perf" and #path == 2 then
+		PerfApp.set(leaf, value)
+	else
+		node[leaf] = value
+		if #path == 1 and (leaf == "themeIndex" or leaf == "customAccent" or leaf == "sliderStyleIndex") then
+			applyThemeAll()
+			refreshAllLogos()
+			refreshSliderStyles()
+		end
+	end
+	return true
+end
+
+function UI.remoteApply(cmd)
+	local id, value = cmd.target, cmd.value
+	if id == "core|running" then
+		if type(value) ~= "boolean" then return false, "wrong type" end
+		setRunning(value)
+		return true
+	end
+	if id == "core|profile" then
+		if UI.applyProfile and UI.applyProfile(value) then return true end
+		return false, "unknown profile"
+	end
+	if type(cmd.path) == "table" then
+		return remoteSetPath(cmd.path, value)
+	end
+	local d = UI.remote.byId[id]
+	if not d then return false, "unknown control" end
+	if d.type == "toggle" then
+		if type(value) ~= "boolean" then return false, "wrong type" end
+		if (d.get() == true) ~= value then d.set(value) end
+	elseif d.type == "number" then
+		local n = tonumber(value)
+		if not n or n ~= n then return false, "not a number" end
+		n = math.clamp(n, d.min, d.max)
+		if d.step and d.step > 0 and d.step < 1 then
+			n = math.floor(math.floor(n / d.step + 0.5) * d.step * 100 + 0.5) / 100
+		else
+			n = math.floor(n + 0.5)
+		end
+		d.set(n)
+	elseif d.type == "select" then
+		for _, o in ipairs(d.options) do
+			if tostring(o) == value then
+				d.set(o)
+				return true
+			end
+		end
+		return false, "unknown option"
+	elseif d.type == "multi" then
+		if type(value) ~= "table" or type(value.on) ~= "boolean" then return false, "wrong type" end
+		for _, it in ipairs(d.items) do
+			if tostring(it) == value.item then
+				d.setOn(it, value.on)
+				return true
+			end
+		end
+		return false, "unknown item"
+	elseif d.type == "text" then
+		if type(value) ~= "string" or #value > 500 then return false, "bad text" end
+		d.set(value)
+	elseif d.type == "action" then
+		task.spawn(function() pcall(d.run) end)
+	end
+	return true
+end
+
+function UI.remoteTick()
+	if not Config.remoteControl then return false end
+	local key = tostring(Config.dashboardKey or ""):gsub("%s+", "")
+	if key == "" then return false end
+	local R = UI.remote
+	local snapshot = UI.remoteSnapshot()
+	local encoded = Services.HttpService:JSONEncode(snapshot)
+	local payload = { key = key, acks = R.acks }
+	local sending = R.want or encoded ~= R.lastSent
+	if sending then payload.controls = snapshot end
+	local res = httpRequest({
+		Url = dashboardBase() .. "/api/remote/poll",
+		Method = "POST",
+		Headers = { ["Content-Type"] = "application/json", ["x-api-key"] = key },
+		Body = Services.HttpService:JSONEncode(payload),
+	})
+	local code = res and (res.StatusCode or res.status_code)
+	if code ~= 200 then return false end
+	local data = Services.HttpService:JSONDecode(res.Body or res.body)
+	if sending then R.lastSent = encoded end
+	R.acks = {}
+	R.want = data.wantControls == true
+	local applied = false
+	for _, cmd in ipairs(data.commands or {}) do
+		if type(cmd) == "table" and cmd.id and not R.seen[cmd.id] then
+			R.seen[cmd.id] = true
+			local ran, ok, why = pcall(UI.remoteApply, cmd)
+			if not ran then ok, why = false, tostring(ok) end
+			table.insert(R.acks, { id = cmd.id, ok = ok == true, error = why })
+			applied = true
+		end
+	end
+	if applied then
+		saveConfig()
+		for _, d in ipairs(R.list) do
+			if d.refresh then pcall(d.refresh) end
+		end
+	end
+	return applied
+end
 
 local function syncDashboard()
 	local key = tostring(Config.dashboardKey or ""):gsub("%s+", "")
@@ -9557,6 +9760,38 @@ local function regSearch(name, pageId, cardTitle, row, valGetter)
 	table.insert(UI.searchIndex, { name = name, pageId = pageId, cardTitle = cardTitle, row = row, getVal = valGetter })
 end
 
+UI.remote = { list = {}, byId = {}, seen = {}, acks = {} }
+UI.cardNames = {}
+do
+	local inner = makeCard
+	makeCard = function(parent, titleText, ...)
+		local card, body = inner(parent, titleText, ...)
+		if body then UI.cardNames[body] = titleText end
+		return card, body
+	end
+end
+function UI.reg(holder, label, opts, def)
+	local card = opts and opts.cardTitle
+	local node = holder
+	while not card and node do
+		card = UI.cardNames[node]
+		node = node.Parent
+	end
+	def.page = UI.buildingPage or "general"
+	def.card = card or "General"
+	def.label = tostring(label)
+	def.id = def.page .. "|" .. def.card .. "|" .. def.label
+	local old = UI.remote.byId[def.id]
+	if old then
+		UI.remote.list[old.index] = def
+		def.index = old.index
+	else
+		table.insert(UI.remote.list, def)
+		def.index = #UI.remote.list
+	end
+	UI.remote.byId[def.id] = def
+end
+
 function addToggle(cb, label, getFn, setFn, opts)
 	opts = opts or {}
 	local row = Utils.new("Frame", {
@@ -9627,6 +9862,7 @@ function addToggle(cb, label, getFn, setFn, opts)
 		end
 	end
 	paint(getFn(), false)
+	UI.reg(cb, label, opts, { type = "toggle", get = getFn, set = setFn, refresh = function() paint(getFn(), false) end })
 	UI.themeRefreshCallbacks = UI.themeRefreshCallbacks or {}
 	table.insert(UI.themeRefreshCallbacks, function()
 		if row and row.Parent and sw and sw.Parent then
@@ -9702,6 +9938,7 @@ function addDropdown(cb, label, options, getFn, setFn, opts)
 			valTxt.Text = tostring(nv)
 		end)
 	end)
+	UI.reg(cb, label, opts, { type = "select", options = options, get = getFn, set = setFn, refresh = function() valTxt.Text = tostring(getFn()) end })
 	if opts.pageId then
 		regSearch(label, opts.pageId, opts.cardTitle or "", row, function() return tostring(getFn()) end)
 	end
@@ -9791,6 +10028,7 @@ function addSlider(cb, label, minV, maxV, getFn, setFn, suffix, opts)
 		table.insert(opts.refreshers, function() paint(getFn(), false) end)
 	end
 	paint(getFn(), true)
+	UI.reg(cb, label, opts, { type = "number", min = minV, max = maxV, step = step, suffix = suffix, get = getFn, set = setFn, refresh = function() paint(getFn(), true) end })
 
 	local sliding = false
 	local function updateFromX(x)
@@ -9856,6 +10094,9 @@ function addButton(cb, label, btnText, onClick, primary, opts)
 	btn.MouseButton1Click:Connect(function()
 		if onClick then onClick() end
 	end)
+	if onClick and btnText ~= "Export" and btnText ~= "Paste" and btnText ~= "Create" then
+		UI.reg(cb, label, opts, { type = "action", button = btnText, run = onClick })
+	end
 	if opts.pageId then
 		regSearch(label, opts.pageId, opts.cardTitle or "", row, function() return btnText end)
 	end
@@ -10053,6 +10294,7 @@ local function makeMultiSelect(parent, title, items, isOnFn, setOnFn)
 		list.Visible = not list.Visible
 	end)
 	refreshDD()
+	UI.reg(parent, title, nil, { type = "multi", items = items, isOn = isOnFn, setOn = setOnFn, refresh = refreshDD })
 	return hdr, allBtn, list, refreshDD
 end
 
@@ -10127,7 +10369,9 @@ end
 
 local playBootIntro
 local function runTab(name, fn)
+	UI.buildingPage = name
 	local okT, errT = pcall(fn)
+	UI.buildingPage = nil
 	if not okT then
 		warn("[mist-v4 Tab " .. name .. "] " .. tostring(errT))
 	end
@@ -10286,6 +10530,7 @@ local function addMultiChipSection(parent, title, items, isSelectedFn, setSelect
 		Text = tostring(countSel()) .. "/" .. tostring(#items),
 	}, hdr)
 	bindTheme(badge, "TextColor3", "mu")
+	UI.reg(parent, title, nil, { type = "multi", items = items, isOn = isSelectedFn, setOn = setSelectedFn, refresh = function() badge.Text = tostring(countSel()) .. "/" .. tostring(#items) end })
 	local box = Utils.new("Frame", {
 		Size = UDim2.new(1, 0, 0, 0),
 		AutomaticSize = Enum.AutomaticSize.Y,
@@ -10479,6 +10724,10 @@ do
 		refreshRareDropdown()
 		saveConfig()
 	end)
+	UI.reg(fTok, "Rare tween tokens", nil, { type = "multi", items = rareItems, isOn = function(it) return type(Config.raretween) == "table" and Config.raretween[it] == true end, setOn = function(it, on)
+		if type(Config.raretween) ~= "table" then Config.raretween = {} end
+		Config.raretween[it] = on and true or nil
+	end, refresh = refreshRareDropdown })
 	rareHdr.MouseButton1Click:Connect(function()
 		rareList.Visible = not rareList.Visible
 	end)
@@ -10748,6 +10997,7 @@ local function makePlanterMultiDD(parent, title, items, isOnFn, setOnFn)
 		list.Visible = not list.Visible
 	end)
 	refreshDD()
+	UI.reg(parent, title, nil, { type = "multi", items = items, isOn = isOnFn, setOn = setOnFn, refresh = refreshDD })
 end
 
 makePlanterMultiDD(card, "Allowed planters", Actions.PLANTERS, function(v)
@@ -11176,17 +11426,30 @@ local function renderProfiles()
 		lb.TextColor3 = (name == ActiveProfile) and Color3.fromRGB(20, 14, 0) or Utils.hex(UI.theme.tx)
 		Utils.corner(lb, 6)
 		lb.MouseButton1Click:Connect(function()
-			ActiveProfile = name
-			Utils.merge(Config, Profiles[name])
-			applyThemeAll()
-			refreshAllLogos()
-			refreshSliderStyles()
-			rebuildBackground()
-			renderProfiles()
-			showToast("Loaded profile: " .. name)
+			UI.applyProfile(name)
 		end)
 	end
 end
+function UI.applyProfile(name)
+	if type(Profiles[name]) ~= "table" then return false end
+	ActiveProfile = name
+	Utils.merge(Config, Utils.copy(Profiles[name]))
+	saveConfig()
+	applyThemeAll()
+	refreshAllLogos()
+	refreshSliderStyles()
+	rebuildBackground()
+	renderProfiles()
+	showToast("Loaded profile: " .. name)
+	return true
+end
+UI.profileNames = function()
+	local names = {}
+	for name in pairs(Profiles) do table.insert(names, name) end
+	table.sort(names)
+	return names
+end
+UI.activeProfile = function() return ActiveProfile end
 renderProfiles()
 local newProfBox = Utils.new("TextBox", { Size = UDim2.new(1, 0, 0, 26), PlaceholderText = "New config name", Text = "", Font = Enum.Font.Gotham, TextSize = 12, ClearTextOnFocus = false }, cfgProf)
 bindTheme(newProfBox, "BackgroundColor3", "c1")
@@ -11347,7 +11610,11 @@ local function addKeyInput(cb, label, placeholder, getFn, setFn)
 	box.FocusLost:Connect(function()
 		st.Transparency = 0.72
 		setFn(box.Text or "")
+		saveConfig()
 	end)
+	if label ~= "Dashboard Key" then
+		UI.reg(cb, label, nil, { type = "text", secret = label == "Webhook URL", get = getFn, set = setFn, refresh = function() box.Text = tostring(getFn() or "") end })
+	end
 	return box
 end
 
@@ -11360,6 +11627,7 @@ addSlider(whMain, "Graph Send Interval", 5, 180, function() return Config.graphI
 local whDash = select(2, makeCard(whL, "Dashboard Connection", true, 2))
 addKeyInput(whDash, "Dashboard Key", "Paste your vytx_ key from the dashboard", function() return Config.dashboardKey end, function(v) Config.dashboardKey = v end)
 addNote(whDash, "Generate a key on the dashboard and paste it above.")
+addToggle(whDash, "Remote control from dashboard", function() return Config.remoteControl end, function(v) Config.remoteControl = v end, { pageId = "webhook", cardTitle = "Dashboard Connection" })
 addButton(whDash, "Dashboard connection", "Sync now", function()
 	local ok, msg = UI.syncNow()
 	showToast(ok and "Dashboard synced" or ("Dashboard: " .. tostring(msg)))
@@ -11865,6 +12133,24 @@ Runtime.walkConn = Services.RunService.Heartbeat:Connect(function()
 	if hum then
 		pcall(Actions.applyWalkSpeed, hum)
 	end
+end)
+task.spawn(function()
+	while Runtime.alive do
+		local ok, applied = pcall(UI.remoteTick)
+		task.wait((ok and applied) and 0.3 or 2)
+	end
+end)
+task.spawn(function()
+	while Runtime.alive do
+		task.wait(2)
+		if Compat.canFile then
+			local ok, encoded = pcall(function() return Services.HttpService:JSONEncode(Config) end)
+			if ok and encoded ~= ConfigSaver.last then pcall(ConfigSaver.flush) end
+		end
+	end
+end)
+pcall(function()
+	table.insert(Runtime.connections, LocalPlayer.OnTeleport:Connect(function() pcall(ConfigSaver.flush) end))
 end)
 Logger.info("[mist-v4] Hub initialized for " .. LocalPlayer.Name)
 print("[mist-v4] Loaded UI successfully into " .. tostring(ScreenGui.Parent))
