@@ -11625,7 +11625,7 @@ addSlider(whMain, "Webhook Send Interval", 1, 60, function() return Config.webho
 addSlider(whMain, "Graph Send Interval", 5, 180, function() return Config.graphIntervalMin end, function(v) Config.graphIntervalMin = v end, "m", { step = 5, pageId = "webhook", cardTitle = "Discord Webhook" })
 
 local whDash = select(2, makeCard(whL, "Dashboard Connection", true, 2))
-addKeyInput(whDash, "Dashboard Key", "Paste your vytx_ key from the dashboard", function() return Config.dashboardKey end, function(v) Config.dashboardKey = v end)
+addKeyInput(whDash, "Dashboard Key", "Paste your mxst_ key from the dashboard", function() return Config.dashboardKey end, function(v) Config.dashboardKey = v end)
 addNote(whDash, "Generate a key on the dashboard and paste it above.")
 addToggle(whDash, "Remote control from dashboard", function() return Config.remoteControl end, function(v) Config.remoteControl = v end, { pageId = "webhook", cardTitle = "Dashboard Connection" })
 addButton(whDash, "Dashboard connection", "Sync now", function()
