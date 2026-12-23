@@ -603,7 +603,7 @@ local DefaultConfig = {
 	whShowGraphs = true,
 	dashboardKey = "",
 	remoteControl = true,
-	dashboardUrl = "https://vytrix-dashboard-wvse.onrender.com",
+	dashboardUrl = "https://mist-v4.onrender.com",
 }
 
 DefaultConfig.abilityTokens = {}
@@ -1476,17 +1476,69 @@ local SPRINKLER_COUNTS = {
 	["The Supreme Saturator"] = 1,
 }
 
-function Actions.getSprinklerCount()
-	local ok, stats = pcall(function()
-		local events = Services.ReplicatedStorage:FindFirstChild("Events")
-		local fn = events and events:FindFirstChild("RetrievePlayerStats")
-		return fn and fn:InvokeServer() or nil
-	end)
-	local name = ok and type(stats) == "table" and stats.EquippedSprinkler or nil
-	if type(name) == "string" and SPRINKLER_COUNTS[name] then
-		return SPRINKLER_COUNTS[name], name
+function Actions.sprinklerFromName(name)
+	local key = tostring(name or ""):lower():gsub("[^%a]", "")
+	for _, entry in ipairs({ { "supremesaturator", 1, "Supreme Saturator" }, { "diamonddrencher", 4, "Diamond Drenchers" }, { "goldengusher", 3, "Golden Gushers" }, { "silversoaker", 2, "Silver Soakers" }, { "basicsprinkler", 1, "Basic Sprinkler" } }) do
+		if key:find(entry[1], 1, true) then
+			return entry[2], entry[3]
+		end
 	end
+	return nil
+end
+
+function Actions.getSprinklerCount()
+	local ok, name = pcall(function()
+		return require(Services.ReplicatedStorage.ClientStatCache):Get().EquippedSprinkler
+	end)
+	local count, label = Actions.sprinklerFromName(ok and name or nil)
+	if not count then
+		local okR, stats = pcall(function()
+			return Services.ReplicatedStorage.Events.RetrievePlayerStats:InvokeServer()
+		end)
+		count, label = Actions.sprinklerFromName(okR and type(stats) == "table" and stats.EquippedSprinkler or nil)
+	end
+	if count then
+		Runtime.sprinkler = { count, label }
+		return count, label
+	end
+	if Runtime.sprinkler then
+		return Runtime.sprinkler[1], Runtime.sprinkler[2]
+	end
+	Logger.warn("[Sprinkler] could not read your equipped sprinkler, placing 1")
 	return 1, "Sprinkler"
+end
+
+function Actions.sprinklerSpots(count, size, radius)
+	local r = math.min(radius or 14, math.max(4, math.min(size.X, size.Z) * 0.5 - 6))
+	if count <= 1 then
+		return { { 0, 0 } }
+	elseif count == 2 then
+		return { { r, 0 }, { -r, 0 } }
+	elseif count == 3 then
+		return { { 0, r }, { -r * 0.866, -r * 0.5 }, { r * 0.866, -r * 0.5 } }
+	end
+	return { { r, r }, { -r, r }, { -r, -r }, { r, -r } }
+end
+
+local function jumpAndBuild(gen)
+	local _, hum, root = Game.character()
+	if not hum or not root then
+		return false
+	end
+	hum:Move(Vector3.zero)
+	task.wait(0.15)
+	local gravity = workspace.Gravity
+	local velocity = hum.UseJumpPower and hum.JumpPower or math.sqrt(2 * gravity * hum.JumpHeight)
+	local apex = velocity / gravity
+	hum.Jump = true
+	local started = os.clock()
+	while os.clock() - started < math.max(apex - 0.08, 0.1) do
+		if not Mover.isValid(gen) then
+			return false
+		end
+		task.wait()
+	end
+	return Game.fireRemote("PlayerActivesCommand", { Name = "Sprinkler Builder" })
 end
 
 function Actions.placeSprinkler(fieldPart, gen)
@@ -1497,48 +1549,28 @@ function Actions.placeSprinkler(fieldPart, gen)
 	if Runtime.lastSprinklerField == fieldPart.Name and now - Runtime.lastSprinklerAt < 45 then
 		return
 	end
+	Runtime.lastSprinklerField = fieldPart.Name
+	Runtime.lastSprinklerAt = now
 	local count, sprName = Actions.getSprinklerCount()
-	local size = fieldPart.Size
-	local topY = fieldPart.Position.Y + size.Y * 0.5 + 3
-	local center = Vector3.new(fieldPart.Position.X, topY, fieldPart.Position.Z)
-	local spots = {}
-	for i = 0, count - 1 do
-		local ang = (i / math.max(1, count)) * math.pi * 2
-		table.insert(spots, center + Vector3.new(math.cos(ang) * 8, 0, math.sin(ang) * 8))
-	end
+	local topY = fieldPart.Position.Y + fieldPart.Size.Y * 0.5 + 3
 	local placed = 0
-	for _, spot in ipairs(spots) do
+	for _, offset in ipairs(Actions.sprinklerSpots(count, fieldPart.Size)) do
 		if not Mover.isValid(gen) then
 			break
 		end
-		local ch, hum, rootUp = Game.character()
-		if hum and rootUp and rootUp.Position.Y < topY - 1 then
-			pcall(function()
-				hum.Jump = true
-			end)
-			task.wait(0.35)
-			local _, _, rootAfter = Game.character()
-			if rootAfter and rootAfter.Position.Y < topY - 1 then
-				Mover.tweenTo(Vector3.new(rootAfter.Position.X, topY + 4, rootAfter.Position.Z), gen, 40)
-			end
-		end
+		local spot = Vector3.new(fieldPart.Position.X + offset[1], topY, fieldPart.Position.Z + offset[2])
 		Mover.moveTo(spot, gen, true)
 		local _, _, root = Game.character()
-		local xzDist = root and Vector3.new(root.Position.X - spot.X, 0, root.Position.Z - spot.Z).Magnitude or 999
-		if root and Game.inField(root.Position, fieldPart) then
-			local ok = Game.fireRemote("PlayerActivesCommand", { Name = "Sprinkler Builder" })
-			if ok then
-				placed = placed + 1
-				task.wait(0.5)
-			end
+		if root and Game.inField(root.Position, fieldPart) and jumpAndBuild(gen) then
+			placed = placed + 1
+			task.wait(1)
 		end
 	end
 	if placed > 0 then
-		Runtime.lastSprinklerField = fieldPart.Name
-		Runtime.lastSprinklerAt = now
-		Logger.task("[Sprinkler] Placed " .. tostring(placed) .. "x " .. sprName .. " in " .. fieldPart.Name)
+		Logger.task("[Sprinkler] Placed " .. placed .. "/" .. count .. " " .. sprName .. " in " .. fieldPart.Name)
 	end
 end
+
 
 function Actions.claimHive(gen)
 	if Game.ownHive() then
@@ -7610,6 +7642,7 @@ local TopBar = Utils.new("Frame", {
 	ZIndex = 10,
 }, AppShell)
 bindTheme(TopBar, "BackgroundColor3", "pn")
+UI.TopBar = TopBar
 Utils.corner(TopBar, 20)
 local TopSkirt = Utils.new("Frame", {
 	Position = UDim2.new(0, 0, 1, -20),
@@ -7921,6 +7954,7 @@ local NavFrame = Utils.new("ScrollingFrame", {
 	ZIndex = 6,
 }, AppShell)
 bindTheme(NavFrame, "BackgroundColor3", "pn")
+UI.NavFrame = NavFrame
 Utils.pad(NavFrame, 6, 6, 8, 8)
 Utils.new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, NavFrame)
 
@@ -8251,7 +8285,13 @@ local function httpRequest(opts)
 end
 
 -- Fixed dashboard link. Users cannot change it.
-local FIXED_DASHBOARD_URL = "https://vytrix-dashboard-wvse.onrender.com"
+local FIXED_DASHBOARD_URL = "https://mist-v4.onrender.com"
+function UI.cleanKey(value)
+	local raw = tostring(value or ""):gsub("[^%w_]", "")
+	raw = raw:lower()
+	return raw:match("mxst_%x%x%x%x%x%x") or raw
+end
+
 local function dashboardBase()
 	return FIXED_DASHBOARD_URL
 end
@@ -8780,7 +8820,7 @@ end
 
 function UI.remoteTick()
 	if not Config.remoteControl then return false end
-	local key = tostring(Config.dashboardKey or ""):gsub("%s+", "")
+	local key = UI.cleanKey(Config.dashboardKey)
 	if key == "" then return false end
 	local R = UI.remote
 	local snapshot = UI.remoteSnapshot()
@@ -8820,7 +8860,7 @@ function UI.remoteTick()
 end
 
 local function syncDashboard()
-	local key = tostring(Config.dashboardKey or ""):gsub("%s+", "")
+	local key = UI.cleanKey(Config.dashboardKey)
 	if key ~= "" and not key:match("^mxst_%x%x%x%x%x%x$") then
 		return false, "old or invalid key - generate a new mxst_ key on the dashboard and paste it"
 	end
@@ -8955,7 +8995,7 @@ end
 
 local function fetchGraphPng()
 	local base = dashboardBase()
-	local key = tostring(Config.dashboardKey or ""):gsub("%s+", "")
+	local key = UI.cleanKey(Config.dashboardKey)
 	if base == "" or key == "" then
 		return nil, "dashboard not configured"
 	end
@@ -9020,6 +9060,121 @@ local function normalizeWebhookUrl(raw)
 	return "https://discord.com/api/webhooks/" .. id .. "/" .. token
 end
 
+local ReportData = {
+	nectars = { { "comforting", "🌙" }, { "refreshing", "💧" }, { "satisfying", "🌸" }, { "motivating", "💡" }, { "invigorating", "🔥" } },
+	fields = { ["Pine Tree Forest"] = "🌲", ["Bamboo Field"] = "🎋", ["Pumpkin Patch"] = "🎃", ["Sunflower Field"] = "🌻", ["Mushroom Field"] = "🍄", ["Rose Field"] = "🌹", ["Coconut Field"] = "🥥", ["Pepper Patch"] = "🌶️", ["Strawberry Field"] = "🍓", ["Pineapple Patch"] = "🍍", ["Cactus Field"] = "🌵", ["Spider Field"] = "🕷️", ["Clover Field"] = "🍀", ["Blue Flower Field"] = "🔵", ["Dandelion Field"] = "🌼", ["Stump Field"] = "🪵", ["Mountain Top Field"] = "⛰️" },
+	treats = { "treat", "blueberry", "strawberry", "pineapple", "sunflowerseed", "bitterberry", "neonberry", "mooncharm", "gingerbreadbear", "atomictreat", "startreat" },
+	rares = { "extract", "glitter", "glue", "oil", "enzymes", "starjelly", "magicbean", "tropicaldrink", "purplepotion", "supersmoothie", "egg", "royaljelly", "nightbell", "cloudvial", "smoothdice", "loadeddice", "fielddice", "stinger", "spiritpetal" },
+	growth = {},
+}
+
+function ReportData.items()
+	local ok, inv = pcall(function()
+		return require(Services.ReplicatedStorage.ClientStatCache):Get().Eggs
+	end)
+	if not ok or type(inv) ~= "table" then
+		return nil
+	end
+	if not Runtime.itemBase then
+		Runtime.itemBase = {}
+		for k, v in pairs(inv) do
+			Runtime.itemBase[k] = tonumber(v) or 0
+		end
+	end
+	local groups = { {}, {}, {} }
+	for k, v in pairs(inv) do
+		local delta = (tonumber(v) or 0) - (Runtime.itemBase[k] or 0)
+		if delta ~= 0 then
+			local low = tostring(k):lower()
+			local group = 3
+			if table.find(ReportData.treats, low) then
+				group = 1
+			else
+				for _, word in ipairs(ReportData.rares) do
+					if low:find(word, 1, true) then
+						group = 2
+						break
+					end
+				end
+			end
+			local label = tostring(k):gsub("(%l)(%u)", "%1 %2")
+			table.insert(groups[group], label .. ": " .. tostring(math.floor(delta)))
+		end
+	end
+	local out = {}
+	for i, title in ipairs({ "Treats:", "Rares:", "Others:" }) do
+		if #groups[i] > 0 then
+			table.sort(groups[i])
+			out[#out + 1] = title .. "\n" .. table.concat(groups[i], "\n", 1, math.min(#groups[i], 12))
+		end
+	end
+	return #out > 0 and table.concat(out, "\n\n") or "No item changes yet"
+end
+
+function ReportData.timeLeft(key, growth)
+	local seen = ReportData.growth[key]
+	if not seen or growth < seen.g then
+		ReportData.growth[key] = { g = growth, t = os.time() }
+		return nil
+	end
+	local gained, elapsed = growth - seen.g, os.time() - seen.t
+	if gained <= 0 or elapsed < 30 then
+		return nil
+	end
+	return (1 - growth) * elapsed / gained
+end
+
+function ReportData.planters()
+	local ok, owned = pcall(Actions.ownedPlanters)
+	local lines = {}
+	if ok and type(owned) == "table" then
+		for i, p in ipairs(owned) do
+			if i > 3 then
+				break
+			end
+			local okF, field = pcall(Actions.planterField, p.Pos, true)
+			local name = okF and field and field.Name or "?"
+			local growth = math.clamp(tonumber(p.GrowthPercent) or 0, 0, 1)
+			local left = ReportData.timeLeft(name .. tostring(p.Type or i), growth)
+			local status = growth >= 1 and "Ready" or (math.floor(growth * 100) .. "%" .. (left and (" · " .. Utils.fmtTime(left) .. " left") or ""))
+			lines[#lines + 1] = (ReportData.fields[name] or "🌱") .. " 🪴 " .. status
+		end
+	end
+	return #lines > 0 and table.concat(lines, "\n") or "None placed"
+end
+
+function ReportData.fields_(fields)
+	webhookField(fields, "Honey Per Hour:", Utils.fmtHoney(Stats.honeyPerHour or 0), true)
+	webhookField(fields, "Session Honey:", Utils.fmtHoney(Stats.sessionHoney or 0), true)
+	webhookField(fields, "Uptime:", Utils.fmtTime(Stats.uptime()), true)
+	local okN, hours = pcall(Actions.nectarHours)
+	local lines = {}
+	for _, n in ipairs(ReportData.nectars) do
+		local h = okN and type(hours) == "table" and tonumber(hours[n[1]]) or 0
+		if h > 0 then
+			lines[#lines + 1] = n[2] .. " " .. Utils.fmtTime(h * 3600)
+		end
+	end
+	webhookField(fields, "Nectars:", #lines > 0 and table.concat(lines, "\n") or "None active", true)
+	webhookField(fields, "Planters:", ReportData.planters(), true)
+	local pollen, left = 0, nil
+	pcall(function()
+		local balloon = Actions.findOwnHiveBalloon()
+		if balloon then
+			pollen = Actions.readBalloonPollen(balloon) or 0
+		end
+	end)
+	pcall(function() left = Actions.balloonBlessingRemaining() end)
+	webhookField(fields, "Balloon:", "Pollen: " .. Utils.fmtHoney(pollen) .. "\nBlessing: " .. (left and Utils.fmtTime(left) or "none"), true)
+	local items = ReportData.items()
+	webhookField(fields, "Items:", "```\n" .. (items or "Inventory not readable"):sub(1, 990) .. "\n```", false)
+end
+
+task.spawn(function()
+	task.wait(5)
+	pcall(ReportData.items)
+end)
+
 local function sendWebhook(isTest, opts)
 	opts = opts or {}
 	local rawUrl = tostring(Config.webhookUrl or "")
@@ -9038,72 +9193,7 @@ local function sendWebhook(isTest, opts)
 		return false, "webhook disabled"
 	end
 	local fields = {}
-	if isTest then
-		webhookField(fields, "Status", "Webhook connected. mist-v4 sends session reports here.", false)
-		webhookField(fields, "Dashboard", dashboardBase() ~= "" and dashboardBase() or "Not set", false)
-	else
-		local hph, sess = Stats.honeyPerHour or 0, Stats.sessionHoney or 0
-		local cap = Stats.maxCapacity or 0
-		local bag = cap > 0 and math.floor((Stats.currentPollen or 0) / cap * 100 + 0.5) or 0
-		if Config.whShowHoney ~= false then
-			webhookField(fields, "Honey / hour", Utils.fmtHoney(hph), true)
-			webhookField(fields, "Session honey", Utils.fmtHoney(sess), true)
-		end
-		if Config.whShowUptime ~= false then
-			webhookField(fields, "Uptime", Utils.fmtTime(Stats.uptime()), true)
-		end
-		webhookField(fields, "Backpack", Utils.fmtHoney(Stats.currentPollen or 0) .. " / " .. Utils.fmtHoney(cap) .. " (" .. bag .. "%)", true)
-		webhookField(fields, "Activity", "Field: " .. tostring(Stats.currentField or "?") .. "\nTask: " .. tostring(Stats.currentTask or "Idle"), true)
-		if Config.whShowItems ~= false then
-			webhookField(fields, "Tokens", tostring(Stats.tokensCollected or 0), true)
-			webhookField(fields, "Sprouts", tostring(Stats.sproutsDone or 0), true)
-			webhookField(fields, "Planters", tostring(Stats.plantersHarvested or 0), true)
-		end
-		if Config.whShowBalloon ~= false then
-			local okB, balloon = pcall(Actions.findOwnHiveBalloon)
-			if okB and balloon then
-				local pollen, left = 0, 0
-				pcall(function() pollen = Actions.readBalloonPollen(balloon) or 0 end)
-				pcall(function() left = Actions.balloonBlessingRemaining() or 0 end)
-				webhookField(fields, "Hive balloon", Utils.fmtHoney(pollen) .. " pollen" .. (left > 0 and (" · blessing " .. Utils.fmtTime(left)) or ""), false)
-			else
-				webhookField(fields, "Hive balloon", "No active owned hive balloon", false)
-			end
-		end
-		if Config.whShowNectars ~= false then
-			local okN, hours = pcall(Actions.nectarHours)
-			local parts = {}
-			if okN and type(hours) == "table" then
-				for _, nm in ipairs({ "comforting", "invigorating", "motivating", "refreshing", "satisfying" }) do
-					local h = tonumber(hours[nm]) or 0
-					parts[#parts + 1] = nm:sub(1, 1):upper() .. nm:sub(2) .. " " .. string.format("%.1fh", math.clamp(h, 0, 24))
-				end
-			end
-			webhookField(fields, "Nectar remaining", #parts > 0 and table.concat(parts, " · ") or "Nectar data unavailable", false)
-		end
-		if Config.whShowPlanters ~= false then
-			local okP, owned = pcall(Actions.ownedPlanters)
-			local parts = {}
-			if okP and type(owned) == "table" then
-				for i, p in ipairs(owned) do
-					if i > 4 then break end
-					local okF, fld = pcall(Actions.planterField, p.Pos, true)
-					local growth = math.floor(math.clamp((tonumber(p.GrowthPercent) or 0) * 100, 0, 100) + 0.5)
-					parts[#parts + 1] = Actions.planterName(p) .. " · " .. (okF and fld and fld.Name or "Unknown field") .. " · " .. growth .. "%"
-				end
-			end
-			webhookField(fields, "Owned planters", #parts > 0 and table.concat(parts, "\n") or "No active owned planters", false)
-		end
-		if Config.whShowConsole ~= false then
-			local logs = Logger.entries or {}
-			local lines = {}
-			for i = math.max(1, #logs - 3), #logs do
-				local e = logs[i]
-				if e then lines[#lines + 1] = "`" .. tostring(e.text or e.msg or ""):sub(1, 110) .. "`" end
-			end
-			webhookField(fields, "Recent console", #lines > 0 and table.concat(lines, "\n") or "No logs yet", false)
-		end
-	end
+	ReportData.fields_(fields)
 	local wantGraph = (not isTest) and Config.whShowGraphs ~= false and opts.graph == true
 	local png, pngErr = nil, nil
 	if wantGraph then
@@ -9114,9 +9204,7 @@ local function sendWebhook(isTest, opts)
 	end
 	local logoUrl = dashboardBase() .. "/mist-v4_Logo.png"
 	local embed = {
-		author = { name = "mist-v4 · " .. tostring(LocalPlayer.Name), icon_url = logoUrl },
-		thumbnail = { url = logoUrl },
-		title = isTest and "Webhook connected" or ("Session report · " .. tostring(Stats.currentField or "Unknown field")),
+		author = { name = (isTest and "Webhook Test - " or "Session Report - ") .. tostring(LocalPlayer.Name), icon_url = logoUrl },
 		color = 16098596,
 		fields = fields,
 		footer = { text = "mist-v4 · " .. tostring(LocalPlayer.Name) .. (isTest and "" or (" · " .. os.date("%H:%M:%S"))) },
@@ -11147,110 +11235,120 @@ Utils.stroke(themeBtn, Utils.hex(UI.theme.bd), 1, 0.3)
 
 -- Theme popup (matches the dashboard's): five theme cards with a star preview, a checkmark on the
 -- current theme, and a background row.
-local POPUP_THEMES = {}
-for i, th in ipairs(Themes) do
-	if th.name == "Dark" or th.name == "White" or th.name == "Midnight" or th.name == "Sand" or th.name == "Pine" then
-		table.insert(POPUP_THEMES, { index = i, theme = th })
+do
+	local modal = Utils.new("Frame", { Name = "ThemePopup", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(1060, 340), BackgroundColor3 = Color3.fromRGB(14, 14, 15), Visible = false, Active = true, ZIndex = 300 }, ScreenGui)
+	Utils.corner(modal, 18)
+	Utils.stroke(modal, Color3.new(1, 1, 1), 1, 0.88)
+	local fit = Utils.new("UIScale", { Scale = 1 }, modal)
+	local function label(parent, props)
+		props.BackgroundTransparency = 1
+		props.Font = props.Font or Enum.Font.GothamMedium
+		props.ZIndex = props.ZIndex or 302
+		return Utils.new("TextLabel", props, parent)
+	end
+	label(modal, { Position = UDim2.fromOffset(36, 18), Size = UDim2.fromOffset(300, 48), Text = "Theme", TextSize = 34, Font = Enum.Font.GothamBold, TextColor3 = Color3.new(1, 1, 1), TextXAlignment = Enum.TextXAlignment.Left })
+	local close = Utils.new("TextButton", { Position = UDim2.new(1, -66, 0, 24), Size = UDim2.fromOffset(36, 36), BackgroundTransparency = 1, Text = "✕", TextSize = 20, TextColor3 = Color3.fromRGB(150, 150, 155), Font = Enum.Font.GothamBold, ZIndex = 302 }, modal)
+	local cards, chips = {}, {}
+	local function refresh()
+		for _, c in ipairs(cards) do
+			local on = c.index == Config.themeIndex
+			c.stroke.Color = on and Color3.new(1, 1, 1) or Color3.fromRGB(45, 45, 48)
+			c.stroke.Thickness = on and 3 or 1
+			c.check.Visible = on
+		end
+		for _, c in ipairs(chips) do
+			local on = c.key == Config.backgroundKey
+			c.button.BackgroundColor3 = on and Color3.fromRGB(236, 236, 240) or Color3.fromRGB(20, 20, 22)
+			c.button.TextColor3 = on and Color3.fromRGB(14, 14, 18) or Color3.fromRGB(230, 230, 232)
+		end
+	end
+	local n = 0
+	for index, th in ipairs(Themes) do
+		if th.name == "Dark" or th.name == "White" or th.name == "Midnight" or th.name == "Sand" or th.name == "Pine" then
+			local card = Utils.new("TextButton", { Position = UDim2.fromOffset(34 + n * 201, 82), Size = UDim2.fromOffset(183, 178), BackgroundColor3 = Color3.fromRGB(17, 17, 18), Text = "", AutoButtonColor = false, ClipsDescendants = true, ZIndex = 301 }, modal)
+			n = n + 1
+			Utils.corner(card, 16)
+			local stroke = Utils.stroke(card, Color3.fromRGB(45, 45, 48), 1, 0)
+			local preview = Utils.new("Frame", { Size = UDim2.new(1, -4, 0, 122), Position = UDim2.fromOffset(2, 2), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, ZIndex = 302 }, card)
+			Utils.corner(preview, 14)
+			Utils.new("UIGradient", { Rotation = 25, Color = ColorSequence.new(Utils.hex(th.bg0), Utils.hex(th.c4)) }, preview)
+			label(preview, { Position = UDim2.fromOffset(78, 20), Size = UDim2.fromOffset(92, 92), Text = "★", TextSize = 90, TextColor3 = Utils.hex(th.am2), ZIndex = 303 })
+			label(preview, { Position = UDim2.fromOffset(73, 15), Size = UDim2.fromOffset(92, 92), Text = "★", TextSize = 90, TextColor3 = Utils.hex(th.am), ZIndex = 304 })
+			label(card, { Position = UDim2.fromOffset(16, 136), Size = UDim2.fromOffset(120, 30), Text = th.name, TextSize = 18, TextColor3 = Color3.new(1, 1, 1), TextXAlignment = Enum.TextXAlignment.Left })
+			local check = label(card, { Position = UDim2.new(1, -38, 0, 136), Size = UDim2.fromOffset(24, 30), Text = "✓", TextSize = 18, TextColor3 = Color3.new(1, 1, 1), Visible = false })
+			table.insert(cards, { index = index, stroke = stroke, check = check })
+			card.MouseButton1Click:Connect(function()
+				Config.themeIndex = index
+				Config.customAccent = ""
+				applyThemeAll()
+				refreshAllLogos()
+				refreshSliderStyles()
+				BrandLabel.Text = "mist-v4"
+				thNameLbl.Text = th.name .. " theme"
+				refresh()
+				saveConfig()
+			end)
+		end
+	end
+	label(modal, { Position = UDim2.fromOffset(36, 282), Size = UDim2.fromOffset(100, 34), Text = "Background", TextSize = 14, TextColor3 = Color3.fromRGB(140, 140, 146), TextXAlignment = Enum.TextXAlignment.Left })
+	local x = 140
+	for _, mode in ipairs(BackgroundModes) do
+		local width = math.max(64, #mode.label * 8 + 30)
+		local chip = Utils.new("TextButton", { Position = UDim2.fromOffset(x, 282), Size = UDim2.fromOffset(width, 34), Text = mode.label, TextSize = 13, Font = Enum.Font.GothamMedium, AutoButtonColor = false, ZIndex = 302 }, modal)
+		Utils.corner(chip, 17)
+		Utils.stroke(chip, Color3.new(1, 1, 1), 1, 0.9)
+		x = x + width + 8
+		table.insert(chips, { key = mode.key, button = chip })
+		chip.MouseButton1Click:Connect(function()
+			Config.backgroundKey = mode.key
+			rebuildBackground()
+			refresh()
+			saveConfig()
+		end)
+	end
+	local function toggle()
+		local camera = workspace.CurrentCamera
+		local view = camera and camera.ViewportSize or Vector2.new(1280, 720)
+		fit.Scale = math.min(1, (view.X - 24) / 1060, (view.Y - 24) / 340)
+		refresh()
+		modal.Visible = not modal.Visible
+	end
+	close.MouseButton1Click:Connect(function() modal.Visible = false end)
+	themeBtn.MouseButton1Click:Connect(toggle)
+
+	local function topButton(position, size, text)
+		local b = Utils.new("TextButton", { AnchorPoint = Vector2.new(0, 0.5), Position = position, Size = size, BackgroundTransparency = 1, Text = text, TextSize = 13, Font = Enum.Font.GothamMedium, AutoButtonColor = false, ZIndex = 14 }, UI.TopBar)
+		bindTheme(b, "TextColor3", "tx")
+		return b
+	end
+	local pageButton = topButton(UDim2.new(0, 160, 0.5, 0), UDim2.fromOffset(150, 30), "|   Home  ⌄")
+	local themeTop = topButton(UDim2.new(1, -396, 0.5, 0), UDim2.fromOffset(80, 30), "◐ Theme")
+	themeTop.MouseButton1Click:Connect(toggle)
+
+	NavLine.Visible = false
+	UI.NavFrame.Visible = false
+	UI.NavFrame.Position = UDim2.fromOffset(150, 48)
+	UI.NavFrame.Size = UDim2.fromOffset(200, 420)
+	UI.NavFrame.BackgroundTransparency = 0.02
+	UI.NavFrame.ZIndex = 40
+	Utils.corner(UI.NavFrame, 14)
+	Utils.stroke(UI.NavFrame, Color3.new(1, 1, 1), 1, 0.88)
+	PagesFrame.Position = UDim2.fromOffset(0, 46)
+	PagesFrame.Size = UDim2.new(1, 0, 1, -104)
+	pageButton.MouseButton1Click:Connect(function()
+		UI.NavFrame.Visible = not UI.NavFrame.Visible
+	end)
+	for _, item in ipairs(UI.NavFrame:GetChildren()) do
+		if item:IsA("TextButton") then
+			item.MouseButton1Click:Connect(function()
+				UI.NavFrame.Visible = false
+				task.defer(function()
+					pageButton.Text = "|   " .. tostring(PageNames[UI.activePage] or "Menu") .. "  ⌄"
+				end)
+			end)
+		end
 	end
 end
-local ThemePopup = Utils.new("Frame", {
-	Name = "ThemePopup",
-	AnchorPoint = Vector2.new(0.5, 0.5),
-	Position = UDim2.fromScale(0.5, 0.5),
-	Size = UDim2.fromOffset(560, 330),
-	BackgroundColor3 = Utils.hex(UI.theme.bg0),
-	Visible = false,
-	ZIndex = 300,
-}, ScreenGui)
-Utils.corner(ThemePopup, 14)
-Utils.stroke(ThemePopup, Color3.new(1, 1, 1), 1, 0.85)
-local popupTitle = Utils.new("TextLabel", {
-	Position = UDim2.fromOffset(20, 14), Size = UDim2.fromOffset(300, 34), BackgroundTransparency = 1,
-	Text = "Theme", TextColor3 = Utils.hex(UI.theme.tx), Font = Enum.Font.GothamBold, TextSize = 26,
-	TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 301,
-}, ThemePopup)
-local popupClose = Utils.new("TextButton", {
-	AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -14, 0, 16), Size = UDim2.fromOffset(28, 28),
-	BackgroundTransparency = 1, Text = "x", TextColor3 = Utils.hex(UI.theme.mu), Font = Enum.Font.GothamBold,
-	TextSize = 18, ZIndex = 301,
-}, ThemePopup)
-
-local popupCards = {}
-local function refreshPopupSelection()
-	for _, c in ipairs(popupCards) do
-		local selected = (c.index == Config.themeIndex)
-		c.stroke.Color = selected and Color3.new(1, 1, 1) or Utils.hex(UI.theme.bd)
-		c.stroke.Transparency = selected and 0 or 0.4
-		c.check.Visible = selected
-	end
-end
-for n, entry in ipairs(POPUP_THEMES) do
-	local th = entry.theme
-	local card = Utils.new("TextButton", {
-		Position = UDim2.fromOffset(20 + (n - 1) * 106, 64), Size = UDim2.fromOffset(96, 120),
-		BackgroundColor3 = Utils.hex(th.c1), Text = "", AutoButtonColor = false, ZIndex = 301,
-	}, ThemePopup)
-	Utils.corner(card, 12)
-	local cstroke = Utils.stroke(card, Utils.hex(th.bd), 2, 0.4)
-	local preview = Utils.new("Frame", {
-		Size = UDim2.new(1, 0, 0, 72), BackgroundColor3 = Utils.hex(th.bg0), BorderSizePixel = 0, ZIndex = 302,
-	}, card)
-	Utils.corner(preview, 12)
-	local star = Utils.new("TextLabel", {
-		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(60, 60),
-		BackgroundTransparency = 1, Text = "★", TextColor3 = Utils.hex(th.am), Font = Enum.Font.GothamBold,
-		TextSize = 46, ZIndex = 303,
-	}, preview)
-	local nameLbl = Utils.new("TextLabel", {
-		Position = UDim2.fromOffset(10, 80), Size = UDim2.new(1, -36, 0, 22), BackgroundTransparency = 1,
-		Text = th.name, TextColor3 = Utils.hex(th.tx), Font = Enum.Font.GothamMedium, TextSize = 13,
-		TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 302,
-	}, card)
-	local check = Utils.new("TextLabel", {
-		AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -8, 0, 80), Size = UDim2.fromOffset(16, 22),
-		BackgroundTransparency = 1, Text = "✓", TextColor3 = Utils.hex(th.tx), Font = Enum.Font.GothamBold,
-		TextSize = 14, Visible = false, ZIndex = 302,
-	}, card)
-	card.MouseButton1Click:Connect(function()
-		Config.themeIndex = entry.index
-		Config.customAccent = ""
-		applyThemeAll()
-		refreshAllLogos()
-		refreshSliderStyles()
-		BrandLabel.Text = "mist-v4"
-		thNameLbl.Text = th.name .. " theme"
-		refreshPopupSelection()
-		saveConfig()
-	end)
-	table.insert(popupCards, { index = entry.index, stroke = cstroke, check = check })
-end
-
-local bgRowLbl = Utils.new("TextLabel", {
-	Position = UDim2.fromOffset(20, 262), Size = UDim2.fromOffset(80, 26), BackgroundTransparency = 1,
-	Text = "Background", TextColor3 = Utils.hex(UI.theme.mu), Font = Enum.Font.GothamMedium, TextSize = 12,
-	TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 301,
-}, ThemePopup)
-local bgChipX = 104
-for _, b in ipairs(BackgroundModes) do
-	local chip = Utils.new("TextButton", {
-		Position = UDim2.fromOffset(bgChipX, 262), Size = UDim2.fromOffset(math.max(60, #b.label * 7 + 18), 26),
-		BackgroundColor3 = Utils.hex(UI.theme.c2), Text = b.label, TextColor3 = Utils.hex(UI.theme.tx),
-		Font = Enum.Font.GothamMedium, TextSize = 11, AutoButtonColor = false, ZIndex = 301,
-	}, ThemePopup)
-	Utils.corner(chip, 13)
-	bgChipX = bgChipX + chip.Size.X.Offset + 6
-	chip.MouseButton1Click:Connect(function()
-		Config.backgroundKey = b.key
-		rebuildBackground()
-		saveConfig()
-	end)
-end
-
-popupClose.MouseButton1Click:Connect(function() ThemePopup.Visible = false end)
-themeBtn.MouseButton1Click:Connect(function()
-	refreshPopupSelection()
-	ThemePopup.Visible = not ThemePopup.Visible
-end)
 
 local bgLabels = {}
 local bgByLabel = {}
