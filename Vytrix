@@ -1,16 +1,34 @@
--- mist-v4 webhook identity: display name and avatar (mist-v4 logo on the dashboard server)
-local MIST_AVATAR_URL = "https://mist-v4.onrender.com/mist-v4_Logo.png"
--- Mist + Atlas integrated build (Stage 5)
--- Mist UI/dashboard retained; Atlas is the only farming scheduler.
+local NiroTrack = { threads = {}, conns = {} }
+function NiroTrack.spawn(f, ...)
+	local th = task.spawn(f, ...)
+	NiroTrack.threads[#NiroTrack.threads + 1] = th
+	return th
+end
+function NiroTrack.delay(t, f, ...)
+	local th = task.delay(t, f, ...)
+	NiroTrack.threads[#NiroTrack.threads + 1] = th
+	return th
+end
+function NiroTrack.conn(c)
+	NiroTrack.conns[#NiroTrack.conns + 1] = c
+	return c
+end
+function NiroTrack.stop()
+	for _, th in ipairs(NiroTrack.threads) do pcall(task.cancel, th) end
+	for _, c in ipairs(NiroTrack.conns) do pcall(function() c:Disconnect() end) end
+	table.clear(NiroTrack.threads)
+	table.clear(NiroTrack.conns)
+end
+local NIRO_AVATAR_URL = "https://mist-v4.onrender.com/mist-v4_Logo.png"
 local PlaceId = 1537690962
 if game.PlaceId ~= 0 and game.PlaceId ~= PlaceId then
-	warn("[mist-v4] Expected Bee Swarm Simulator (1537690962), got PlaceId " .. tostring(game.PlaceId))
+	warn("[niro-x] Expected Bee Swarm Simulator (1537690962), got PlaceId " .. tostring(game.PlaceId))
 end
 
 local env = (getgenv and getgenv()) or _G
 local StatusWidget, FPSWidget
-if env["__mist-v4"] and type(env["__mist-v4"].shutdown) == "function" then
-	pcall(env["__mist-v4"].shutdown)
+if env["__niro-x"] and type(env["__niro-x"].shutdown) == "function" then
+	pcall(env["__niro-x"].shutdown)
 	task.wait(0.1)
 end
 
@@ -34,6 +52,23 @@ local Services = {
 	Lighting = game:GetService("Lighting"),
 	VirtualUser = game:GetService("VirtualUser"),
 }
+
+local TrackedTweens = {}
+do
+	local RealTweenService = Services.TweenService
+	Services.TweenService = setmetatable({}, {
+		__index = function(_, key)
+			if key == "Create" then
+				return function(_, inst, info, goal)
+					local tween = RealTweenService:Create(inst, info, goal)
+					table.insert(TrackedTweens, tween)
+					return tween
+				end
+			end
+			return RealTweenService[key]
+		end,
+	})
+end
 
 local LocalPlayer = Services.Players.LocalPlayer
 while not LocalPlayer do
@@ -62,7 +97,7 @@ Compat.getGuiParent = function()
 	end
 	return LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 5)
 end
-Compat.FOLDER = "mist-v4"
+Compat.FOLDER = "niro-x"
 if Compat.canFile then
 	local okF, exists = pcall(isfolder, Compat.FOLDER)
 	if okF and not exists then
@@ -247,7 +282,7 @@ local Themes = {
 	{ name = "Pine", am = "#6dffb0", am2 = "#10b981", vi = "#22d3ee", bg0 = "#0a1f17", c1 = "#12301f", c2 = "#17392a", c3 = "#1d4433", c4 = "#22503c", bd = "#2b6248", pn = "#0c2016", pna = 0.25, ln = "#2b6248", lna = 0.7, tx = "#eafff4", mu = "#8fc7a8", rd = "#ff7a7a", gn = "#6dffb0" },
 }
 
-local LogoNames = { "mist-v4 Star" }
+local LogoNames = { "niro-x Star" }
 
 local SliderStyleNames = {
 	"Normal Pill", "Slanted", "Smooth Edged", "Square Edged", "Slanted Stripes",
@@ -262,13 +297,6 @@ local BackgroundModes = {
 	{ label = "Grid", key = "grid" },
 	{ label = "Stars", key = "stars" },
 	{ label = "None", key = "none" },
-}
-
-local BlenderRecipes = {
-	"Red Extract", "Blue Extract", "Enzymes", "Oil", "Glue",
-	"Tropical Drink", "Gumdrops", "Moon Charm", "Glitter",
-	"Star Jelly", "Purple Potion", "Soft Wax", "Hard Wax",
-	"Swirled Wax", "Caustic Wax", "Super Smoothie", "Turpentine",
 }
 
 local FieldsList = {
@@ -558,18 +586,11 @@ local DefaultConfig = {
 	windRequireBooster = false,
 	hatchEventBees = false,
 	selectedHiveSlots = {},
-	autoBlender = true,
-	blenderSpend = false,
-	blenderRecipe = "Turpentine",
-	blenderCount = 4,
 	autoClaimHive = true,
 	hiveSlot = "Any",
 	autoHatchEggs = false,
 	eggType = "Gold",
 	eggsPerRun = 10,
-	autoRBC = false,
-	rbcMode = "Safe",
-	rbcMaxRuntime = 20,
 	verboseLogging = false,
 	drawPathOverlay = false,
 	antiAFK = true,
@@ -640,7 +661,7 @@ end
 function ConfigSaver.flush()
 	ConfigSaver.dirty = false
 	if not Compat.canFile then return end
-	if ConfigSaver.snapshotAtlas then pcall(ConfigSaver.snapshotAtlas) end
+	if ConfigSaver.snapshotNiroX then pcall(ConfigSaver.snapshotNiroX) end
 	local ok, err = pcall(function()
 		local encoded = Services.HttpService:JSONEncode(Config)
 		writefile(Compat.CFG_FILE, encoded)
@@ -648,7 +669,7 @@ function ConfigSaver.flush()
 	end)
 	if not ok and not ConfigSaver.warned then
 		ConfigSaver.warned = true
-		warn("[mist-v4] config save failed: " .. tostring(err))
+		warn("[niro-x] config save failed: " .. tostring(err))
 	end
 	Profiles[ActiveProfile] = profileCopy(Config)
 	saveProfiles()
@@ -657,7 +678,7 @@ function ConfigSaver.queue()
 	ConfigSaver.dirty = true
 	if ConfigSaver.queued then return end
 	ConfigSaver.queued = true
-	task.delay(0.25, function()
+	NiroTrack.delay(0.25, function()
 		ConfigSaver.queued = false
 		if ConfigSaver.dirty then pcall(ConfigSaver.flush) end
 	end)
@@ -815,6 +836,14 @@ function Stats.resetSession()
 	Stats.lastHoney = h
 	Stats.sessionHoney = 0
 	Stats.honeyPerHour = 0
+	Stats.invStart = nil
+	local okInv, invNow = pcall(Actions.itemCounts)
+	if okInv and type(invNow) == "table" then
+		Stats.invStart = {}
+		for name, count in pairs(invNow) do
+			Stats.invStart[name] = tonumber(count) or 0
+		end
+	end
 end
 
 function Stats.resetFPS()
@@ -1081,7 +1110,7 @@ function Mover.updatePathVisual(fromPos, toPos)
 	end
 	if not Runtime.pathPart then
 		Runtime.pathPart = Utils.new("Part", {
-			Name = "mist-v4_PathLine",
+			Name = "niro-x_PathLine",
 			Anchored = true,
 			CanCollide = false,
 			Material = Enum.Material.Neon,
@@ -1174,7 +1203,7 @@ function Mover.tweenTo(targetPos, gen, speed, interruptFn)
 	end
 	Runtime.moveCollision = colMap
 	Runtime.flightHumanoid = hum
-	Runtime.noclipConn = Services.RunService.Stepped:Connect(function()
+	Runtime.noclipConn = NiroTrack.conn(Services.RunService.Stepped:Connect(function()
 		if not Mover.isValid(gen) or Runtime.moveSerial ~= serial or not char.Parent then
 			if Runtime.noclipConn then
 				pcall(function() Runtime.noclipConn:Disconnect() end)
@@ -1187,14 +1216,14 @@ function Mover.tweenTo(targetPos, gen, speed, interruptFn)
 				part.CanCollide = false
 			end
 		end
-	end)
+	end))
 	pcall(function()
 		root.AssemblyLinearVelocity = Vector3.zero
 		root.AssemblyAngularVelocity = Vector3.zero
 		hum:ChangeState(Enum.HumanoidStateType.Physics)
 	end)
 	local attachment = Instance.new("Attachment")
-	attachment.Name = "mist-v4Movement"
+	attachment.Name = "niro-xMovement"
 	attachment.Parent = root
 	local align = Instance.new("AlignPosition")
 	align.Mode = Enum.PositionAlignmentMode.OneAttachment
@@ -1248,7 +1277,6 @@ function Mover.tweenTo(targetPos, gen, speed, interruptFn)
 	end
 	return arrived
 end
-
 
 local PathfindingService = game:GetService("PathfindingService")
 
@@ -1403,7 +1431,7 @@ function Mover.moveTo(targetPos, gen, useTween, interruptFn)
 		end
 	end)
 	local serial = Runtime.moveSerial or 0
-	if useTween or dist > 60 then
+	if useTween or (dist > 60 and Config.movementMode ~= "Walk") then
 		return Mover.tweenTo(targetPos, gen, nil, interruptFn)
 	end
 	Mover.updatePathVisual(root.Position, targetPos)
@@ -1613,9 +1641,6 @@ function Actions.placeSprinkler(fieldPart, gen)
 	end
 end
 
-
-
-
 function Actions.lootSkipped(icon)
 	return icon == "1472135114" or icon == "2028574353"
 end
@@ -1644,7 +1669,7 @@ function Actions.LootItems()
 end
 
 local function tokenHiddenByPerf()
-	if (Config.atlasAntilag and (Config.atlasAntilag.tokens or Config.atlasAntilag.particles)) then
+	if (Config.niroXAntilag and (Config.niroXAntilag.tokens or Config.niroXAntilag.particles)) then
 		return true
 	end
 	if type(Config.perfOptions) == "table" and (Config.perfOptions.hidetokens or Config.perfOptions.hideeffects) then
@@ -1784,7 +1809,7 @@ function Actions.tokenKind(tok)
 	return kind
 end
 
-task.spawn(function()
+NiroTrack.spawn(function()
 	local cols = workspace:WaitForChild("Collectibles", 60)
 	if cols then
 		cols.ChildAdded:Connect(function(tok)
@@ -1874,7 +1899,6 @@ function Actions.findBestToken(options)
 	end
 	return best, bestScore
 end
-
 
 local function isTokenLink(tok)
 	for _, ch in ipairs(tok:GetChildren()) do
@@ -2150,8 +2174,6 @@ function Actions.getEquippedMask()
 	return nil
 end
 
-
-
 function Actions.particlePart(obj)
 	if not obj then
 		return nil
@@ -2262,8 +2284,6 @@ function Actions.facePosition(pos)
 		end)
 	end
 end
-
-
 
 function Actions.farmParticleTarget(fieldPart, gen)
 	local obj, part, kind = Actions.findParticleTarget(fieldPart)
@@ -3294,7 +3314,6 @@ function Actions.nextFieldFarmPosition(fp, gen)
 	return nil
 end
 
-
 function Actions.isTrashToken(tok)
 	if not tok then
 		return false
@@ -3397,7 +3416,6 @@ end
 function Actions.dodgeRadius()
 	return math.clamp(tonumber(Config.dodgeMobRadius) or 18, 10, 40)
 end
-
 
 function Actions.hazards(radius, ignoredMonster)
 	local hazards = {}
@@ -3569,9 +3587,6 @@ function Actions.dodgeMobs(gen, field)
 	end
 	return Actions.escapeFieldMobs(field, gen, character, hazards)
 end
-
-
-
 
 Actions.SproutLoot = {
 	["Gold Egg"] = { "1471849394" },
@@ -3850,7 +3865,6 @@ function Actions.lootSkipped(icon)
 	return icon == "1472135114" or icon == "2028574353"
 end
 
-
 function Actions.bossPathClear(from, to, center, radius)
 	local dx, dz = to.X - from.X, to.Z - from.Z
 	local length = dx * dx + dz * dz
@@ -3983,7 +3997,6 @@ function Actions.findSprout()
 	return best, bestType
 end
 
-
 function Actions.walkToPosition(position, gen, stopDistance, timeout)
 	local character, humanoid, root = Game.character()
 	if not character or not humanoid or not root then
@@ -4011,7 +4024,6 @@ function Actions.walkToPosition(position, gen, stopDistance, timeout)
 	humanoid:Move(Vector3.zero, false)
 	return Mover.isValid(gen) and (root.Position - position).Magnitude <= stopDistance + 3
 end
-
 
 function Actions.scanSproutLoot(field)
 	local candidates = {}
@@ -4076,7 +4088,6 @@ function Actions.finishSproutLoot(gen)
 	end
 	return true
 end
-
 
 Actions.PlanterChoices = { preset = { "Blue", "Red", "White", "Custom" } }
 Actions.PlanterPresets = {
@@ -4736,10 +4747,6 @@ function Actions.plantPlanters(generation, interrupt)
 	return Mover.isValid(generation)
 end
 
-
-
--- Legacy Mist Tasks/Coordinator removed: Atlas is the sole automation scheduler.
-
 local function setupAntiAFK()
 	local conn = LocalPlayer.Idled:Connect(function()
 		if Config.antiAFK and Runtime.alive then
@@ -4754,8 +4761,7 @@ local function setupAntiAFK()
 end
 setupAntiAFK()
 
-
-local Atlas = (function()
+local NiroX = (function()
 local function getService(n) return cloneref and cloneref(game:GetService(n)) or game:GetService(n) end
 local RunService, ReplicatedStorage, TweenService = getService("RunService"), getService("ReplicatedStorage"), getService("TweenService")
 local Lighting, HttpService, VirtualInputManager = getService("Lighting"), getService("HttpService"), getService("VirtualInputManager")
@@ -4763,13 +4769,13 @@ local TeleportService = getService("TeleportService")
 local localPlayer = getService("Players").LocalPlayer
 local ScreenGui = localPlayer:FindFirstChild("PlayerGui") and localPlayer.PlayerGui:FindFirstChild("ScreenGui")
 local function auto() return setmetatable({}, { __index = function(t, k) local v = auto() rawset(t, k, v) return v end }) end
-Config.atlasAntilag = type(Config.atlasAntilag) == "table" and Config.atlasAntilag or {}
+Config.niroXAntilag = type(Config.niroXAntilag) == "table" and Config.niroXAntilag or {}
 local old = type(Config.perf) == "table" and Config.perf or {}
 local migrate = { tokens = "hidetokens", particles = "hideeffects", bees = "hidebees", flowers = "hidescenery", balloons = "hideballoons", textures = "destroytextures", decorations = "destroydecor", norender = "hide3d", players = "hideactors", bssui = "hidegameui", main = "antialag" }
 for _, k in ipairs({ "tokens", "particles", "precise", "dupedtokens", "stations", "bees", "flowers", "balloons", "textures", "decorations", "norender", "players", "bssui", "main" }) do
-	if Config.atlasAntilag[k] == nil then Config.atlasAntilag[k] = migrate[k] ~= nil and old[migrate[k]] == true end
+	if Config.niroXAntilag[k] == nil then Config.niroXAntilag[k] = migrate[k] ~= nil and old[migrate[k]] == true end
 end
-local cfg = { antilag = Config.atlasAntilag, detected = {}, webhook = { enabled = false, url = "", dashboard = false, key = "", console = false } }
+local cfg = { antilag = Config.niroXAntilag, detected = {}, webhook = { enabled = false, url = "", dashboard = false, key = "", console = false } }
 setmetatable(cfg, { __index = function(t, k) local v = auto() rawset(t, k, v) return v end })
 local state = setmetatable({ rares = {} }, { __index = function() return nil end })
 local tokenFilter, tracked
@@ -4889,7 +4895,7 @@ tokenFilter = {
 						threadCount += 1
 						tracked.cogsaws[sawEntry] = true
 
-						threads.list[threadCount] = task.delay(effectData.EndTime - workspace.ServerTime.Value, function()
+						threads.list[threadCount] = NiroTrack.delay(effectData.EndTime - workspace.ServerTime.Value, function()
 							if tracked then
 								tracked.cogsaws[sawEntry] = nil
 							end
@@ -4908,7 +4914,7 @@ tokenFilter = {
 							threadCount += 1
 							tracked.bubbles[effectData.ID] = bubbleEntry
 
-							threads.list[threadCount] = task.delay(effectData.Dur, function()
+							threads.list[threadCount] = NiroTrack.delay(effectData.Dur, function()
 								if tracked then
 									tracked.bubbles[effectData.ID] = nil
 								end
@@ -4921,7 +4927,7 @@ tokenFilter = {
 								threadCount += 1
 								tracked.showers[showerEntry] = true
 
-								threads.list[threadCount] = task.delay(2, function()
+								threads.list[threadCount] = NiroTrack.delay(2, function()
 									if tracked then
 										tracked.showers[showerEntry] = nil
 									end
@@ -4941,7 +4947,7 @@ tokenFilter = {
 									tracked.flames[effectData.P] = flameData
 									threadCount += 1
 
-									threads.list[threadCount] = task.delay(flameData.T, function()
+									threads.list[threadCount] = NiroTrack.delay(flameData.T, function()
 										if not (not tracked or flameData.Dark) then
 											tracked.flames[effectData.P] = nil
 										end
@@ -4963,7 +4969,7 @@ tokenFilter = {
 									flameEntry.Dark = effectData.D
 									flameEntry.T = math.min(effectData.T, 6)
 
-									threads.list[threadCount] = task.delay(flameEntry.T, function()
+									threads.list[threadCount] = NiroTrack.delay(flameEntry.T, function()
 										if tracked then
 											tracked.flames[effectData.P] = nil
 										end
@@ -4974,7 +4980,7 @@ tokenFilter = {
 								threadCount += 1
 								tracked.meteors[meteorEntry] = true
 
-								threads.list[threadCount] = task.delay(effectData.FallDuration, function()
+								threads.list[threadCount] = NiroTrack.delay(effectData.FallDuration, function()
 									if tracked then
 										tracked.meteors[meteorEntry] = nil
 									end
@@ -4990,7 +4996,7 @@ tokenFilter = {
 								threadCount += 1
 								tracked.petals[petalEntry] = true
 
-								threads.list[threadCount] = task.delay(effectData.Duration, function()
+								threads.list[threadCount] = NiroTrack.delay(effectData.Duration, function()
 									if tracked then
 										tracked.petals[petalEntry] = nil
 									end
@@ -5006,7 +5012,7 @@ tokenFilter = {
 							threadCount += 1
 							tracked.crabcoconuts[trackedEntry] = os.time()
 
-							threads.list[threadCount] = task.delay(2.6, function()
+							threads.list[threadCount] = NiroTrack.delay(2.6, function()
 								if tracked then
 									tracked.crabcoconuts[trackedEntry] = nil
 								end
@@ -5017,7 +5023,7 @@ tokenFilter = {
 								threadCount += 1
 								tracked.coconuts[coconutEntry] = true
 
-								threads.list[threadCount] = task.delay(effectData.Dur, function()
+								threads.list[threadCount] = NiroTrack.delay(effectData.Dur, function()
 									if tracked then
 										tracked.coconuts[coconutEntry] = nil
 									end
@@ -5028,7 +5034,7 @@ tokenFilter = {
 							threadCount += 1
 							tracked.combococonuts[comboCoconutEntry] = true
 
-							threads.list[threadCount] = task.delay(effectData.Dur, function()
+							threads.list[threadCount] = NiroTrack.delay(effectData.Dur, function()
 								if tracked then
 									tracked.combococonuts[comboCoconutEntry] = nil
 								end
@@ -5051,7 +5057,7 @@ tokenFilter = {
 				tracked.precisegroup[effectData.ID] = effectData.FEID
 				threadCount += 1
 
-				threads.list[threadCount] = task.delay(2.5, function()
+				threads.list[threadCount] = NiroTrack.delay(2.5, function()
 					if tracked then
 						tracked.precise2[effectData.ID] = nil
 						tracked.precisegroup[effectData.ID] = nil
@@ -5101,7 +5107,7 @@ tokenFilter = {
 					threadCount += 1
 					tracked.tokens[tokenEntry] = true
 
-					threads.list[threadCount] = task.delay(tokenData.Dur, function()
+					threads.list[threadCount] = NiroTrack.delay(tokenData.Dur, function()
 						if tracked then
 							tracked.tokens[tokenEntry] = nil
 						end
@@ -5111,7 +5117,7 @@ tokenFilter = {
 					threadCount += 1
 					tracked.tokenlink[tokenEntry] = true
 
-					threads.list[threadCount] = task.delay(tokenData.Dur, function()
+					threads.list[threadCount] = NiroTrack.delay(tokenData.Dur, function()
 						if tracked then
 							tracked.tokenlink[tokenEntry] = nil
 						end
@@ -5138,7 +5144,7 @@ tokenFilter = {
 			tracked[listName][tokenData.ID] = tokenEntry
 			threadCount += 1
 
-			threads.list[threadCount] = task.delay(tokenData.EndTime - workspace.ServerTime.Value, function()
+			threads.list[threadCount] = NiroTrack.delay(tokenData.EndTime - workspace.ServerTime.Value, function()
 				if tracked then
 					tracked[listName][tokenData.ID] = nil
 				end
@@ -6537,10 +6543,10 @@ end
 local api = { switches = order }
 local legacy = { hidetokens = "tokens", hideeffects = "particles", hidebees = "bees", hidescenery = "flowers", hideballoons = "balloons", destroytextures = "textures", destroydecor = "decorations", hide3d = "norender", hideactors = "players", hidegameui = "bssui", antialag = "main" }
 api.legacy = legacy
-function api.get(key) return Config.atlasAntilag[key] == true end
+function api.get(key) return Config.niroXAntilag[key] == true end
 function api.set(key, v)
 	key = legacy[key] or key
-	Config.atlasAntilag[key] = v == true
+	Config.niroXAntilag[key] = v == true
 	Config.perf = type(Config.perf) == "table" and Config.perf or {}
 	for oldName, newName in pairs(legacy) do
 		if newName == key then Config.perf[oldName] = v == true end
@@ -6558,7 +6564,7 @@ function api.start()
 	local ok, err = pcall(startTracking)
 	if not ok then Logger.warn("[Detect] " .. tostring(err)) end
 	for _, s in ipairs(order) do
-		if Config.atlasAntilag[s.key] then api.set(s.key, true) end
+		if Config.niroXAntilag[s.key] then api.set(s.key, true) end
 	end
 end
 function api.stop()
@@ -6569,11 +6575,10 @@ end
 return api
 end)()
 
-task.spawn(function()
+NiroTrack.spawn(function()
 	task.wait(2.5)
-	if Runtime.alive then Atlas.start() end
+	if Runtime.alive then NiroX.start() end
 end)
-
 
 Game.tokenIcons = {}
 function Game.scanTokenIcons()
@@ -6596,7 +6601,7 @@ function Game.scanTokenIcons()
 	end
 end
 local guiParent = Compat.getGuiParent()
-local existing = guiParent and guiParent:FindFirstChild("mist-v4_Hub")
+local existing = guiParent and guiParent:FindFirstChild("niro-x_Hub")
 if existing then
 	pcall(function()
 		existing:Destroy()
@@ -6604,7 +6609,7 @@ if existing then
 end
 
 local ScreenGui = Utils.new("ScreenGui", {
-	Name = "mist-v4_Hub",
+	Name = "niro-x_Hub",
 	ResetOnSpawn = false,
 	IgnoreGuiInset = true,
 	DisplayOrder = 999999,
@@ -6752,7 +6757,7 @@ local function pruneArray(arr, key)
 	end
 end
 
-local MIST_V4_LOGO_ASSET = "rbxassetid://108256866106837"
+local NIRO_V4_LOGO_ASSET = "rbxassetid://108256866106837"
 
 UI.logoSheet = { asset = nil, images = setmetatable({}, { __mode = "k" }) }
 do
@@ -6781,8 +6786,8 @@ do
 	end
 	pcall(function()
 		local getAsset = getcustomasset or getsynasset
-		writefile("mist-v4_logo.png", decode(data))
-		UI.logoSheet.asset = getAsset("mist-v4_logo.png")
+		writefile("niro-x_logo.png", decode(data))
+		UI.logoSheet.asset = getAsset("niro-x_logo.png")
 	end)
 end
 
@@ -6792,7 +6797,7 @@ local function renderLogo(holder, size, logoIdx, animated)
 	holder.BackgroundTransparency = 1
 	if UI.logoSheet.asset then
 		local logo = Utils.new("ImageLabel", {
-			Name = "MistV4Logo",
+			Name = "NIRO-XV4Logo",
 			Size = UDim2.fromScale(1, 1),
 			BackgroundTransparency = 1,
 			Image = UI.logoSheet.asset,
@@ -6887,7 +6892,7 @@ local MainWindow = Utils.new("Frame", {
 }, RootFrame)
 MainWindow.BackgroundColor3 = Color3.new(1, 1, 1)
 UI.mwAnimGrad = Utils.new("UIGradient", {
-	Name = "mist-v4_BgAnim",
+	Name = "niro-x_BgAnim",
 	Rotation = 35,
 	Offset = Vector2.new(-0.6, 0),
 	Color = ColorSequence.new({
@@ -7137,7 +7142,7 @@ function showToast(msg)
 	ToastFrame.BackgroundTransparency = 0.08
 	ToastLabel.TextTransparency = 0
 	Services.TweenService:Create(ToastFrame, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Position = UDim2.new(0.5, 0, 1, -64) }):Play()
-	task.delay(2, function()
+	NiroTrack.delay(2, function()
 		if toastSeq == mySeq and ToastFrame.Parent then
 			ToastFrame.Visible = false
 		end
@@ -7188,7 +7193,7 @@ BrandLabel = Utils.new("TextLabel", {
 	TextSize = 16,
 	TextXAlignment = Enum.TextXAlignment.Left,
 	RichText = true,
-	Text = "mist-v4",
+	Text = "niro-x",
 	ZIndex = 12,
 }, TopBar)
 bindTheme(BrandLabel, "TextColor3", "tx")
@@ -7243,6 +7248,7 @@ RestorePill = Utils.new("TextButton", {
 	ZIndex = 100,
 }, ScreenGui)
 bindTheme(RestorePill, "BackgroundColor3", "pn")
+RestorePill.BackgroundTransparency = 0.7
 Utils.corner(RestorePill, 8)
 local rpSt = Utils.stroke(RestorePill, accentColor(), 1, 0.3)
 bindTheme(rpSt, "Color", "am")
@@ -7268,11 +7274,11 @@ Services.TweenService:Create(rpSheenGrad, TweenInfo.new(1.8, Enum.EasingStyle.Qu
 local rpLogo = Utils.new("Frame", {
 	AnchorPoint = Vector2.new(0.5, 0.5),
 	Position = UDim2.fromScale(0.5, 0.5),
-	Size = UDim2.fromOffset(23, 23),
+	Size = UDim2.fromOffset(33.6, 33.6),
 	BackgroundTransparency = 1,
 	ZIndex = 102,
 }, RestorePill)
-registerLogo(rpLogo, 23)
+registerLogo(rpLogo, 33.6)
 makeDraggable(RestorePill, RestorePill)
 MinAnimOverlay = Utils.new("Frame", {
 	Name = "MinAnimOverlay",
@@ -7325,12 +7331,12 @@ local function playMinimizeAnim()
 	Services.TweenService:Create(MinAnimOrbScale, TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1.15 }):Play()
 	Services.TweenService:Create(MinAnimRing, TweenInfo.new(0.32, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(148, 148) }):Play()
 	Services.TweenService:Create(MinAnimRingStroke, TweenInfo.new(0.32, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Transparency = 1 }):Play()
-	task.delay(0.14, function()
+	NiroTrack.delay(0.14, function()
 		RootFrame.Visible = false
 		Services.TweenService:Create(MinAnimOverlay, TweenInfo.new(0.26, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = 1 }):Play()
 		Services.TweenService:Create(MinAnimOrb, TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut), { Position = targetCenter }):Play()
 		Services.TweenService:Create(MinAnimOrbScale, TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut), { Scale = 0.8 }):Play()
-		task.delay(0.26, function()
+		NiroTrack.delay(0.26, function()
 			RestorePill.Visible = true
 			RestorePill.Size = UDim2.fromOffset(29, 29)
 			Services.TweenService:Create(RestorePill, TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(41, 41) }):Play()
@@ -7360,14 +7366,14 @@ local function playRestoreAnim()
 	Services.TweenService:Create(MinAnimOrb, TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Position = UDim2.fromScale(0.5, 0.5) }):Play()
 	Services.TweenService:Create(MinAnimOrbScale, TweenInfo.new(0.24, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1.1 }):Play()
 	Services.TweenService:Create(MinAnimOverlay, TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = 1 }):Play()
-	task.delay(0.16, function()
+	NiroTrack.delay(0.16, function()
 		RootScale.Scale = fit * 0.68
 		RootFrame.Visible = true
 		Services.TweenService:Create(RootScale, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = fit }):Play()
 		Services.TweenService:Create(MinAnimRing, TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(170, 170) }):Play()
 		Services.TweenService:Create(MinAnimRingStroke, TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Transparency = 1 }):Play()
 		Services.TweenService:Create(MinAnimOrbScale, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Scale = 0 }):Play()
-		task.delay(0.26, function()
+		NiroTrack.delay(0.26, function()
 			MinAnimOverlay.Visible = false
 			minAnimating = false
 		end)
@@ -7390,7 +7396,7 @@ do
 	end
 	local function refit()
 		RootScale.Scale = calcFitScale()
-		task.delay(0.1, function()
+		NiroTrack.delay(0.1, function()
 			keepOnScreen(StatusWidget)
 			keepOnScreen(FPSWidget)
 			keepOnScreen(RestorePill)
@@ -7437,8 +7443,8 @@ bindTheme(CloseBtn, "BackgroundColor3", "c2")
 bindTheme(CloseBtn, "TextColor3", "rd")
 Utils.corner(CloseBtn, 8)
 CloseBtn.MouseButton1Click:Connect(function()
-	if env["__mist-v4"] and env["__mist-v4"].shutdown then
-		env["__mist-v4"].shutdown()
+	if env["__niro-x"] and env["__niro-x"].shutdown then
+		env["__niro-x"].shutdown()
 	end
 end)
 
@@ -7608,7 +7614,7 @@ local function mkCard(defaultPos, w, h)
 	local sheen = Utils.new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 6 }, c)
 	local sg = Utils.new("UIGradient", { Rotation = 20, Offset = Vector2.new(-1.2, 0), Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.45, 1), NumberSequenceKeypoint.new(0.5, 0.93), NumberSequenceKeypoint.new(0.55, 1), NumberSequenceKeypoint.new(1, 1) }) }, sheen)
 	sheen.BackgroundTransparency = 0
-	task.spawn(function()
+	NiroTrack.spawn(function()
 		while c.Parent do
 			task.wait(6 + math.random() * 4)
 			if not c.Parent then break end
@@ -7682,11 +7688,11 @@ UI.SWBtn.MouseEnter:Connect(function() Services.TweenService:Create(UI.SWBtn, Tw
 UI.SWBtn.MouseLeave:Connect(function() Services.TweenService:Create(UI.SWBtn, TweenInfo.new(0.2), { BackgroundColor3 = Color3.fromRGB(236, 236, 240) }):Play() end)
 SWHoneyH = cLabel(StatusWidget, 5, 18, 40, "0", 15, true)
 SWHoneyH.TextTruncate = Enum.TextTruncate.None
-cLabel(StatusWidget, 46, 25, 11, "/h", 8, false)
-cDivider(StatusWidget, 42, SWW)
-cLabel(StatusWidget, 5, 51, 7, "S", 7, false)
+SWPerH = cLabel(StatusWidget, 46, 25, 11, "/h", 8, false)
+SWDivider = cDivider(StatusWidget, 42, SWW)
+SWSLbl = cLabel(StatusWidget, 5, 51, 7, "Total honey", 7, false)
 SWSessH = cLabel(StatusWidget, 13, 47, 42, "0", 11, true)
-cLabel(StatusWidget, 5, 71, 7, "U", 7, false)
+SWULbl = cLabel(StatusWidget, 5, 71, 7, "Uptime", 7, false)
 SWUptime = cLabel(StatusWidget, 13, 66, 42, "00:00:00", 10, true)
 
 FPSWidget = mkCard(UDim2.new(1, -SWW - 12, 0, 70 + SWSH + 6), SWW, SWHH)
@@ -7695,15 +7701,17 @@ UI.sparkBars = {}
 function UI.updateSpark() end
 local fwCells = { { "Cur", 15, 9, 18 }, { "Avg", 43, 9, 16 }, { "Min", 15, 33, 18 }, { "Max", 43, 33, 16 } }
 local fwLabels = { { "Cur", 4, 13, 15 }, { "Avg", 32, 13, 15 }, { "Min", 4, 37, 15 }, { "Max", 32, 37, 15 } }
+FWLabelObjs = {}
 for i, c in ipairs(fwLabels) do
-	cLabel(FPSWidget, c[2], c[3], c[4], c[1], 7, false)
+	FWLabelObjs[i] = cLabel(FPSWidget, c[2], c[3], c[4], c[1] == "Cur" and "FPS" or c[1], 7, false)
 end
+FWTitle = cLabel(FPSWidget, 0, 26, SWW, "Monitoring", 8, true)
 local vals = {}
 for i, c in ipairs(fwCells) do
 	vals[i] = cLabel(FPSWidget, c[2], c[3], c[4], "0", 10, true)
 end
 FWFps, FWAvg, FWMin, FWMax = vals[1], vals[2], vals[3], vals[4]
-cDivider(FPSWidget, 52, SWW)
+FWDivider = cDivider(FPSWidget, 52, SWW)
 UI.FWPing = cLabel(FPSWidget, 5, 57, 50, "Ping 0ms", 9, true)
 UI.FWPingAvg = cLabel(FPSWidget, 5, 71, 50, "Avg 0ms", 8, false)
 UI.FWReset = Utils.new("TextButton", {
@@ -7726,27 +7734,69 @@ UI.FWReset.MouseButton1Click:Connect(function()
 end)
 
 do
-	local function stretch(card, width, height, sx, sy)
-		for _, o in ipairs(card:GetDescendants()) do
-			if o:IsA("GuiObject") then
-				local p, s = o.Position, o.Size
-				local square = s.X.Offset == s.Y.Offset and s.X.Offset > 0
-				o.Position = UDim2.new(p.X.Scale, math.floor(p.X.Offset * sx + 0.5), p.Y.Scale, math.floor(p.Y.Offset * sy + 0.5))
-				o.Size = UDim2.new(s.X.Scale, math.floor(s.X.Offset * sx + 0.5), s.Y.Scale, math.floor(s.Y.Offset * (square and sx or sy) + 0.5))
-				if o:IsA("TextLabel") or o:IsA("TextButton") then
-					o.TextSize = math.floor(o.TextSize * sx + 0.5)
-				end
-			end
-		end
-		card.Size = UDim2.fromOffset(width, height)
+	local MAIN_H, MAIN_W = 580, 920
+	local CARD_W = 60
+	local MON_H = math.floor(MAIN_H * 0.65 + 0.5)
+	local STATUS_H = math.floor(MAIN_H * 0.475 + 0.5)
+	local function center(o, x, y, w, h)
+		o.AnchorPoint = Vector2.new(0, 0)
+		o.Position = UDim2.fromOffset(x, y)
+		o.Size = UDim2.fromOffset(w, h)
+		o.TextXAlignment = Enum.TextXAlignment.Center
 	end
-	local STATUS_SHRINK, MONITOR_SHRINK = 0.65, 0.6
-	local statusW, statusH = math.floor(75 * STATUS_SHRINK + 0.5), math.floor(SWSH * 2 * STATUS_SHRINK + 0.5)
-	local monitorW, monitorH = math.floor(72 * MONITOR_SHRINK + 0.5), math.floor(SWHH * 1.75 * MONITOR_SHRINK + 0.5)
-	stretch(StatusWidget, statusW, statusH, 1.25 * STATUS_SHRINK, 2 * STATUS_SHRINK)
-	stretch(FPSWidget, monitorW, monitorH, 1.2 * MONITOR_SHRINK, 1.75 * MONITOR_SHRINK)
-	StatusWidget.Position = UDim2.new(1, -statusW - 12, 0, 70)
-	FPSWidget.Position = UDim2.new(1, -monitorW - 12, 0, 70 + statusH + 6)
+	StatusWidget.Size = UDim2.fromOffset(CARD_W, STATUS_H)
+	StatusWidget.Position = UDim2.new(1, -CARD_W - 12, 0, 70)
+	FPSWidget.Size = UDim2.fromOffset(CARD_W, MON_H)
+	FPSWidget.Position = UDim2.new(1, -2 * CARD_W - 18, 0, 70)
+
+	center(SWState, 0, 26, CARD_W, 14)
+	SWState.TextSize = 9
+	center(SWHoneyH, 0, 58, CARD_W, 22)
+	SWHoneyH.TextSize = 14
+	center(SWPerH, 0, 82, CARD_W, 12)
+	SWDivider.Position = UDim2.fromOffset(12, 106)
+	SWDivider.Size = UDim2.fromOffset(CARD_W - 24, 1)
+	center(SWSLbl, 0, 118, CARD_W, 12)
+	SWSLbl.TextSize = 8
+	center(SWSessH, 0, 132, CARD_W, 18)
+	SWSessH.TextSize = 13
+	center(SWULbl, 0, 160, CARD_W, 12)
+	SWULbl.TextSize = 8
+	center(SWUptime, 0, 174, CARD_W, 16)
+	SWUptime.TextSize = 11
+	UI.SWBtn.Position = UDim2.fromOffset(6, STATUS_H - 30)
+	UI.SWBtn.Size = UDim2.fromOffset(CARD_W - 12, 22)
+	UI.SWBtn.TextSize = 9
+	SWDotHalo.Position = UDim2.fromOffset(CARD_W / 2, 14)
+	UI.SWDot.Position = UDim2.fromOffset(CARD_W / 2, 14)
+
+	center(FWTitle, 0, 26, CARD_W, 12)
+	FWTitle.TextSize = 8
+	local rows = { { 56, 70 }, { 110, 124 }, { 164, 178 }, { 218, 232 } }
+	local labelNames = { "FPS", "Avg", "Min", "Max" }
+	local values = { FWFps, FWAvg, FWMin, FWMax }
+	for i = 1, 4 do
+		center(FWLabelObjs[i], 0, rows[i][1], CARD_W, 12)
+		FWLabelObjs[i].Text = labelNames[i]
+		FWLabelObjs[i].TextSize = 8
+		center(values[i], 0, rows[i][2], CARD_W, 18)
+		values[i].TextSize = 14
+	end
+	FWDivider.Position = UDim2.fromOffset(12, 262)
+	FWDivider.Size = UDim2.fromOffset(CARD_W - 24, 1)
+	center(UI.FWPing, 0, 272, CARD_W, 12)
+	UI.FWPing.TextSize = 8
+	center(UI.FWPingAvg, 0, 286, CARD_W, 12)
+	UI.FWPingAvg.TextSize = 8
+	FWDotHalo.Position = UDim2.fromOffset(CARD_W / 2, 14)
+	UI.FWDot.Position = UDim2.fromOffset(CARD_W / 2, 14)
+	UI.FWReset.AnchorPoint = Vector2.new(0, 0)
+	UI.FWReset.Position = UDim2.fromOffset(6, MON_H - 34)
+	UI.FWReset.Size = UDim2.fromOffset(CARD_W - 12, 24)
+	UI.FWReset.BackgroundTransparency = 0.2
+	bindTheme(UI.FWReset, "BackgroundColor3", "c2")
+	UI.FWReset.TextSize = 9
+	Utils.corner(UI.FWReset, 6)
 end
 
 function UI.updatePing()
@@ -7761,9 +7811,9 @@ function UI.updatePing()
 	UI.FWPingAvg.Text = "Avg " .. tostring(math.floor(sum / #UI.pingSamples + 0.5)) .. "ms"
 end
 
-local function getMistAtlasEngine()
-	local hub = env and env["__mist-v4"]
-	return hub and hub.atlasEngine or nil
+local function getNiroXEngine()
+	local hub = env and env["__niro-x"]
+	return hub and hub.niroXEngine or nil
 end
 
 function setRunning(v)
@@ -7780,7 +7830,7 @@ function setRunning(v)
 	UI.SWDot.BackgroundColor3 = c
 	SWDotHalo.BackgroundColor3 = c
 	showToast(v and "Farming started" or "Farming stopped")
-	local engine = getMistAtlasEngine and getMistAtlasEngine() or nil
+	local engine = getNiroXEngine and getNiroXEngine() or nil
 	if engine then
 		pcall(engine.set, "autofarm.enabled", Config.autoFarm == true)
 		if v and Config.autoFarm then
@@ -7789,12 +7839,12 @@ function setRunning(v)
 			pcall(engine.stop)
 		end
 	else
-		Logger.warn("[Atlas] Engine is still initializing; farming will start when it is ready")
+		Logger.warn("[NIRO-X] Engine is still initializing; farming will start when it is ready")
 	end
 	if not v then
 		Mover.cancel()
 		Runtime.generation = Runtime.generation + 1
-		local oldPlat = workspace:FindFirstChild("mist-v4_AvoidPlatform")
+		local oldPlat = workspace:FindFirstChild("niro-x_AvoidPlatform")
 		if oldPlat then pcall(function() oldPlat:Destroy() end) end
 	end
 end
@@ -7833,7 +7883,6 @@ local TrackedBuffs = {
 	"Reindeer Fetch", "Polar Power", "Red Boost", "Blue Boost", "White Boost",
 	"Honey Mark", "Pollen Mark", "Festive Mark",
 }
-
 
 function Actions.buffStacks(name)
 	local info = Actions.getBuffStart(name)
@@ -7991,9 +8040,6 @@ function Actions.amuletData()
 	end
 	scan(amulets, 0)
 	for _, item in ipairs(list) do
-		if tostring(item.name):lower():find("moon", 1, true) and moonPct == 0 then
-			moonPct = 10
-		end
 	end
 	return list, moonPct
 end
@@ -8174,7 +8220,6 @@ local function scanPlantersState()
 	return out, true
 end
 
-
 local REMOTE_HIDDEN = { dashboardKey = true, dashboardUrl = true, webhookUrl = true, running = true, remoteControl = true }
 
 function UI.remoteSnapshot()
@@ -8220,8 +8265,8 @@ function UI.remoteSnapshot()
 				local p = table.clone(path)
 				table.insert(p, k)
 				local kind = type(v)
-				local isAtlas = p[1] == "atlasSettings"
-				local entry = { id = "cfg|" .. table.concat(p, "|"), page = isAtlas and "atlas" or "advanced", card = isAtlas and ("Atlas / " .. (depth == 1 and "General" or table.concat(path, " / ", 2))) or (depth == 1 and "Settings" or table.concat(path, " / ")), label = k, path = p, value = v }
+				local isNiroX = p[1] == "niroXSettings"
+				local entry = { id = "cfg|" .. table.concat(p, "|"), page = isNiroX and "niroX" or "advanced", card = isNiroX and ("NIRO-X / " .. (depth == 1 and "General" or table.concat(path, " / ", 2))) or (depth == 1 and "Settings" or table.concat(path, " / ")), label = k, path = p, value = v }
 				if kind == "boolean" then
 					entry.type = "toggle"
 					add(entry)
@@ -8241,10 +8286,10 @@ function UI.remoteSnapshot()
 		end
 	end
 	walk(Config, {}, 1)
-	local atlasEngine = env["__mist-v4"] and env["__mist-v4"].atlasEngine
-	if atlasEngine and type(atlasEngine.popups) == "table" then
-		for i, entry in ipairs(atlasEngine.popups) do
-			add({ id = "popup|" .. i, page = "atlas", card = "Atlas Popups", label = tostring(entry.label), type = "action", button = "Open" })
+	local niroXEngine = env["__niro-x"] and env["__niro-x"].niroXEngine
+	if niroXEngine and type(niroXEngine.popups) == "table" then
+		for i, entry in ipairs(niroXEngine.popups) do
+			add({ id = "popup|" .. i, page = "niroX", card = "NIRO-X Popups", label = tostring(entry.label), type = "action", button = "Open" })
 		end
 	end
 	return out
@@ -8270,15 +8315,15 @@ local function remoteSetPath(path, value)
 		end
 		for i, v in ipairs(value) do old[i] = v end
 	elseif path[1] == "perf" and #path == 2 then
-		Atlas.set(leaf, value)
+		NiroX.set(leaf, value)
 	else
 		node[leaf] = value
-		if path[1] == "atlasSettings" and #path > 1 then
-			local eng = env["__mist-v4"] and env["__mist-v4"].atlasEngine
-			if not eng or type(eng.set) ~= "function" then node[leaf] = old return false, "Atlas not running" end
+		if path[1] == "niroXSettings" and #path > 1 then
+			local eng = env["__niro-x"] and env["__niro-x"].niroXEngine
+			if not eng or type(eng.set) ~= "function" then node[leaf] = old return false, "NIRO-X not running" end
 			local sent = type(value) == "table" and table.clone(value) or value
 			local okSet, applied = pcall(eng.set, table.concat(path, ".", 2), sent)
-			if not okSet or applied == false then node[leaf] = old return false, "Atlas rejected setting" end
+			if not okSet or applied == false then node[leaf] = old return false, "NIRO-X rejected setting" end
 		end
 		if #path == 1 and (leaf == "themeIndex" or leaf == "customAccent" or leaf == "sliderStyleIndex") then
 			applyThemeAll()
@@ -8304,10 +8349,10 @@ function UI.remoteApply(cmd)
 		return remoteSetPath(cmd.path, value)
 	end
 	if type(id) == "string" and id:sub(1, 6) == "popup|" then
-		local atlasEngine = env["__mist-v4"] and env["__mist-v4"].atlasEngine
+		local niroXEngine = env["__niro-x"] and env["__niro-x"].niroXEngine
 		local idx = tonumber(id:sub(7))
-		if not atlasEngine or not idx or type(atlasEngine.openPopup) ~= "function" then return false, "unknown popup" end
-		return atlasEngine.openPopup(idx) == true
+		if not niroXEngine or not idx or type(niroXEngine.openPopup) ~= "function" then return false, "unknown popup" end
+		return niroXEngine.openPopup(idx) == true
 	end
 	local d = UI.remote.byId[id]
 	if not d then return false, "unknown control" end
@@ -8345,7 +8390,7 @@ function UI.remoteApply(cmd)
 		if type(value) ~= "string" or #value > 500 then return false, "bad text" end
 		d.set(value)
 	elseif d.type == "action" then
-		task.spawn(function() pcall(d.run) end)
+		NiroTrack.spawn(function() pcall(d.run) end)
 	end
 	return true
 end
@@ -8443,10 +8488,27 @@ local function syncDashboard()
 		pcall(function() balloonPollen = Actions.readBalloonPollen(ownBalloon) or 0 end)
 	end
 	pcall(function() blessingLeft = Actions.balloonBlessingRemaining() or 0 end)
+	if Stats.invStart == nil then
+		Stats.invStart = {}
+		for name, count in pairs(inventory or {}) do
+			Stats.invStart[name] = tonumber(count) or 0
+		end
+	end
+	local sessionItems = {}
+	for name, count in pairs(inventory or {}) do
+		local gained = (tonumber(count) or 0) - (Stats.invStart[name] or 0)
+		if gained > 0 then
+			table.insert(sessionItems, { name = name, count = gained })
+		end
+	end
+	table.sort(sessionItems, function(a, b)
+		return a.count > b.count
+	end)
 	local body = Services.HttpService:JSONEncode({
 		key = key,
 		online = true,
 		inventory = inventory,
+		sessionItems = sessionItems,
 		amulets = amuletList,
 		bondBuffs = bondBuffs,
 		samples = UI.dashHist.samples,
@@ -8562,7 +8624,7 @@ local function buildMultipart(boundary, payloadJson, pngBytes)
 		"Content-Type: application/json\r\n\r\n",
 		payloadJson,
 		"\r\n--" .. boundary .. "\r\n",
-		'Content-Disposition: form-data; name="files[0]"; filename="mist-v4-graphs.png"\r\n',
+		'Content-Disposition: form-data; name="files[0]"; filename="niro-x-graphs.png"\r\n',
 		"Content-Type: image/png\r\n\r\n",
 		pngBytes,
 		"\r\n--" .. boundary .. "--\r\n",
@@ -8702,7 +8764,7 @@ function ReportData.fields_(fields)
 	webhookField(fields, "Items:", "```\n" .. (items or "Inventory not readable"):sub(1, 990) .. "\n```", false)
 end
 
-task.spawn(function()
+NiroTrack.spawn(function()
 	task.wait(5)
 	pcall(ReportData.items)
 end)
@@ -8723,9 +8785,9 @@ local function sendWebhook(isTest, opts)
 	if not isTest and not Config.webhookEnabled then
 		return false, "webhook disabled"
 	end
-	local atlasEngine = getMistAtlasEngine()
-	if not atlasEngine or type(atlasEngine.discord) ~= "table" or type(atlasEngine.discord.SendHoney) ~= "function" then
-		return false, "Atlas webhook sender is not available"
+	local niroXEngine = getNiroXEngine()
+	if not niroXEngine or type(niroXEngine.discord) ~= "table" or type(niroXEngine.discord.SendHoney) ~= "function" then
+		return false, "NIRO-X webhook sender is not available"
 	end
 	local wantGraph = (not isTest) and Config.whShowGraphs ~= false and opts.graph == true
 	local png = nil
@@ -8736,16 +8798,16 @@ local function sendWebhook(isTest, opts)
 			Logger.warn("webhook graph skipped: " .. tostring(pngErr))
 		end
 	end
-	local hook = atlasEngine.cfg and atlasEngine.cfg.webhook
+	local hook = niroXEngine.cfg and niroXEngine.cfg.webhook
 	if type(hook) ~= "table" then
-		return false, "Atlas webhook settings are not available"
+		return false, "NIRO-X webhook settings are not available"
 	end
 	hook.url = url
 	hook.nectars = Config.whShowNectars ~= false
 	hook.planters = Config.whShowPlanters ~= false
 	hook.balloon = Config.whShowBalloon == true
 	hook.items = Config.whShowItems == true
-	local discord = atlasEngine.discord
+	local discord = niroXEngine.discord
 	discord.graphProvider = function()
 		return png
 	end
@@ -8754,7 +8816,7 @@ local function sendWebhook(isTest, opts)
 	hook.enabled = false
 	discord.graphProvider = nil
 	if not okSend then
-		Logger.warn("Atlas webhook failed: " .. tostring(sendError))
+		Logger.warn("NIRO-X webhook failed: " .. tostring(sendError))
 		return false, tostring(sendError)
 	end
 	if png then
@@ -8765,7 +8827,7 @@ end
 UI.syncNow = syncDashboard
 UI.webhookNow = sendWebhook
 
-task.spawn(function()
+NiroTrack.spawn(function()
 	local n = 0
 	task.wait(3)
 	while Runtime.alive do
@@ -8809,7 +8871,7 @@ task.spawn(function()
 	end
 end)
 
-task.spawn(function()
+NiroTrack.spawn(function()
 	local last = -math.huge
 	local lastGraph = -math.huge
 	while Runtime.alive do
@@ -8830,15 +8892,14 @@ task.spawn(function()
 end)
 
 local lastStallBeat = tick()
-Services.RunService.Heartbeat:Connect(function()
+NiroTrack.conn(Services.RunService.Heartbeat:Connect(function()
 	local nowB = tick()
 	local gap = nowB - lastStallBeat
 	lastStallBeat = nowB
 	if gap > 1.5 then
 		Logger.warn(string.format("[Stall] frame gap %.1fs during %s", gap, tostring(Runtime.lastLoggedState)))
 	end
-end)
-
+end))
 
 StopAllBtn.MouseButton1Click:Connect(function()
 	setRunning(not Config.running)
@@ -9077,8 +9138,8 @@ end
 
 PageNames = {
 	home = "Home", stats = "Stats", prio = "Priorities", farm = "Farming", combat = "Combat",
-	quest = "Quests", plant = "Planters", toys = "Toys",
-	rbc = "RBC", config = "Config", webhook = "Dashboard", debug = "Debug", console = "Console",
+	quest = "Quests", plant = "Planters",
+	config = "Config", webhook = "Dashboard", debug = "Debug", console = "Console",
 }
 
 function showPage(id)
@@ -9153,8 +9214,6 @@ local NavGroups = {
 	{ "COMBAT & QUESTS", {
 		{ "combat", "!", false },
 		{ "quest", "Q", false },
-		{ "toys", "T", false },
-		{ "rbc", "R", false },
 	} },
 	{ "SETTINGS", { { "config", "S", false }, { "webhook", "W", false } } },
 	{ "DIAGNOSTICS", { { "debug", "D", false }, { "console", ">_", false } } },
@@ -9369,7 +9428,7 @@ function flashRow(row)
 	local orig = row.BackgroundTransparency
 	row.BackgroundColor3 = accentColor()
 	row.BackgroundTransparency = 0.72
-	task.delay(0.8, function()
+	NiroTrack.delay(0.8, function()
 		if row and row.Parent then
 			row.BackgroundTransparency = orig
 		end
@@ -9412,9 +9471,8 @@ function UI.reg(holder, label, opts, def)
 	UI.remote.byId[def.id] = def
 end
 
--- Mist toggle bridge: supported settings are routed into Atlas config.
-local MIST_ATLAS_TOGGLE_VALUES = {}
-local MIST_ATLAS_TOGGLE_PATHS = {
+local NIROX_TOGGLE_VALUES = {}
+local NIROX_TOGGLE_PATHS = {
 	["Auto Farm"] = "autofarm.enabled",
 	["Farm Bubbles"] = "autofarm.farmbubbles",
 	["Farm Fuzz Bombs"] = "autofarm.farmfuzzbombs",
@@ -9458,14 +9516,14 @@ local MIST_ATLAS_TOGGLE_PATHS = {
 	["Use Materials"] = "toys.materials",
 }
 
-local function syncMistToggleToAtlas(label, value)
-	MIST_ATLAS_TOGGLE_VALUES[label] = value == true
-	local path = MIST_ATLAS_TOGGLE_PATHS[label]
-	local engine = getMistAtlasEngine()
+local function syncNiroToggleToNiroX(label, value)
+	NIROX_TOGGLE_VALUES[label] = value == true
+	local path = NIROX_TOGGLE_PATHS[label]
+	local engine = getNiroXEngine()
 	if path and engine and type(engine.set) == "function" then
 		local ok, result = pcall(engine.set, path, value == true)
 		if not ok or result == false then
-			Logger.warn("[Atlas Bridge] Could not apply " .. tostring(label))
+			Logger.warn("[NIRO-X Bridge] Could not apply " .. tostring(label))
 		end
 		if label == "Auto Farm" then
 			if value and Config.running then pcall(engine.start) else pcall(engine.stop) end
@@ -9478,7 +9536,7 @@ function addToggle(cb, label, getFn, setFn, opts)
 	local originalSetFn = setFn
 	setFn = function(value)
 		if originalSetFn then originalSetFn(value) end
-		syncMistToggleToAtlas(label, value)
+		syncNiroToggleToNiroX(label, value)
 	end
 	local row = Utils.new("Frame", {
 		Size = UDim2.new(1, 0, 0, 26),
@@ -9549,7 +9607,7 @@ function addToggle(cb, label, getFn, setFn, opts)
 	end
 	paint(getFn(), false)
 	UI.reg(cb, label, opts, { type = "toggle", get = getFn, set = setFn, refresh = function() paint(getFn(), false) end })
-	syncMistToggleToAtlas(label, getFn()) -- capture initial UI value for Atlas startup
+	syncNiroToggleToNiroX(label, getFn())
 	UI.themeRefreshCallbacks = UI.themeRefreshCallbacks or {}
 	table.insert(UI.themeRefreshCallbacks, function()
 		if row and row.Parent and sw and sw.Parent then
@@ -10060,7 +10118,7 @@ local function runTab(name, fn)
 	local okT, errT = pcall(fn)
 	UI.buildingPage = nil
 	if not okT then
-		warn("[mist-v4 Tab " .. name .. "] " .. tostring(errT))
+		warn("[niro-x Tab " .. name .. "] " .. tostring(errT))
 	end
 end
 runTab("home", function()
@@ -10313,7 +10371,7 @@ local farmPage = makePage("farm", "Farming")
 local farmL, farmR = makeTwoCols(farmPage, 2)
 local fMain = select(2, makeCard(farmL, "Farming & Field", true, 1))
 addToggle(fMain, "Follow boosted field", function() return Config.followBoostedField end, function(v) Config.followBoostedField = v end, { pageId = "farm", cardTitle = "Farming" })
-addDropdown(fMain, "Movement", { "Walk", "Tween" }, function() return Config.movementMode end, function(v) Config.movementMode = v end, { pageId = "farm", cardTitle = "Farming" })
+addDropdown(fMain, "Movement", { "Walk", "Tween" }, function() return Config.movementMode end, function(v) Config.movementMode = v; cfg.vars.movement = v end, { pageId = "farm", cardTitle = "Farming" })
 addDropdown(fMain, "Select Field", FieldsList, function() return Config.selectedField end, function(v) Config.selectedField = v; Stats.currentField = v end, { pageId = "farm", cardTitle = "Farming" })
 addToggle(fMain, "Auto Farm", function() return Config.autoFarm end, function(v) Config.autoFarm = v end, { pageId = "farm", cardTitle = "Farming" })
 addDropdown(fMain, "Sprinkler Position", { "Center", "Edge", "Corner" }, function() return Config.sprinklerPosition end, function(v) Config.sprinklerPosition = v end, { sub = true, pageId = "farm", cardTitle = "Farming" })
@@ -10826,27 +10884,6 @@ for _, kind in ipairs({ "comforting", "motivating", "satisfying", "refreshing", 
 	end, "h", { sub = true, pageId = "plant", cardTitle = "Planters (BubbleHop)", refreshers = nectarRefreshers })
 end
 end)
-runTab("toys", function()
-local toysPage = makePage("toys", "Toys")
-local tL, tR = makeTwoCols(toysPage, 1)
-local tBl = select(2, makeCard(tL, "Blender Crafting", true, 1))
-addNote(tBl, "Requires Farming > Auto Farm")
-addToggle(tBl, "Auto Blender Craft / Claim", function() return Config.autoBlender end, function(v) Config.autoBlender = v end, { pageId = "toys", cardTitle = "Blender Crafting" })
-addToggle(tBl, "Spends Ingredients & Tickets", function() return Config.blenderSpend end, function(v) Config.blenderSpend = v end, { warn = true, pageId = "toys", cardTitle = "Blender Crafting" })
-addDropdown(tBl, "Recipe", BlenderRecipes, function() return Config.blenderRecipe end, function(v) Config.blenderRecipe = v end, { sub = true, pageId = "toys", cardTitle = "Blender Crafting" })
-addSlider(tBl, "Count", 1, 20, function() return Config.blenderCount end, function(v) Config.blenderCount = v end, "", { sub = true, pageId = "toys", cardTitle = "Blender Crafting" })
-
-end)
-
-runTab("rbc", function()
-local rbcPage = makePage("rbc", "RBC")
-local rCard = select(2, makeCard(rbcPage, "Robo Bear Challenge", true, 1))
-addToggle(rCard, "Auto RBC", function() return Config.autoRBC end, function(v) Config.autoRBC = v end, { pageId = "rbc", cardTitle = "Robo Bear Challenge" })
-addDropdown(rCard, "Mode", { "Safe", "Fast", "Greedy" }, function() return Config.rbcMode end, function(v) Config.rbcMode = v end, { sub = true, pageId = "rbc", cardTitle = "Robo Bear Challenge" })
-addSlider(rCard, "Max Runtime", 1, 60, function() return Config.rbcMaxRuntime end, function(v) Config.rbcMaxRuntime = v end, " min", { sub = true, pageId = "rbc", cardTitle = "Robo Bear Challenge" })
-
-end)
-
 runTab("config", function()
 local cfgPage = makePage("config", "Config")
 local cfgL, cfgR = makeTwoCols(cfgPage, 2)
@@ -10912,7 +10949,7 @@ do
 				applyThemeAll()
 				refreshAllLogos()
 				refreshSliderStyles()
-				BrandLabel.Text = "mist-v4"
+				BrandLabel.Text = "niro-x"
 				thNameLbl.Text = th.name .. " theme"
 				refresh()
 				saveConfig()
@@ -11033,7 +11070,7 @@ UI.BootTitle = Utils.new("TextLabel", {
 	Font = Enum.Font.GothamBold,
 	TextSize = 28,
 	TextXAlignment = Enum.TextXAlignment.Left,
-	Text = "mist-v4",
+	Text = "niro-x",
 	TextTransparency = 1,
 	ZIndex = 203,
 }, UI.BootLockup)
@@ -11084,7 +11121,7 @@ playBootIntro = function()
 	if UI.BootRoot then
 		UI.BootRoot:Destroy()
 	end
-	local root = Utils.new("Frame", { Name = "MistV4Boot", Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 1, ZIndex = 200 }, ScreenGui)
+	local root = Utils.new("Frame", { Name = "NIRO-XV4Boot", Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 1, ZIndex = 200 }, ScreenGui)
 	UI.BootRoot = root
 	tw(root, 0.4, { BackgroundTransparency = 0.6 })
 	MainWindow.Visible = false
@@ -11099,7 +11136,7 @@ playBootIntro = function()
 			local glow = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(c[1], c[2]), Size = UDim2.fromOffset(size, size), BackgroundColor3 = c[3], BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 200 }, root)
 			Utils.corner(glow, size)
 			tw(glow, 0.6, { BackgroundTransparency = 0.9 })
-			task.delay(0.6 + i * 0.15, function()
+			NiroTrack.delay(0.6 + i * 0.15, function()
 				if glow.Parent then
 					loop(glow, 1.4, { Size = UDim2.fromOffset(size + 50, size + 50), BackgroundTransparency = 0.95 }, true)
 				end
@@ -11107,14 +11144,14 @@ playBootIntro = function()
 		end
 	end
 
-	task.spawn(function()
+	NiroTrack.spawn(function()
 		while UI.BootRoot == root do
 			local pulse = Utils.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.45), Size = UDim2.fromOffset(120, 120), BackgroundTransparency = 1, ZIndex = 199 }, root)
 			Utils.corner(pulse, 999)
 			local pulseStroke = Utils.stroke(pulse, accent, 3, 0.1)
 			tw(pulse, 1.3, { Size = UDim2.fromOffset(460, 460) }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 			tw(pulseStroke, 1.3, { Transparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-			task.delay(1.35, function()
+			NiroTrack.delay(1.35, function()
 				if pulse.Parent then pulse:Destroy() end
 			end)
 			task.wait(0.5)
@@ -11162,8 +11199,8 @@ playBootIntro = function()
 		tw(mote, 2.5 + math.random() * 2, { Position = UDim2.new(x + (math.random() - 0.5) * 0.1, 0, math.random() * 0.4, 0), BackgroundTransparency = 1 }, Enum.EasingStyle.Sine)
 	end
 
-	task.spawn(function()
-		local name = "mist-v4"
+	NiroTrack.spawn(function()
+		local name = "niro-x"
 		for i = 1, #name do
 			if UI.BootRoot ~= root then
 				return
@@ -11172,7 +11209,7 @@ playBootIntro = function()
 			task.wait(0.09)
 		end
 	end)
-	task.spawn(function()
+	NiroTrack.spawn(function()
 		local steps = { { "Loading interface", 0.25 }, { "Reading your hive", 0.5 }, { "Mapping fields", 0.75 }, { "Ready", 1 } }
 		for _, step in ipairs(steps) do
 			if UI.BootRoot ~= root then
@@ -11183,7 +11220,7 @@ playBootIntro = function()
 			task.wait(0.85)
 		end
 	end)
-	task.delay(3.9, function()
+	NiroTrack.delay(3.9, function()
 		if UI.BootRoot ~= root then
 			return
 		end
@@ -11216,7 +11253,7 @@ aiBox.FocusLost:Connect(function()
 		applyThemeAll()
 		refreshAllLogos()
 		refreshSliderStyles()
-		BrandLabel.Text = "mist-v4"
+		BrandLabel.Text = "niro-x"
 		saveConfig()
 		showToast("Custom accent applied")
 	end
@@ -11370,10 +11407,10 @@ addButton(cfgBak, "Import config (paste from clipboard)", "Paste", function()
 	end
 end, true)
 
-local popCard = select(2, makeCard(cfgR, "Atlas Popups", false, 3))
-task.spawn(function()
+local popCard = select(2, makeCard(cfgR, "NIRO-X Popups", false, 3))
+NiroTrack.spawn(function()
 	while Runtime.alive do
-		local engine = getMistAtlasEngine()
+		local engine = getNiroXEngine()
 		if engine and type(engine.popups) == "table" and #engine.popups > 0 then
 			for index, entry in ipairs(engine.popups) do
 				addButton(popCard, entry.label, entry.label, function()
@@ -11387,8 +11424,8 @@ task.spawn(function()
 		task.wait(1)
 	end
 end)
-local cfgLg = select(2, makeCard(cfgPage, "mist-v4 Branding", false, 2))
-addNote(cfgLg, "The mist-v4 star logo is used across the main window, status widget, and session panels.")
+local cfgLg = select(2, makeCard(cfgPage, "niro-x Branding", false, 2))
+addNote(cfgLg, "The niro-x star logo is used across the main window, status widget, and session panels.")
 
 local cfgSl = select(2, makeCard(cfgPage, "Slider style (15 animated)", false, 3))
 makeSubTabs(cfgPage, 1, {
@@ -11524,20 +11561,20 @@ for i = 1, 40 do
 end
 
 local dFps = select(2, makeCard(dbgL, "Performance", false, 2))
-addToggle(dFps, "Hide Tokens", function() return Atlas.get("tokens") end, function(v) Atlas.set("tokens", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Hide Particles", function() return Atlas.get("particles") end, function(v) Atlas.set("particles", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Hide Precise Targets", function() return Atlas.get("precise") end, function(v) Atlas.set("precise", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Hide Duped Tokens", function() return Atlas.get("dupedtokens") end, function(v) Atlas.set("dupedtokens", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Hide Marks", function() return Atlas.get("stations") end, function(v) Atlas.set("stations", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Hide Bees", function() return Atlas.get("bees") end, function(v) Atlas.set("bees", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Hide Flowers", function() return Atlas.get("flowers") end, function(v) Atlas.set("flowers", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Destroy Balloons", function() return Atlas.get("balloons") end, function(v) Atlas.set("balloons", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Destroy Textures", function() return Atlas.get("textures") end, function(v) Atlas.set("textures", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Destroy Decorations", function() return Atlas.get("decorations") end, function(v) Atlas.set("decorations", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Disable 3D Rendering", function() return Atlas.get("norender") end, function(v) Atlas.set("norender", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Hide Other Players", function() return Atlas.get("players") end, function(v) Atlas.set("players", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Hide BSS UI", function() return Atlas.get("bssui") end, function(v) Atlas.set("bssui", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Anti Lag", function() return Atlas.get("main") end, function(v) Atlas.set("main", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Hide Tokens", function() return NiroX.get("tokens") end, function(v) NiroX.set("tokens", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Hide Particles", function() return NiroX.get("particles") end, function(v) NiroX.set("particles", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Hide Precise Targets", function() return NiroX.get("precise") end, function(v) NiroX.set("precise", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Hide Duped Tokens", function() return NiroX.get("dupedtokens") end, function(v) NiroX.set("dupedtokens", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Hide Marks", function() return NiroX.get("stations") end, function(v) NiroX.set("stations", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Hide Bees", function() return NiroX.get("bees") end, function(v) NiroX.set("bees", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Hide Flowers", function() return NiroX.get("flowers") end, function(v) NiroX.set("flowers", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Destroy Balloons", function() return NiroX.get("balloons") end, function(v) NiroX.set("balloons", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Destroy Textures", function() return NiroX.get("textures") end, function(v) NiroX.set("textures", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Destroy Decorations", function() return NiroX.get("decorations") end, function(v) NiroX.set("decorations", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Disable 3D Rendering", function() return NiroX.get("norender") end, function(v) NiroX.set("norender", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Hide Other Players", function() return NiroX.get("players") end, function(v) NiroX.set("players", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Hide BSS UI", function() return NiroX.get("bssui") end, function(v) NiroX.set("bssui", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Anti Lag", function() return NiroX.get("main") end, function(v) NiroX.set("main", v) end, { pageId = "debug", cardTitle = "Performance" })
 
 local dTools = select(2, makeCard(dbgR, "Tools", false, 1))
 addToggle(dTools, "Verbose logging", function() return Config.verboseLogging end, function(v) Config.verboseLogging = v end, { pageId = "debug", cardTitle = "Tools" })
@@ -11548,17 +11585,17 @@ addButton(dTools, "Dump live state to console", "Dump", function()
 	showToast("State dumped to Console")
 end, false)
 addButton(dTools, "Reload automation loop", "Reload", function()
-	local engine = getMistAtlasEngine()
+	local engine = getNiroXEngine()
 	if engine then
 		pcall(engine.stop)
 		task.wait(0.15)
 		pcall(engine.set, "autofarm.enabled", Config.autoFarm == true)
 		if Config.running and Config.autoFarm then pcall(engine.start) end
-		Logger.info("[Atlas] Engine restart requested")
-		showToast("Atlas engine restarted")
+		Logger.info("[NIRO-X] Engine restart requested")
+		showToast("NIRO-X engine restarted")
 	else
-		Logger.warn("[Atlas] Engine is not ready")
-		showToast("Atlas engine not ready")
+		Logger.warn("[NIRO-X] Engine is not ready")
+		showToast("NIRO-X engine not ready")
 	end
 end, false)
 
@@ -11592,8 +11629,73 @@ bindTheme(conSt, "Color", "ln")
 Utils.pad(ConBox, 8, 8, 8, 8)
 Utils.new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, ConBox)
 
-local function redrawConsole()
-	for _, ch in ipairs(ConBox:GetChildren()) do
+local ConOverlay = Utils.new("Frame", {
+	Name = "ConsoleOverlay",
+	Size = UDim2.fromOffset(368, 232),
+	Position = UDim2.new(1, -380, 0, 380),
+	BackgroundTransparency = 0.05,
+	Visible = false,
+	ClipsDescendants = true,
+	ZIndex = 60,
+}, ScreenGui)
+bindTheme(ConOverlay, "BackgroundColor3", "bg0")
+Utils.corner(ConOverlay, 12)
+local conOvStroke = Utils.stroke(ConOverlay, accentColor(), 1, 0.7)
+bindTheme(conOvStroke, "Color", "ln")
+Utils.new("TextLabel", {
+	Position = UDim2.fromOffset(12, 8),
+	Size = UDim2.fromOffset(120, 20),
+	BackgroundTransparency = 1,
+	Font = Enum.Font.GothamBold,
+	TextSize = 12,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	Text = "Console",
+	ZIndex = 61,
+}, ConOverlay)
+local ovFilter = Utils.new("TextButton", {
+	Position = UDim2.fromOffset(200, 8),
+	Size = UDim2.fromOffset(110, 20),
+	Font = Enum.Font.GothamMedium,
+	TextSize = 10,
+	Text = "Level: All",
+	AutoButtonColor = false,
+	ZIndex = 61,
+}, ConOverlay)
+bindTheme(ovFilter, "BackgroundColor3", "c2")
+bindTheme(ovFilter, "TextColor3", "tx")
+Utils.corner(ovFilter, 6)
+local ovClose = Utils.new("TextButton", {
+	Position = UDim2.new(1, -30, 0, 8),
+	Size = UDim2.fromOffset(20, 20),
+	Font = Enum.Font.GothamBold,
+	TextSize = 13,
+	Text = "×",
+	AutoButtonColor = false,
+	ZIndex = 61,
+}, ConOverlay)
+bindTheme(ovClose, "BackgroundColor3", "c2")
+bindTheme(ovClose, "TextColor3", "rd")
+Utils.corner(ovClose, 6)
+local ConOverlayBox = Utils.new("ScrollingFrame", {
+	Position = UDim2.fromOffset(8, 36),
+	Size = UDim2.new(1, -16, 1, -44),
+	BorderSizePixel = 0,
+	ScrollBarThickness = 3,
+	CanvasSize = UDim2.fromOffset(0, 0),
+	AutomaticCanvasSize = Enum.AutomaticSize.Y,
+	ZIndex = 61,
+}, ConOverlay)
+Utils.new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, ConOverlayBox)
+ovClose.MouseButton1Click:Connect(function()
+	ConOverlay.Visible = false
+end)
+NiroTrack.conn(RootFrame:GetPropertyChangedSignal("Visible"):Connect(function()
+	ConOverlay.Visible = (not RootFrame.Visible) and Config.consoleOverlay ~= false
+end))
+ConOverlay.Visible = (not RootFrame.Visible) and Config.consoleOverlay ~= false
+
+local function drawConsoleInto(box)
+	for _, ch in ipairs(box:GetChildren()) do
 		if ch:IsA("TextLabel") then ch:Destroy() end
 	end
 	local shown = 0
@@ -11604,7 +11706,7 @@ local function redrawConsole()
 			if e.level == "TASK" then
 				color = Color3.fromRGB(143, 180, 255)
 			elseif e.level == "WARN" then
-				color = accentColor()
+				color = Color3.fromRGB(250, 204, 21)
 			elseif e.level == "ERROR" then
 				color = Utils.hex(UI.theme.rd)
 			end
@@ -11619,7 +11721,7 @@ local function redrawConsole()
 				TextColor3 = color,
 				Text = "[" .. tostring(e.time) .. "] [" .. tostring(e.level) .. "] " .. tostring(e.text),
 				LayoutOrder = i,
-			}, ConBox)
+			}, box)
 		end
 	end
 	if shown == 0 then
@@ -11632,13 +11734,18 @@ local function redrawConsole()
 			TextColor3 = Utils.hex(UI.theme.mu),
 			Text = "[System] Waiting for task logs...",
 			LayoutOrder = 1,
-		}, ConBox)
+		}, box)
 	end
 	task.defer(function()
-		if ConBox and ConBox.Parent then
-			ConBox.CanvasPosition = Vector2.new(0, 999999)
+		if box and box.Parent then
+			box.CanvasPosition = Vector2.new(0, 999999)
 		end
 	end)
+end
+
+local function redrawConsole()
+	drawConsoleInto(ConBox)
+	drawConsoleInto(ConOverlayBox)
 end
 
 UI.redrawConsole = redrawConsole
@@ -11662,6 +11769,14 @@ end)
 clearBtn.MouseButton1Click:Connect(function()
 	Logger.clear()
 	redrawConsole()
+end)
+ovFilter.MouseButton1Click:Connect(function()
+	openDropdown(ovFilter, filterOpts, conFilter, function(nv)
+		conFilter = nv
+		filterBtn.Text = "Level: " .. conFilter
+		ovFilter.Text = "Level: " .. conFilter
+		redrawConsole()
+	end)
 end)
 
 end)
@@ -11735,7 +11850,7 @@ pcall(function()
 	Services.TweenService:Create(FWDotHalo, TweenInfo.new(0.85, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Size = UDim2.fromOffset(15, 15), BackgroundTransparency = 0.88 }):Play()
 end)
 local bgLastTick = 0
-local rsConn = Services.RunService.Heartbeat:Connect(function(dt)
+local rsConn = NiroTrack.conn(Services.RunService.Heartbeat:Connect(function(dt)
 	if not Runtime.alive then return end
 	local t = os.clock()
 	Stats.frameCount = Stats.frameCount + 1
@@ -11861,10 +11976,10 @@ local rsConn = Services.RunService.Heartbeat:Connect(function(dt)
 			end
 		end
 	end
-end)
+end))
 table.insert(Runtime.connections, rsConn)
 
-task.spawn(function()
+NiroTrack.spawn(function()
 	local scanTick = 0
 	while Runtime.alive do
 		scanTick = scanTick + 1
@@ -11961,12 +12076,18 @@ task.spawn(function()
 end)
 
 local function shutdown()
+	if Runtime.shutdownDone then return end
+	Runtime.shutdownDone = true
 	Runtime.alive = false
+	if ScreenGui then pcall(function() ScreenGui.Enabled = false end) end
+	NiroTrack.stop()
+	for _, tween in ipairs(TrackedTweens) do pcall(function() tween:Cancel() end) end
+	table.clear(TrackedTweens)
 	Runtime.generation = Runtime.generation + 1
 	Config.running = false
-	local engine = getMistAtlasEngine()
+	local engine = getNiroXEngine()
 	if engine then pcall(engine.stop) end
-	pcall(Atlas.stop)
+	pcall(NiroX.stop)
 	if ConfigSaver.dirty then pcall(ConfigSaver.flush) end
 	Mover.cancel()
 	if Runtime.walkConn then pcall(function() Runtime.walkConn:Disconnect() end) Runtime.walkConn = nil end
@@ -11988,18 +12109,16 @@ local function shutdown()
 	if ScreenGui and ScreenGui.Parent then
 		pcall(function() ScreenGui:Destroy() end)
 	end
-	env["__mist-v4"] = nil
+	env["__niro-x"] = nil
 end
 
-	-- Atlas engine payload: embedded as the sole automation runtime; Mist retains the visible UI.
-	local function loadAtlasEngine()
-		if env.MistAtlasEngine then return env.MistAtlasEngine end
-		local atlasSource = [=[
+	local function loadNiroXEngine()
+		if env.NiroXEngine then return env.NiroXEngine end
+		local niroXSource = [=[
 
 if _G.loading then return end
 _G.loading = true
 if not getthreadidentity or getthreadidentity()<8 then return(cloneref and cloneref(game:GetService("StarterGui")) or game:GetService("StarterGui")):SetCore("SendNotification",{Title="Warning",Text="Your executor is not supported.",Duration=10})end
-
 
 while not game:IsLoaded() do
 	task.wait()
@@ -12024,95 +12143,18 @@ while not localPlayer.PlayerGui:FindFirstChild("LoadingScreenGui") or localPlaye
 	RunService.Heartbeat:Wait()
 end
 
-local userIdFlags = {
-	[3049989742] = true,
-	[2011594783] = true,
-	[5643986803] = true,
-	[4875308344] = true,
-	[829528265] = true,
-	[795072652] = true,
-	[864245956] = true,
-	[868450011] = true,
-	[7885903578] = true,
-	[1514703948] = true,
-	[1372471304] = true,
-	[9323006085] = false,
-	[4236684798] = false,
-	[3170736063] = false,
-	[6139334907] = false,
-	[8990334419] = false,
-	[5061301137] = false,
-	[1594706926] = false,
-	[910593999] = false,
-	[5219716515] = true,
-	[7275384853] = false,
-	[7275387965] = false,
-	[1302138298] = false,
-	[9994685635] = false,
-	[9303608690] = false,
-	[2882988685] = false,
-	[1488718473] = false,
-	[10232524096] = false,
-	[8083296460] = false,
-	[9626638375] = false,
-	[9611135191] = false,
-	[1517347550] = false,
-	[666001566] = false,
-	[529700322] = false,
-	[2976803432] = false,
-	[5002120900] = true,
-	[1602565636] = true,
-	[9534071363] = false,
-	[5657510298] = false,
-	[2411460273] = false,
-	[2988382293] = false,
-	[1115351441] = false,
-	[1553660877] = true,
-	[2429240845] = true,
-	[2560057194] = true,
-	[844665753] = true,
-	[8358076996] = true,
-	[1101749476] = true,
-	[1286119322] = true,
-	[9071846031] = true,
-	[994324675] = true,
-	[674518263] = true,
-	[8509392094] = true,
-	[10492045434] = true,
-	[1980878381] = true,
-	[10186801292] = true,
-	[8264524040] = true,
-	[2001801246] = true,
-	[3482767494] = true,
-	[3329421453] = true,
-	[3912670263] = true,
-	[10467057934] = true,
-	[581077999] = true,
-	[9567573721] = true,
-	[115729619] = true,
-	[1047362715] = true,
-	[2529360366] = true,
-	[10475314436] = false,
-	[8241544048] = false,
-	[8549774025] = false,
-}
-
 local function getUrl(fileName, v5)
 	if fileName == "script.lua" then
 	end
 
-	if fileName == "script.lua" or fileName == "hivehub.lua" then
-		return _G.githuburl and _G.githuburl .. "/" .. fileName or "https://raw.githubusercontent.com/Chris12089/atlasbss/main/" .. fileName
+	if fileName == "script.lua" then
+		return _G.githuburl and _G.githuburl .. "/" .. fileName or "https://mist-v4.onrender.com/" .. fileName
 	end
 
 	if not v5 then
-		return _G.weburl and _G.weburl .. "/" .. fileName or "https://chris12089.github.io/atlas/" .. fileName
+		return _G.weburl and _G.weburl .. "/" .. fileName or "https://mist-v4.onrender.com/" .. fileName
 	end
-	return _G.serverurl and _G.serverurl .. "/" .. fileName or "http://88.99.190.15/" .. fileName
-end
-
-if game.PlaceId == 15579077077 then
-	return loadstring(game:HttpGet(getUrl("hivehub.lua")))()
+	return _G.serverurl and _G.serverurl .. "/" .. fileName or "https://mist-v4.onrender.com/" .. fileName
 end
 
 if game.PlaceId ~= 1537690962 then
@@ -13124,7 +13166,7 @@ gameApi.SetupSecureCall = function()
 			local q
 			threadCount += 1
 
-			threads.list[threadCount] = task.spawn(function(...)
+			threads.list[threadCount] = NiroTrack.spawn(function(...)
 				setthreadidentity(5)
 
 				Z, p = pcall(function(...)
@@ -13252,9 +13294,9 @@ end
 
 local function saveConfig(cacheOnly)
 	if not cacheOnly then
-		writefile("atlas/" .. state.config .. ".json", HttpService:JSONEncode(cfg))
+		writefile("niroX/" .. state.config .. ".json", HttpService:JSONEncode(cfg))
 	else
-		writefile("atlascache-" .. localPlayer.Name .. ".json", HttpService:JSONEncode(cache))
+		writefile("niroXcache-" .. localPlayer.Name .. ".json", HttpService:JSONEncode(cache))
 	end
 end
 
@@ -13409,7 +13451,7 @@ serializeTable = function(value, depth)
 end
 
 threads.Add = function(manager, threadId, callback)
-	local thread = task.spawn(callback)
+	local thread = NiroTrack.spawn(callback)
 
 	if thread then
 		manager.list[threadId] = thread
@@ -13476,11 +13518,11 @@ local ui = {}
 local popupRegistry = {}
 local uiParts = {}
 
-if _G.atlas then
-	_G.atlas:Destroy()
+if _G.niroX then
+	_G.niroX:Destroy()
 	local now = os.clock()
 
-	while not (not _G.atlas or not (os.clock() - now < 3)) do
+	while not (not _G.niroX or not (os.clock() - now < 3)) do
 		RunService.Heartbeat:Wait()
 	end
 end
@@ -13493,8 +13535,8 @@ local watchBlooms, watchNpcBees, watchRbcMobs, findMeteor
 do
 	ScreenGui.ScreenInsets = Enum.ScreenInsets.None
 	ScreenGui.Parent = gethui and gethui() or getService("CoreGui")
-	_G.atlas = ScreenGui
-	ScreenGui.Enabled = true -- Mist owns the visible interface; Atlas popups still need this on
+	_G.niroX = ScreenGui
+	ScreenGui.Enabled = true
 	local visible = true
 	local fieldClones = {}
 	local vector2 = Vector2.new(450, 280)
@@ -13620,7 +13662,7 @@ do
 		end
 	end))
 
-	local title = _G.title and string.find(string.lower(_G.title), "atlas") and not string.find(string.lower(_G.title), "pre") and not string.find(string.lower(_G.title), "paid") and _G.title or "Atlas Bss"
+	local title = _G.title and string.find(string.lower(_G.title), "niroX") and not string.find(string.lower(_G.title), "pre") and not string.find(string.lower(_G.title), "paid") and _G.title or "NIRO-X Bss"
 	local uicolor = _G.uicolor and _G.uicolor or Color3.fromRGB(41, 74, 122)
 	local isDesktop = ScreenGui.AbsoluteSize.X >= 850 and ScreenGui.AbsoluteSize.Y >= 500
 
@@ -14087,7 +14129,7 @@ do
 
 		local clone = uiParts.bar:Clone()
 		local indicator = clone.Indicator
-		clone.Title.Text = "Atlas Console"
+		clone.Title.Text = "NIRO-X Console"
 		clone.Parent = Frame8
 
 		clone.InputBegan:Connect(function(n)
@@ -14165,7 +14207,7 @@ do
 				TextLabel3.Parent = ScrollingFrame
 				table.insert(consoleLabels, TextLabel3)
 
-				if not state.disconnect and not (not cfg.webhook.dashboard or cfg.webhook.key == "") then
+				if not state.disconnect and not (not cfg.webhook.dashboard or Config.dashboardKey == "") then
 					local insert = table.insert
 					local v77 = pendingLogs
 					local logEntry = {}
@@ -14196,9 +14238,9 @@ do
 
 						threads:Add(threadCount, function()
 							httprequest({
-								Headers = { ["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key },
+								Headers = { ["Content-Type"] = "application/json", ["x-api-key"] = Config.dashboardKey },
 								Method = "POST",
-								Url = "https://api.gumtune.net/logs/batch_new",
+								Url = "https://mist-v4.onrender.com/logs/batch_new",
 								Body = HttpService:JSONEncode({ roblox_account_id = tostring(localPlayer.UserId), logs = payloadLogs }),
 							}, "Failed to send logs to dashboard:")
 						end)
@@ -14217,7 +14259,7 @@ do
 							threadCount += 1
 
 							threads:Add(threadCount, function()
-								discord.Send("Atlas Console", "```" .. table.concat(linesCopy, "\n") .. "```", true)
+								discord.Send("NIRO-X Console", "```" .. table.concat(linesCopy, "\n") .. "```", true)
 							end)
 						end
 					end
@@ -16935,8 +16977,6 @@ do
 		combat = ui.AddTab("Combat", "rbxassetid://10734975692", true),
 		quests = ui.AddTab("Quests", "rbxassetid://10709781824", true),
 		planters = ui.AddTab("Planters", "rbxassetid://10747362748", true),
-		toys = ui.AddTab("Toys", "rbxassetid://10747361919", true),
-		rbc = ui.AddTab("RBC", "http://www.roblox.com/asset/?id=113324128574355", true),
 		webhook = ui.AddTab("Webhook", "rbxassetid://10723426722", true),
 		config = ui.AddTab("Config", "rbxassetid://10734950309", true),
 		debug = ui.AddTab("Debug", "rbxassetid://10709782845", true),
@@ -17606,27 +17646,27 @@ do
 							Url = cfg.webhook.url,
 							Headers = { ["Content-Type"] = "application/json" },
 							Body = HttpService:JSONEncode({
-								username = "mist-v4",
-								avatar_url = MIST_AVATAR_URL,
+								username = "NIRO-X",
+								avatar_url = NIRO_AVATAR_URL,
 								content = cfg.webhook.disconnectid ~= "" and "<@!" .. cfg.webhook.disconnectid .. "> " .. kickMessage or kickMessage,
 							}),
 						}, "Failed to send webhook:")
 					end
 
-					if not (not cfg.webhook.dashboard or cfg.webhook.key == "") then
+					if not (not cfg.webhook.dashboard or Config.dashboardKey == "") then
 						local logEntries = {}
 						table.insert(logEntries, { log_level = "error", content = "Kick message: " .. kickMessage })
 
 						httprequest({
-							Headers = { ["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key },
+							Headers = { ["Content-Type"] = "application/json", ["x-api-key"] = Config.dashboardKey },
 							Method = "POST",
-							Url = "https://api.gumtune.net/logs/batch_new",
+							Url = "https://mist-v4.onrender.com/logs/batch_new",
 							Body = HttpService:JSONEncode({ roblox_account_id = tostring(localPlayer.UserId), logs = logEntries }),
 						}, "Failed to send logs to dashboard:")
 					end
 				end)
 			elseif cfg.webhook.dashboard then
-				if cfg.webhook.key ~= "" then
+				if Config.dashboardKey ~= "" then
 					threadCount += 1
 
 					threads:Add(threadCount, function()
@@ -17636,21 +17676,21 @@ do
 								Url = cfg.webhook.url,
 								Headers = { ["Content-Type"] = "application/json" },
 								Body = HttpService:JSONEncode({
-									username = "mist-v4",
-									avatar_url = MIST_AVATAR_URL,
+									username = "NIRO-X",
+									avatar_url = NIRO_AVATAR_URL,
 									content = cfg.webhook.disconnectid ~= "" and "<@!" .. cfg.webhook.disconnectid .. "> " .. kickMessage or kickMessage,
 								}),
 							}, "Failed to send webhook:")
 						end
 
-						if not (not cfg.webhook.dashboard or cfg.webhook.key == "") then
+						if not (not cfg.webhook.dashboard or Config.dashboardKey == "") then
 							local logEntries = {}
 							table.insert(logEntries, { log_level = "error", content = "Kick message: " .. kickMessage })
 
 							httprequest({
-								Headers = { ["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key },
+								Headers = { ["Content-Type"] = "application/json", ["x-api-key"] = Config.dashboardKey },
 								Method = "POST",
-								Url = "https://api.gumtune.net/logs/batch_new",
+								Url = "https://mist-v4.onrender.com/logs/batch_new",
 								Body = HttpService:JSONEncode({ roblox_account_id = tostring(localPlayer.UserId), logs = logEntries }),
 							}, "Failed to send logs to dashboard:")
 						end
@@ -53704,7 +53744,7 @@ do
 						threadCount += 1
 						tracked.cogsaws[sawEntry] = true
 
-						threads.list[threadCount] = task.delay(effectData.EndTime - workspace.ServerTime.Value, function()
+						threads.list[threadCount] = NiroTrack.delay(effectData.EndTime - workspace.ServerTime.Value, function()
 							if tracked then
 								tracked.cogsaws[sawEntry] = nil
 							end
@@ -53723,7 +53763,7 @@ do
 							threadCount += 1
 							tracked.bubbles[effectData.ID] = bubbleEntry
 
-							threads.list[threadCount] = task.delay(effectData.Dur, function()
+							threads.list[threadCount] = NiroTrack.delay(effectData.Dur, function()
 								if tracked then
 									tracked.bubbles[effectData.ID] = nil
 								end
@@ -53736,7 +53776,7 @@ do
 								threadCount += 1
 								tracked.showers[showerEntry] = true
 
-								threads.list[threadCount] = task.delay(2, function()
+								threads.list[threadCount] = NiroTrack.delay(2, function()
 									if tracked then
 										tracked.showers[showerEntry] = nil
 									end
@@ -53756,7 +53796,7 @@ do
 									tracked.flames[effectData.P] = flameData
 									threadCount += 1
 
-									threads.list[threadCount] = task.delay(flameData.T, function()
+									threads.list[threadCount] = NiroTrack.delay(flameData.T, function()
 										if not (not tracked or flameData.Dark) then
 											tracked.flames[effectData.P] = nil
 										end
@@ -53778,7 +53818,7 @@ do
 									flameEntry.Dark = effectData.D
 									flameEntry.T = math.min(effectData.T, 6)
 
-									threads.list[threadCount] = task.delay(flameEntry.T, function()
+									threads.list[threadCount] = NiroTrack.delay(flameEntry.T, function()
 										if tracked then
 											tracked.flames[effectData.P] = nil
 										end
@@ -53789,7 +53829,7 @@ do
 								threadCount += 1
 								tracked.meteors[meteorEntry] = true
 
-								threads.list[threadCount] = task.delay(effectData.FallDuration, function()
+								threads.list[threadCount] = NiroTrack.delay(effectData.FallDuration, function()
 									if tracked then
 										tracked.meteors[meteorEntry] = nil
 									end
@@ -53805,7 +53845,7 @@ do
 								threadCount += 1
 								tracked.petals[petalEntry] = true
 
-								threads.list[threadCount] = task.delay(effectData.Duration, function()
+								threads.list[threadCount] = NiroTrack.delay(effectData.Duration, function()
 									if tracked then
 										tracked.petals[petalEntry] = nil
 									end
@@ -53821,7 +53861,7 @@ do
 							threadCount += 1
 							tracked.crabcoconuts[trackedEntry] = os.time()
 
-							threads.list[threadCount] = task.delay(2.6, function()
+							threads.list[threadCount] = NiroTrack.delay(2.6, function()
 								if tracked then
 									tracked.crabcoconuts[trackedEntry] = nil
 								end
@@ -53832,7 +53872,7 @@ do
 								threadCount += 1
 								tracked.coconuts[coconutEntry] = true
 
-								threads.list[threadCount] = task.delay(effectData.Dur, function()
+								threads.list[threadCount] = NiroTrack.delay(effectData.Dur, function()
 									if tracked then
 										tracked.coconuts[coconutEntry] = nil
 									end
@@ -53843,7 +53883,7 @@ do
 							threadCount += 1
 							tracked.combococonuts[comboCoconutEntry] = true
 
-							threads.list[threadCount] = task.delay(effectData.Dur, function()
+							threads.list[threadCount] = NiroTrack.delay(effectData.Dur, function()
 								if tracked then
 									tracked.combococonuts[comboCoconutEntry] = nil
 								end
@@ -53866,7 +53906,7 @@ do
 				tracked.precisegroup[effectData.ID] = effectData.FEID
 				threadCount += 1
 
-				threads.list[threadCount] = task.delay(2.5, function()
+				threads.list[threadCount] = NiroTrack.delay(2.5, function()
 					if tracked then
 						tracked.precise2[effectData.ID] = nil
 						tracked.precisegroup[effectData.ID] = nil
@@ -53916,7 +53956,7 @@ do
 					threadCount += 1
 					tracked.tokens[tokenEntry] = true
 
-					threads.list[threadCount] = task.delay(tokenData.Dur, function()
+					threads.list[threadCount] = NiroTrack.delay(tokenData.Dur, function()
 						if tracked then
 							tracked.tokens[tokenEntry] = nil
 						end
@@ -53926,7 +53966,7 @@ do
 					threadCount += 1
 					tracked.tokenlink[tokenEntry] = true
 
-					threads.list[threadCount] = task.delay(tokenData.Dur, function()
+					threads.list[threadCount] = NiroTrack.delay(tokenData.Dur, function()
 						if tracked then
 							tracked.tokenlink[tokenEntry] = nil
 						end
@@ -53953,7 +53993,7 @@ do
 			tracked[listName][tokenData.ID] = tokenEntry
 			threadCount += 1
 
-			threads.list[threadCount] = task.delay(tokenData.EndTime - workspace.ServerTime.Value, function()
+			threads.list[threadCount] = NiroTrack.delay(tokenData.EndTime - workspace.ServerTime.Value, function()
 				if tracked then
 					tracked[listName][tokenData.ID] = nil
 				end
@@ -55165,14 +55205,14 @@ do
 			Url = cfg.webhook.url,
 			Headers = { ["Content-Type"] = "application/json" },
 			Body = HttpService:JSONEncode({
-				username = "mist-v4",
-				avatar_url = MIST_AVATAR_URL,
+				username = "NIRO-X",
+				avatar_url = NIRO_AVATAR_URL,
 				embeds = {
 					{
 						description = message,
 						author = {
 							name = title .. (showExecutor and identifyexecutor and " - " .. identifyexecutor() or ""),
-							icon_url = MIST_AVATAR_URL,
+							icon_url = NIRO_AVATAR_URL,
 						},
 					},
 				},
@@ -55205,7 +55245,7 @@ do
 			if not (existingLength + charCount + #parts[partIndex] + 1 < 3800) then
 				table.insert(extraEmbeds, {
 					description = "```" .. table.concat(chunk, "\n") .. "```",
-					author = { name = title, icon_url = MIST_AVATAR_URL },
+					author = { name = title, icon_url = NIRO_AVATAR_URL },
 				})
 
 				return
@@ -55219,7 +55259,7 @@ do
 		if #chunk > 0 then
 			payload.embeds[embedIndex] = {
 				description = "```" .. table.concat(chunk, "\n") .. "```",
-				author = { name = title, icon_url = MIST_AVATAR_URL },
+				author = { name = title, icon_url = NIRO_AVATAR_URL },
 			}
 		end
 	end
@@ -55261,7 +55301,7 @@ do
 			}, "Failed to get honey image:")
 		end
 
-		local message = { username = "mist-v4", avatar_url = MIST_AVATAR_URL, webhook = cfg.webhook.url }
+		local message = { username = "NIRO-X", avatar_url = NIRO_AVATAR_URL, webhook = cfg.webhook.url }
 		local embeds = {}
 		local embed = {}
 		local fields = {}
@@ -55275,7 +55315,7 @@ do
 
 		embed.author = {
 			name = (isTest and "Webhook Test" or "Honey Update") .. (identifyexecutor_ and " - " .. identifyexecutor_ or ""),
-			icon_url = MIST_AVATAR_URL,
+			icon_url = NIRO_AVATAR_URL,
 		}
 
 		embed.image = { url = "attachment://image.png" }
@@ -55452,18 +55492,12 @@ do
 					Body = HttpService:JSONEncode({ username = message.username, avatar_url = message.avatar_url, embeds = message.embeds }),
 				})
 			else
-				local bodyTail = "\n" .. [[--boundary
-Content-Disposition: form-data; name="file[0]"; filename="image.png"
-]] .. "Content-Type: image/png\n\n" .. honeyImage .. "\n--boundary--"
-
+				local boundary = "niroXBoundary"
 				response = http_request({
 					Method = "POST",
 					Url = cfg.webhook.url,
-					Headers = { ["Content-Type"] = "multipart/form-data; boundary=boundary" },
-					Body = [[--boundary
-Content-Disposition: form-data; name="payload_json"
-
-]] .. HttpService:JSONEncode({ username = message.username, avatar_url = message.avatar_url, embeds = message.embeds }) .. bodyTail,
+					Headers = { ["Content-Type"] = "multipart/form-data; boundary=" .. boundary },
+					Body = buildMultipart(boundary, HttpService:JSONEncode({ username = message.username, avatar_url = message.avatar_url, embeds = message.embeds }), honeyImage),
 				})
 			end
 
@@ -55495,7 +55529,7 @@ Content-Disposition: form-data; name="payload_json"
 	end
 
 	discord.SendGraph = function(v121, isTest)
-		if not (not state.disconnect and not ((not cfg.webhook.graph or cfg.webhook.graphurl == "") and (not cfg.webhook.dashboard or cfg.webhook.key == ""))) then
+		if not (not state.disconnect and not ((not cfg.webhook.graph or cfg.webhook.graphurl == "") and (not cfg.webhook.dashboard or Config.dashboardKey == ""))) then
 			return
 		end
 		local graph = v121.graph
@@ -55627,7 +55661,7 @@ Content-Disposition: form-data; name="payload_json"
 			graph.otherTime = payload.otherTime
 		end
 
-		if not (not cfg.webhook.dashboard or cfg.webhook.key == "") then
+		if not (not cfg.webhook.dashboard or Config.dashboardKey == "") then
 			local ok, result = pcall(function()
 				local copy = deepCopy(payload)
 				copy.roblox_account_id = tostring(localPlayer.UserId)
@@ -55669,9 +55703,9 @@ Content-Disposition: form-data; name="payload_json"
 				end
 
 				httprequest({
-					Headers = { ["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key },
+					Headers = { ["Content-Type"] = "application/json", ["x-api-key"] = Config.dashboardKey },
 					Method = "POST",
-					Url = "https://api.gumtune.net/graph",
+					Url = "https://mist-v4.onrender.com/graph",
 					Body = HttpService:JSONEncode(copy),
 				}, "Failed to send graph to dashboard:")
 			end)
@@ -55696,14 +55730,14 @@ Content-Disposition: form-data; name="payload_json"
 			end
 
 			local message = {
-				username = "mist-v4",
-				avatar_url = MIST_AVATAR_URL,
+				username = "NIRO-X",
+				avatar_url = NIRO_AVATAR_URL,
 				webhook = cfg.webhook.graphurl,
 				embeds = {
 					{
 						author = {
-							name = (isTest and "Webhook Test" or "mist-v4") .. (identifyexecutor_ and " - " .. identifyexecutor_ or ""),
-							icon_url = MIST_AVATAR_URL,
+							name = (isTest and "Webhook Test" or "niro-x") .. (identifyexecutor_ and " - " .. identifyexecutor_ or ""),
+							icon_url = NIRO_AVATAR_URL,
 						},
 						image = { url = "attachment://image.png" },
 					},
@@ -55726,10 +55760,10 @@ Content-Disposition: form-data; name="payload_json"
 					Method = "POST",
 					Url = cfg.webhook.graphurl,
 					Headers = { ["Content-Type"] = "multipart/form-data; boundary=boundary" },
-					Body = [[--boundary
+					Body = [[
 Content-Disposition: form-data; name="payload_json"
 
-]] .. HttpService:JSONEncode({ username = message.username, avatar_url = message.avatar_url, embeds = message.embeds }) .. "\n" .. [[--boundary
+]] .. HttpService:JSONEncode({ username = message.username, avatar_url = message.avatar_url, embeds = message.embeds }) .. "\n" .. [[
 Content-Disposition: form-data; name="file[0]"; filename="image.png"
 ]] .. "Content-Type: image/png\n\n" .. graphImage .. "\n--boundary--",
 				}, "Failed to send graph:")
@@ -55872,15 +55906,15 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 	end
 
 	discord.SendDashboard = function()
-		if cfg.webhook.key == "" or state.disconnect then
+		if Config.dashboardKey == "" or state.disconnect then
 			return
 		end
 
 		local ok, result = pcall(function()
 			local response = http_request({
 				Method = "GET",
-				Url = "https://api.gumtune.net/accounts/" .. tostring(localPlayer.UserId),
-				Headers = { ["X-API-Key"] = cfg.webhook.key },
+				Url = "https://mist-v4.onrender.com/accounts/" .. tostring(localPlayer.UserId),
+				Headers = { ["x-api-key"] = Config.dashboardKey },
 			})
 
 			if not (not response.Success or not (response.StatusCode == 200 or response.StatusCode == 204)) then
@@ -55888,9 +55922,9 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			end
 
 			if not httprequest({
-				Headers = { ["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key },
+				Headers = { ["Content-Type"] = "application/json", ["x-api-key"] = Config.dashboardKey },
 				Method = "POST",
-				Url = "https://api.gumtune.net/accounts",
+				Url = "https://mist-v4.onrender.com/accounts",
 				Body = HttpService:JSONEncode({ roblox_account_id = tostring(localPlayer.UserId), roblox_account_name = localPlayer.Name }),
 			}, "Failed to create account in dashboard:") then
 				return
@@ -56494,9 +56528,9 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			}
 
 			httprequest({
-				Headers = { ["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key },
+				Headers = { ["Content-Type"] = "application/json", ["x-api-key"] = Config.dashboardKey },
 				Method = "POST",
-				Url = "https://api.gumtune.net/macro-stats",
+				Url = "https://mist-v4.onrender.com/macro-stats",
 				Body = HttpService:JSONEncode(payload),
 			}, "Failed to send macro stats to dashboard:")
 
@@ -56538,9 +56572,9 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			end
 
 			httprequest({
-				Headers = { ["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key },
+				Headers = { ["Content-Type"] = "application/json", ["x-api-key"] = Config.dashboardKey },
 				Method = "POST",
-				Url = "https://api.gumtune.net/inventory",
+				Url = "https://mist-v4.onrender.com/inventory",
 				Body = HttpService:JSONEncode(inventoryPayload),
 			}, "Failed to send inventory to dashboard:")
 
@@ -56718,9 +56752,9 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			end
 
 			httprequest({
-				Headers = { ["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key },
+				Headers = { ["Content-Type"] = "application/json", ["x-api-key"] = Config.dashboardKey },
 				Method = "POST",
-				Url = "https://api.gumtune.net/hive-state",
+				Url = "https://mist-v4.onrender.com/hive-state",
 				Body = HttpService:JSONEncode(hivePayload),
 			}, "Failed to send hive state to dashboard:")
 
@@ -56738,9 +56772,9 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			end
 
 			httprequest({
-				Headers = { ["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key },
+				Headers = { ["Content-Type"] = "application/json", ["x-api-key"] = Config.dashboardKey },
 				Method = "POST",
-				Url = "https://api.gumtune.net/sticker-index",
+				Url = "https://mist-v4.onrender.com/sticker-index",
 				Body = HttpService:JSONEncode(stickerPayload),
 			}, "Failed to send sticker index to dashboard:")
 		end)
@@ -62985,7 +63019,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			if not trackedKey then
 				touchedMarks[object] = true
 
-				task.delay(3, function()
+				NiroTrack.delay(3, function()
 					touchedMarks[object] = nil
 				end)
 			elseif trackedKey ~= "flames" then
@@ -63011,7 +63045,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 
 			touchedMarks[part] = true
 
-			task.delay(1, function()
+			NiroTrack.delay(1, function()
 				touchedMarks[part] = nil
 			end)
 
@@ -63238,7 +63272,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 					if not preciseMark.Parent or os.clock() - now > 4 then
 						touchedMarks[preciseMark] = true
 
-						task.delay(3, function()
+						NiroTrack.delay(3, function()
 							touchedMarks[preciseMark] = nil
 						end)
 
@@ -63249,7 +63283,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 
 			touchedMarks[preciseMark] = true
 
-			task.delay(3, function()
+			NiroTrack.delay(3, function()
 				touchedMarks[preciseMark] = nil
 			end)
 
@@ -63284,7 +63318,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 					local best = nil
 					touchedMarks[mark] = true
 
-					task.delay(3, function()
+					NiroTrack.delay(3, function()
 						touchedMarks[mark] = nil
 					end)
 
@@ -63352,7 +63386,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 					if not tracked.precise2[mark.ID] or os.clock() - now > 4 then
 						touchedMarks[mark] = true
 
-						task.delay(3, function()
+						NiroTrack.delay(3, function()
 							touchedMarks[mark] = nil
 						end)
 
@@ -63363,7 +63397,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 
 			touchedMarks[mark] = true
 
-			task.delay(3, function()
+			NiroTrack.delay(3, function()
 				touchedMarks[mark] = nil
 			end)
 
@@ -63398,7 +63432,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 					local best = nil
 					touchedMarks[mark] = true
 
-					task.delay(3, function()
+					NiroTrack.delay(3, function()
 						touchedMarks[mark] = nil
 					end)
 
@@ -64497,7 +64531,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 							end
 
 							planterInfo.timers[waxType][trackedPlanter.name] = os.time()
-							writefile("atlasplanters-" .. localPlayer.Name .. ".json", HttpService:JSONEncode(planterInfo.timers))
+							writefile("niroXplanters-" .. localPlayer.Name .. ".json", HttpService:JSONEncode(planterInfo.timers))
 							harvestPlanter(trackedPlanter)
 						end
 					end
@@ -74994,7 +75028,7 @@ do
 									end
 
 									if not state.disconnect and not (not cfg.webhook.enabled or cfg.webhook.url == "") then
-										discord.Send("Atlas Progression", "Purchasing " .. nextItem .. "\nTimestamp: <t:" .. os.time() .. ":R>")
+										discord.Send("NIRO-X Progression", "Purchasing " .. nextItem .. "\nTimestamp: <t:" .. os.time() .. ":R>")
 									end
 
 									task.wait(0.25)
@@ -75341,7 +75375,7 @@ do
 				end
 			end
 
-			setField(autofarm.field1)
+			setField(Config.selectedField)
 			local options = { blooms = autofarm.farmblooms }
 
 			if not cfg.misc.follow or cfg.misc.follow == "None" then
@@ -75355,7 +75389,7 @@ do
 					local field1start = state.field1start
 
 					if os.clock() - field1start < autofarm.fieldinterval * 60 then
-						setField(autofarm.field1)
+						setField(Config.selectedField)
 						v136 = true
 					end
 
@@ -75383,7 +75417,7 @@ do
 							state.field1start = os.clock()
 							state.field2start = nil
 							state.field3start = nil
-							setField(autofarm.field1)
+							setField(Config.selectedField)
 						else
 							setField(autofarm.field3)
 						end
@@ -75829,7 +75863,7 @@ ScreenGui.Destroying:Connect(function()
 	ui = nil
 	logger = nil
 	mobileToggleButton = nil
-	_G.atlas = nil
+	_G.niroX = nil
 end)
 
 connections:Add("robloxmenu", getService("GuiService").MenuOpened:Connect(function()
@@ -75948,17 +75982,19 @@ end
 
 logger.log("Started")
 
-if not isfolder("atlas") then
-	makefolder("atlas")
+if not isfolder("niroX") then
+	makefolder("niroX")
 end
 
-writefile("atlas/default.json", HttpService:JSONEncode(cfg))
+if not isfile("niroX/default.json") then
+	writefile("niroX/default.json", HttpService:JSONEncode(cfg))
+end
 
-if isfile("atlas-" .. localPlayer.Name .. ".json") then
-	local lastConfigName = readfile("atlas-" .. localPlayer.Name .. ".json")
+if isfile("niroX-" .. localPlayer.Name .. ".json") then
+	local lastConfigName = readfile("niroX-" .. localPlayer.Name .. ".json")
 
-	if isfile("atlas/" .. lastConfigName) then
-		local ok, result = pcall(HttpService.JSONDecode, HttpService, readfile("atlas/" .. lastConfigName))
+	if isfile("niroX/" .. lastConfigName) then
+		local ok, result = pcall(HttpService.JSONDecode, HttpService, readfile("niroX/" .. lastConfigName))
 
 		if not ok then
 			warn(result)
@@ -75973,10 +76009,10 @@ end
 if not state.config then
 	state.config = "Preset 1"
 
-	if not isfile("atlas/Preset 1.json") then
+	if not isfile("niroX/Preset 1.json") then
 		saveConfig()
 	else
-		local ok, result = pcall(HttpService.JSONDecode, HttpService, readfile("atlas/Preset 1.json"))
+		local ok, result = pcall(HttpService.JSONDecode, HttpService, readfile("niroX/Preset 1.json"))
 
 		if not ok then
 			warn(result)
@@ -75987,8 +76023,8 @@ if not state.config then
 	end
 end
 
-if isfile("atlascache-" .. localPlayer.Name .. ".json") then
-	local ok, result = pcall(HttpService.JSONDecode, HttpService, readfile("atlascache-" .. localPlayer.Name .. ".json"))
+if isfile("niroXcache-" .. localPlayer.Name .. ".json") then
+	local ok, result = pcall(HttpService.JSONDecode, HttpService, readfile("niroXcache-" .. localPlayer.Name .. ".json"))
 
 	if not ok then
 		warn(result)
@@ -75999,8 +76035,8 @@ if isfile("atlascache-" .. localPlayer.Name .. ".json") then
 	end
 end
 
-if isfile("atlasplanters-" .. localPlayer.Name .. ".json") then
-	local ok, timers = pcall(HttpService.JSONDecode, HttpService, readfile("atlasplanters-" .. localPlayer.Name .. ".json"))
+if isfile("niroXplanters-" .. localPlayer.Name .. ".json") then
+	local ok, timers = pcall(HttpService.JSONDecode, HttpService, readfile("niroXplanters-" .. localPlayer.Name .. ".json"))
 
 	if not ok then
 		warn(timers)
@@ -76029,12 +76065,7 @@ do
 	if not userId or tonumber(tostring(userId)) ~= userId or not (not (userId <= 0) and not (not loadTime or tonumber(tostring(loadTime)) ~= loadTime or not (not (loadTime < 1.7e9) and not (loadTime > 2e9 or not (not isfunctionhooked(os.time) and not isfunctionhooked(os.date) and not isfunctionhooked(gameApi.ClientStatCache.Get)))))) then
 		return
 	end
-	local userFlag = userIdFlags[userId]
 
-	-- Removed the flagged-user remote loader / decoy loop / crash branch.
-
-
-	-- Atlas runtime initialization continues without the old user-flag gate.
 	if true then
 		local userId2 = localPlayer.UserId
 
@@ -77136,7 +77167,7 @@ which bees and get all 3 targets if
 
 				local monthlyFolder = planters.AddFolder("Monthly Rewards", true)
 				local rewards = cfg.planters.rewards
-				monthlyFolder.AddLabel("Warning: Deleting atlasplanters.json will reset all timers.")
+				monthlyFolder.AddLabel("Warning: Deleting niroXplanters.json will reset all timers.")
 				controls["Auto Monthly Rewards"] = monthlyFolder.AddSwitch("Auto Monthly Rewards", nil, rewards, "enabled")
 				monthlyFolder.AddSwitch("Farm Super Smoothie", nil, rewards, "smoothie", { Tooltip = "This will plant POP in Bamboo Field" })
 				monthlyFolder.AddSwitch("Farm Swirled Wax", nil, rewards, "swirledwax")
@@ -78397,7 +78428,7 @@ more accurate dodging]],
 				dashboardFolder.AddLabel("Made by rosegoldisntgay")
 
 				dashboardFolder.AddButton("Copy Link", function()
-					setclipboard("https://gumtune.net")
+					setclipboard("https://mist-v4.onrender.com")
 					ui.Notify("Dashboard", "Copied dashboard link to clipboard")
 				end, 86)
 
@@ -78571,19 +78602,19 @@ more accurate dodging]],
 
 				configDropdown.SetValue(config2)
 
-				for _, configPath in ipairs(listfiles("atlas")) do
+				for _, configPath in ipairs(listfiles("niroX")) do
 					local normalizedPath = string.gsub(configPath, "\\", "/")
 
-					if not (normalizedPath == "atlas/default.json" or normalizedPath == "atlas/default.json" or not string.find(normalizedPath, ".json")) then
+					if not (normalizedPath == "niroX/default.json" or normalizedPath == "niroX/default.json" or not string.find(normalizedPath, ".json")) then
 						local add = configDropdown.Add
-						local configName = string.gsub(string.gsub(normalizedPath, "atlas/", ""), ".json", "")
+						local configName = string.gsub(string.gsub(normalizedPath, "niroX/", ""), ".json", "")
 						add(configName)
 					end
 				end
 
 				Settings.AddTextBox("Autoload For Username", function(username)
 					if username ~= "" then
-						writefile("atlas-" .. username .. ".json", config2 .. ".json")
+						writefile("niroX-" .. username .. ".json", config2 .. ".json")
 						ui.Notify("Config", "Set autoload for " .. username .. " to " .. config2)
 					else
 						ui.Notify("Config", "Invalid username")
@@ -78595,17 +78626,17 @@ more accurate dodging]],
 						ui.Notify("Config", "Invalid config name")
 					elseif string.len(config3) > 50 then
 						ui.Notify("Config", "Config name too long")
-					elseif not isfile("atlas/" .. config2 .. ".json") then
+					elseif not isfile("niroX/" .. config2 .. ".json") then
 						ui.Notify("Config", "Config not found")
 					else
 						configDropdown.Remove(config2)
 						configDropdown.Add(config3)
-						writefile("atlas/" .. config3 .. ".json", readfile("atlas/" .. config2 .. ".json"))
-						delfile("atlas/" .. config2 .. ".json")
+						writefile("niroX/" .. config3 .. ".json", readfile("niroX/" .. config2 .. ".json"))
+						delfile("niroX/" .. config2 .. ".json")
 
 						if state.config == config2 then
 							state.config = config3
-							writefile("atlas-" .. localPlayer.Name .. ".json", config3 .. ".json")
+							writefile("niroX-" .. localPlayer.Name .. ".json", config3 .. ".json")
 						end
 
 						config2 = config3
@@ -78615,10 +78646,10 @@ more accurate dodging]],
 				end, nil, nil, { Clear = true, Size = 200 })
 
 				Settings.AddButton("Export Config To Clipboard", function()
-					if not isfile("atlas/" .. config2 .. ".json") then
+					if not isfile("niroX/" .. config2 .. ".json") then
 						ui.Notify("Config", "Config not found")
 					else
-						local ok, result = pcall(HttpService.JSONDecode, HttpService, readfile("atlas/" .. config2 .. ".json"))
+						local ok, result = pcall(HttpService.JSONDecode, HttpService, readfile("niroX/" .. config2 .. ".json"))
 
 						if not ok then
 							warn(result)
@@ -78635,7 +78666,7 @@ more accurate dodging]],
 				end, 175)
 
 				Settings.AddButton("Delete Config", function()
-					if not isfile("atlas/" .. config2 .. ".json") then
+					if not isfile("niroX/" .. config2 .. ".json") then
 						ui.Notify("Config", "Config not found")
 					elseif state.config ~= config2 then
 						if not now or os.clock() - now > 5 then
@@ -78644,7 +78675,7 @@ more accurate dodging]],
 						else
 							configDropdown.Remove(config2)
 							configDropdown.SetValue(state.config)
-							delfile("atlas/" .. config2 .. ".json")
+							delfile("niroX/" .. config2 .. ".json")
 							ui.Notify("Config", "Deleted config " .. config2)
 						end
 					else
@@ -78653,34 +78684,41 @@ more accurate dodging]],
 				end, 96)
 
 				Settings.AddButton("Load Config", function()
-					if not isfile("atlas/" .. config2 .. ".json") then
+					if not isfile("niroX/" .. config2 .. ".json") then
 						ui.Notify("Config", "Config not found")
 					else
-						writefile("atlas-" .. localPlayer.Name .. ".json", config2 .. ".json")
-						task.wait(0.1)
-						loadstring(game:HttpGet(getUrl("script.lua")))()
+						local okLoad, loaded = pcall(HttpService.JSONDecode, HttpService, readfile("niroX/" .. config2 .. ".json"))
+						if not okLoad then
+							ui.Notify("Config Error", "Failed to load config")
+						else
+							writefile("niroX-" .. localPlayer.Name .. ".json", config2 .. ".json")
+							state.config = config2
+							mergeTable(cfg, loaded)
+							saveConfig()
+							ui.Notify("Config", "Loaded " .. config2 .. ". Restart the script to refresh every toggle")
+						end
 					end
 				end, 86)
 
 				Settings.AddHorizontalAlignment(10)
 
-				Settings.AddDropdown("Create Config", { "Default", "Blue", "Red" }, nil, function(presetType)
+				Settings.AddDropdown("Create Config", { "Default" }, nil, function(presetType)
 					local fileName = "Preset 1.json"
 
-					while isfile("atlas/" .. fileName) do
+					while isfile("niroX/" .. fileName) do
 						fileName = string.gsub(fileName, "%d", function(n)
 							return tonumber(n) + 1
 						end)
 					end
 
 					if presetType == "Default" then
-						writefile("atlas/" .. fileName, readfile("atlas/default.json"))
+						writefile("niroX/" .. fileName, readfile("niroX/default.json"))
 					elseif presetType ~= "Blue" then
 						if presetType == "Red" then
-							writefile("atlas/" .. fileName, game:HttpGet(getUrl("configred.json")))
+							writefile("niroX/" .. fileName, game:HttpGet(getUrl("configred.json")))
 						end
 					else
-						writefile("atlas/" .. fileName, game:HttpGet(getUrl("configblue.json")))
+						writefile("niroX/" .. fileName, game:HttpGet(getUrl("configblue.json")))
 					end
 
 					ui.Notify("Config", "Created config " .. string.gsub(fileName, ".json", ""))
@@ -78703,7 +78741,7 @@ more accurate dodging]],
 
 						local fileName = "Preset 1.json"
 
-						while isfile("atlas/" .. fileName) do
+						while isfile("niroX/" .. fileName) do
 							fileName = string.gsub(fileName, "%d", function(n)
 								return tonumber(n) + 1
 							end)
@@ -78723,7 +78761,7 @@ more accurate dodging]],
 						local add = configDropdown.Add
 						local baseName = string.gsub(fileName, ".json", "")
 						add(baseName)
-						writefile("atlas/" .. fileName, HttpService:JSONEncode(result))
+						writefile("niroX/" .. fileName, HttpService:JSONEncode(result))
 						ui.Notify("Config", "Imported config as " .. string.gsub(fileName, ".json", ""))
 					end
 				end, nil, nil, { Clear = true, Size = 200 })
@@ -78743,8 +78781,8 @@ more accurate dodging]],
 					end
 					local text = state.hive.Display.Gui.Frame.OwnerName.Text
 
-					if not enabled or text == "Atlas" then
-						if not enabled and text == "Atlas" then
+					if not enabled or text == "NIRO-X" then
+						if not enabled and text == "NIRO-X" then
 							for _, child in ipairs(workspace.Honeycombs:GetChildren()) do
 								local value = child.Owner.Value
 								child.Display.Gui.Frame.OwnerName.Text = value and value.Name or ""
@@ -78761,14 +78799,14 @@ more accurate dodging]],
 						end
 					else
 						for _, child in ipairs(workspace.Honeycombs:GetChildren()) do
-							child.Display.Gui.Frame.OwnerName.Text = "Atlas"
+							child.Display.Gui.Frame.OwnerName.Text = "NIRO-X"
 						end
 
 						for _, child in ipairs(workspace.HivePlatforms:GetChildren()) do
 							local Circle = child:FindFirstChild("Circle")
 
 							if Circle then
-								Circle.SurfaceGui.TextLabel.Text = "Atlas"
+								Circle.SurfaceGui.TextLabel.Text = "NIRO-X"
 							end
 						end
 					end
@@ -78798,7 +78836,7 @@ more accurate dodging]],
 					ScreenGui.Button.Visible = false
 				end, "misc", "mobiletoggle")
 
-				Debug.AddSwitch("Show Atlas Console", function(n)
+				Debug.AddSwitch("Show NIRO-X Console", function(n)
 					logger.toggle(n)
 				end, "misc", "console")
 
@@ -78814,7 +78852,7 @@ more accurate dodging]],
 public server.
 Are you sure you want to enable it?]])
 					end
-				end, "misc", "autorejoin2", { Tooltip = "You need to have atlas in your\nautoexec folder" })
+				end, "misc", "autorejoin2", { Tooltip = "You need to have niroX in your\nautoexec folder" })
 
 				Debug.Toggle(true)
 
@@ -79702,8 +79740,7 @@ Are you sure you want to enable it?]])
 				detectedFolder.Toggle(true, true)
 			end
 
-			-- Public runtime seam consumed by Mist's existing UI.
-			_G.MistAtlasEngine = {
+			_G.NiroXEngine = {
 				popups = popupRegistry,
 				openPopup = function(index)
 					local entry = popupRegistry[index]
@@ -79754,39 +79791,38 @@ Are you sure you want to enable it?]])
 	end
 end
 
--- Removed Atlas blacklist kick and crash tail; they are not engine functionality.
 return
 
 ]=]
 		local compiler = loadstring or load
-		if type(compiler) ~= "function" then error("Atlas engine requires a Lua compiler", 2) end
-		local chunk, compileError = compiler(atlasSource, "@Atlas-Embedded")
-		if not chunk then error("Atlas compile failed: " .. tostring(compileError), 2) end
+		if type(compiler) ~= "function" then error("NIRO-X engine requires a Lua compiler", 2) end
+		local chunk, compileError = compiler(niroXSource, "@NIRO-X-Embedded")
+		if not chunk then error("NIRO-X compile failed: " .. tostring(compileError), 2) end
 		local ok, runError = pcall(chunk)
-		if not ok then error("Atlas initialization failed: " .. tostring(runError), 2) end
-		local engine = env.MistAtlasEngine or _G.MistAtlasEngine
-		if type(engine) ~= "table" then error("Atlas initialized without exporting its runtime", 2) end
-		local atlasGui = _G.atlas
-		if atlasGui then pcall(function() atlasGui.Enabled = false end) end
+		if not ok then error("NIRO-X initialization failed: " .. tostring(runError), 2) end
+		local engine = env.NiroXEngine or _G.NiroXEngine
+		if type(engine) ~= "table" then error("NIRO-X initialized without exporting its runtime", 2) end
+		local niroXGui = _G.niroX
+		if niroXGui then pcall(function() niroXGui.Enabled = false end) end
 		return engine
 	end
 
-env["__mist-v4"] = {
+env["__niro-x"] = {
 	shutdown = shutdown,
 	config = Config,
 	stats = Stats,
 	logger = Logger,
-	loadAtlasEngine = loadAtlasEngine,
-	atlasEngine = nil,
+	loadNiroXEngine = loadNiroXEngine,
+	niroXEngine = nil,
 }
 
-task.spawn(function()
-	local ok, engineOrError = pcall(loadAtlasEngine)
+NiroTrack.spawn(function()
+	local ok, engineOrError = pcall(loadNiroXEngine)
 	if not ok or type(engineOrError) ~= "table" then
-		Logger.err("[Atlas] Engine initialization failed: " .. tostring(engineOrError))
+		Logger.err("[NIRO-X] Engine initialization failed: " .. tostring(engineOrError))
 		return
 	end
-	env["__mist-v4"].atlasEngine = engineOrError
+	env["__niro-x"].niroXEngine = engineOrError
 	local function copyScalars(src, depth)
 		local out = {}
 		for k, v in pairs(src) do
@@ -79810,49 +79846,48 @@ task.spawn(function()
 		end
 	end
 	local lastSnapshot = nil
-	ConfigSaver.snapshotAtlas = function()
+	ConfigSaver.snapshotNiroX = function()
 		if type(engineOrError.cfg) ~= "table" then return end
 		local snap = copyScalars(engineOrError.cfg, 0)
 		local encoded = Services.HttpService:JSONEncode(snap)
 		if encoded == lastSnapshot then return end
 		lastSnapshot = encoded
-		Config.atlasSettings = snap
+		Config.niroXSettings = snap
 		ConfigSaver.queue()
 	end
-	if type(Config.atlasSettings) == "table" and type(engineOrError.cfg) == "table" then
-		pcall(mergeInto, engineOrError.cfg, Config.atlasSettings)
+	if type(Config.niroXSettings) == "table" and type(engineOrError.cfg) == "table" then
+		pcall(mergeInto, engineOrError.cfg, Config.niroXSettings)
 	end
-	task.spawn(function()
+	NiroTrack.spawn(function()
 		while Runtime.alive do
 			task.wait(3)
-			pcall(ConfigSaver.snapshotAtlas)
+			pcall(ConfigSaver.snapshotNiroX)
 		end
 	end)
-	-- Apply the current Mist farm master setting before starting Atlas.
-	for label, path in pairs(MIST_ATLAS_TOGGLE_PATHS) do
-		local value = MIST_ATLAS_TOGGLE_VALUES[label]
+	for label, path in pairs(NIROX_TOGGLE_PATHS) do
+		local value = NIROX_TOGGLE_VALUES[label]
 		if value == nil and label == "Auto Farm" then value = Config.autoFarm == true end
 		if value ~= nil then pcall(engineOrError.set, path, value == true) end
 	end
 	if Config.running and Config.autoFarm then
 		local started, startError = pcall(engineOrError.start)
-		if not started then Logger.err("[Atlas] Start failed: " .. tostring(startError)) end
+		if not started then Logger.err("[NIRO-X] Start failed: " .. tostring(startError)) end
 	end
-	Logger.info("[Atlas] Runtime connected to Mist controls")
+	Logger.info("[NIRO-X] Runtime connected to NIRO-X controls")
 end)
 
 StatusWidget.Visible = Config.statusWidget
 FPSWidget.Visible = Config.fpsMonitor
 showPage("home")
 pcall(playBootIntro)
-task.delay(5.2, function()
+NiroTrack.delay(5.2, function()
 	MainWindow.Visible = true
 	AppShell.Visible = true
 	BgLayer.Visible = true
 	if UI.BootRoot then UI.BootRoot:Destroy() UI.BootRoot = nil end
 end)
 local lastWalkTick = 0
-Runtime.walkConn = Services.RunService.Heartbeat:Connect(function()
+Runtime.walkConn = NiroTrack.conn(Services.RunService.Heartbeat:Connect(function()
 	if not Runtime.alive then
 		if Runtime.walkConn then
 			Runtime.walkConn:Disconnect()
@@ -79869,14 +79904,14 @@ Runtime.walkConn = Services.RunService.Heartbeat:Connect(function()
 	if hum then
 		pcall(Actions.applyWalkSpeed, hum)
 	end
-end)
-task.spawn(function()
+end))
+NiroTrack.spawn(function()
 	while Runtime.alive do
 		local ok, applied = pcall(UI.remoteTick)
 		task.wait((ok and applied) and 0.3 or 2)
 	end
 end)
-task.spawn(function()
+NiroTrack.spawn(function()
 	while Runtime.alive do
 		task.wait(2)
 		if Compat.canFile then
@@ -79888,8 +79923,7 @@ end)
 pcall(function()
 	table.insert(Runtime.connections, LocalPlayer.OnTeleport:Connect(function() pcall(ConfigSaver.flush) end))
 end)
-Logger.info("[mist-v4] Hub initialized for " .. LocalPlayer.Name)
-print("[mist-v4] Loaded UI successfully into " .. tostring(ScreenGui.Parent))
--- Mist coordinator retired: Atlas owns farming automation.
+Logger.info("[niro-x] Hub initialized for " .. LocalPlayer.Name)
+print("[niro-x] Loaded UI successfully into " .. tostring(ScreenGui.Parent))
 end
 buildTail()
