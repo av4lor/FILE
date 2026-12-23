@@ -8098,7 +8098,7 @@ end
 
 -- Widgets: 60 px wide (25% wider than the 48 px version), status height 116
 -- and FPS monitor height 100 (2x the old 58 / 50 px heights).
-local SWW, SWSH, SWHH = 60, 116, 100
+local SWW, SWSH, SWHH = 45, 87, 75  -- 25% narrower and 25% shorter than before
 StatusWidget = mkCard(UDim2.new(1, -SWW - 12, 0, 70), SWW, SWSH)
 SWDotHalo, UI.SWDot = cDot(StatusWidget, 9, 10)
 SWState = cLabel(StatusWidget, 17, 3, 40, "Farming", 7, false)
@@ -8806,6 +8806,9 @@ end
 
 local function syncDashboard()
 	local key = tostring(Config.dashboardKey or ""):gsub("%s+", "")
+	if key ~= "" and not key:match("^mxst_%x%x%x%x%x%x$") then
+		return false, "old or invalid key - generate a new mxst_ key on the dashboard and paste it"
+	end
 	local base = dashboardBase()
 	if key == "" then
 		return false, "no dashboard key set"
@@ -8940,6 +8943,9 @@ local function fetchGraphPng()
 	local key = tostring(Config.dashboardKey or ""):gsub("%s+", "")
 	if base == "" or key == "" then
 		return nil, "dashboard not configured"
+	end
+	if not key:match("^mxst_%x%x%x%x%x%x$") then
+		return nil, "old or invalid key - generate a new mxst_ key on the dashboard and paste it"
 	end
 	local res, err = httpRequest({
 		Url = base .. "/api/graph.png?key=" .. key,
