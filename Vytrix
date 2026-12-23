@@ -236,7 +236,11 @@ local Themes = {
 	{ name = "Void", am = "#e5e5e5", am2 = "#9ca3af", vi = "#6b7280", bg0 = "#070707", c1 = "#141414", c2 = "#1c1c1c", c3 = "#262626", c4 = "#222222", bd = "#3a3a3a", pn = "#101010", pna = 0.15, ln = "#ffffff", lna = 0.88, tx = "#f5f5f5", mu = "#9a9a9a", rd = "#ff5d6c", gn = "#6dffb0" },
 	{ name = "Sunset", am = "#ffb347", am2 = "#ff5e62", vi = "#c471ed", bg0 = "#120815", c1 = "#241028", c2 = "#2f1634", c3 = "#3b1d40", c4 = "#4a2150", bd = "#65306b", pn = "#1e0e20", pna = 0.18, ln = "#ffb347", lna = 0.82, tx = "#fff4eb", mu = "#b58fae", rd = "#ff5d6c", gn = "#6dffb0" },
 	{ name = "Ocean", am = "#5eead4", am2 = "#0ea5e9", vi = "#818cf8", bg0 = "#04101a", c1 = "#0a1f30", c2 = "#102a40", c3 = "#163650", c4 = "#15395a", bd = "#24506f", pn = "#081824", pna = 0.18, ln = "#5eead4", lna = 0.84, tx = "#ecfeff", mu = "#89aabd", rd = "#ff5d6c", gn = "#6dffb0" },
-	{ name = "Dashboard Dark", am = "#f4f4f5", am2 = "#b9b9bf", vi = "#b9b9bf", bg0 = "#0a0a0b", c1 = "#111112", c2 = "#171718", c3 = "#1f1f21", c4 = "#242426", bd = "#262629", pn = "#0e0e0f", pna = 0.20, ln = "#34343a", lna = 0.84, tx = "#f4f4f5", mu = "#8d8d95", rd = "#ff5d6c", gn = "#6dffb0" },
+	{ name = "Dark", am = "#f4f4f5", am2 = "#b9b9bf", vi = "#b9b9bf", bg0 = "#0a0a0b", c1 = "#111112", c2 = "#171718", c3 = "#1f1f21", c4 = "#242426", bd = "#262629", pn = "#0e0e0f", pna = 0.20, ln = "#34343a", lna = 0.84, tx = "#f4f4f5", mu = "#8d8d95", rd = "#ff5d6c", gn = "#6dffb0" },
+	{ name = "White", am = "#2a2d3a", am2 = "#5b6172", vi = "#6b7285", bg0 = "#e9ebf2", c1 = "#f7f8fb", c2 = "#eef0f5", c3 = "#e3e6ee", c4 = "#dde1ea", bd = "#c9ceda", pn = "#f7f8fb", pna = 0.35, ln = "#c9ceda", lna = 0.6, tx = "#15161a", mu = "#5b6172", rd = "#d64545", gn = "#1f9d62" },
+	{ name = "Midnight", am = "#dbe8ff", am2 = "#7fb2ff", vi = "#4f7cff", bg0 = "#0b1530", c1 = "#13224a", c2 = "#182a5a", c3 = "#1e3368", c4 = "#23397a", bd = "#2c4690", pn = "#0c1834", pna = 0.25, ln = "#2c4690", lna = 0.7, tx = "#f2f6ff", mu = "#9fb4dd", rd = "#ff7a8a", gn = "#7bf7c0" },
+	{ name = "Sand", am = "#e08a4a", am2 = "#c46a2e", vi = "#b8723a", bg0 = "#f2e6cf", c1 = "#fbf3e4", c2 = "#f5ead3", c3 = "#efdfbf", c4 = "#e8d4ad", bd = "#d9bf93", pn = "#fbf3e4", pna = 0.35, ln = "#d9bf93", lna = 0.6, tx = "#3b2a16", mu = "#7a6244", rd = "#c2412d", gn = "#2e8b57" },
+	{ name = "Pine", am = "#6dffb0", am2 = "#10b981", vi = "#22d3ee", bg0 = "#0a1f17", c1 = "#12301f", c2 = "#17392a", c3 = "#1d4433", c4 = "#22503c", bd = "#2b6248", pn = "#0c2016", pna = 0.25, ln = "#2b6248", lna = 0.7, tx = "#eafff4", mu = "#8fc7a8", rd = "#ff7a7a", gn = "#6dffb0" },
 }
 
 local LogoNames = { "mist-v4 Star" }
@@ -11128,35 +11132,125 @@ runTab("config", function()
 local cfgPage = makePage("config", "Config")
 local cfgL, cfgR = makeTwoCols(cfgPage, 2)
 local cfgTh = select(2, makeCard(cfgL, "Theme", false, 1))
-local swRow = Utils.new("Frame", { Size = UDim2.new(1, 0, 0, 32), BackgroundTransparency = 1 }, cfgTh)
-Utils.new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 8) }, swRow)
 local thNameLbl = addNote(cfgTh, UI.theme.name .. " theme")
-local swButtons = {}
+local themeBtn = Utils.new("TextButton", {
+	Size = UDim2.new(1, 0, 0, 34),
+	BackgroundColor3 = Utils.hex(UI.theme.c2),
+	Text = "Choose theme",
+	TextColor3 = Utils.hex(UI.theme.tx),
+	Font = Enum.Font.GothamMedium,
+	TextSize = 12,
+	AutoButtonColor = false,
+}, cfgTh)
+Utils.corner(themeBtn, 9)
+Utils.stroke(themeBtn, Utils.hex(UI.theme.bd), 1, 0.3)
+
+-- Theme popup (matches the dashboard's): five theme cards with a star preview, a checkmark on the
+-- current theme, and a background row.
+local POPUP_THEMES = {}
 for i, th in ipairs(Themes) do
-	local sb = Utils.new("TextButton", {
-		Size = UDim2.fromOffset(26, 26),
-		BackgroundColor3 = Utils.hex(th.am),
-		Text = "",
-		AutoButtonColor = false,
-	}, swRow)
-	Utils.corner(sb, 13)
-	Utils.new("UIGradient", { Color = ColorSequence.new(Utils.hex(th.am), Utils.hex(th.vi)), Rotation = 45 }, sb)
-	local sbs = Utils.stroke(sb, Color3.new(1, 1, 1), 2, i == Config.themeIndex and 0 or 1)
-	swButtons[i] = sbs
-	sb.MouseButton1Click:Connect(function()
-		Config.themeIndex = i
+	if th.name == "Dark" or th.name == "White" or th.name == "Midnight" or th.name == "Sand" or th.name == "Pine" then
+		table.insert(POPUP_THEMES, { index = i, theme = th })
+	end
+end
+local ThemePopup = Utils.new("Frame", {
+	Name = "ThemePopup",
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.fromScale(0.5, 0.5),
+	Size = UDim2.fromOffset(560, 330),
+	BackgroundColor3 = Utils.hex(UI.theme.bg0),
+	Visible = false,
+	ZIndex = 300,
+}, ScreenGui)
+Utils.corner(ThemePopup, 14)
+Utils.stroke(ThemePopup, Color3.new(1, 1, 1), 1, 0.85)
+local popupTitle = Utils.new("TextLabel", {
+	Position = UDim2.fromOffset(20, 14), Size = UDim2.fromOffset(300, 34), BackgroundTransparency = 1,
+	Text = "Theme", TextColor3 = Utils.hex(UI.theme.tx), Font = Enum.Font.GothamBold, TextSize = 26,
+	TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 301,
+}, ThemePopup)
+local popupClose = Utils.new("TextButton", {
+	AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -14, 0, 16), Size = UDim2.fromOffset(28, 28),
+	BackgroundTransparency = 1, Text = "x", TextColor3 = Utils.hex(UI.theme.mu), Font = Enum.Font.GothamBold,
+	TextSize = 18, ZIndex = 301,
+}, ThemePopup)
+
+local popupCards = {}
+local function refreshPopupSelection()
+	for _, c in ipairs(popupCards) do
+		local selected = (c.index == Config.themeIndex)
+		c.stroke.Color = selected and Color3.new(1, 1, 1) or Utils.hex(UI.theme.bd)
+		c.stroke.Transparency = selected and 0 or 0.4
+		c.check.Visible = selected
+	end
+end
+for n, entry in ipairs(POPUP_THEMES) do
+	local th = entry.theme
+	local card = Utils.new("TextButton", {
+		Position = UDim2.fromOffset(20 + (n - 1) * 106, 64), Size = UDim2.fromOffset(96, 120),
+		BackgroundColor3 = Utils.hex(th.c1), Text = "", AutoButtonColor = false, ZIndex = 301,
+	}, ThemePopup)
+	Utils.corner(card, 12)
+	local cstroke = Utils.stroke(card, Utils.hex(th.bd), 2, 0.4)
+	local preview = Utils.new("Frame", {
+		Size = UDim2.new(1, 0, 0, 72), BackgroundColor3 = Utils.hex(th.bg0), BorderSizePixel = 0, ZIndex = 302,
+	}, card)
+	Utils.corner(preview, 12)
+	local star = Utils.new("TextLabel", {
+		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(60, 60),
+		BackgroundTransparency = 1, Text = "★", TextColor3 = Utils.hex(th.am), Font = Enum.Font.GothamBold,
+		TextSize = 46, ZIndex = 303,
+	}, preview)
+	local nameLbl = Utils.new("TextLabel", {
+		Position = UDim2.fromOffset(10, 80), Size = UDim2.new(1, -36, 0, 22), BackgroundTransparency = 1,
+		Text = th.name, TextColor3 = Utils.hex(th.tx), Font = Enum.Font.GothamMedium, TextSize = 13,
+		TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 302,
+	}, card)
+	local check = Utils.new("TextLabel", {
+		AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -8, 0, 80), Size = UDim2.fromOffset(16, 22),
+		BackgroundTransparency = 1, Text = "✓", TextColor3 = Utils.hex(th.tx), Font = Enum.Font.GothamBold,
+		TextSize = 14, Visible = false, ZIndex = 302,
+	}, card)
+	card.MouseButton1Click:Connect(function()
+		Config.themeIndex = entry.index
 		Config.customAccent = ""
 		applyThemeAll()
 		refreshAllLogos()
 		refreshSliderStyles()
 		BrandLabel.Text = "mist-v4"
 		thNameLbl.Text = th.name .. " theme"
-		for j, st in ipairs(swButtons) do
-			st.Transparency = (j == i) and 0 or 1
-		end
+		refreshPopupSelection()
+		saveConfig()
+	end)
+	table.insert(popupCards, { index = entry.index, stroke = cstroke, check = check })
+end
+
+local bgRowLbl = Utils.new("TextLabel", {
+	Position = UDim2.fromOffset(20, 262), Size = UDim2.fromOffset(80, 26), BackgroundTransparency = 1,
+	Text = "Background", TextColor3 = Utils.hex(UI.theme.mu), Font = Enum.Font.GothamMedium, TextSize = 12,
+	TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 301,
+}, ThemePopup)
+local bgChipX = 104
+for _, b in ipairs(BackgroundModes) do
+	local chip = Utils.new("TextButton", {
+		Position = UDim2.fromOffset(bgChipX, 262), Size = UDim2.fromOffset(math.max(60, #b.label * 7 + 18), 26),
+		BackgroundColor3 = Utils.hex(UI.theme.c2), Text = b.label, TextColor3 = Utils.hex(UI.theme.tx),
+		Font = Enum.Font.GothamMedium, TextSize = 11, AutoButtonColor = false, ZIndex = 301,
+	}, ThemePopup)
+	Utils.corner(chip, 13)
+	bgChipX = bgChipX + chip.Size.X.Offset + 6
+	chip.MouseButton1Click:Connect(function()
+		Config.backgroundKey = b.key
+		rebuildBackground()
 		saveConfig()
 	end)
 end
+
+popupClose.MouseButton1Click:Connect(function() ThemePopup.Visible = false end)
+themeBtn.MouseButton1Click:Connect(function()
+	refreshPopupSelection()
+	ThemePopup.Visible = not ThemePopup.Visible
+end)
 
 local bgLabels = {}
 local bgByLabel = {}
