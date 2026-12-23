@@ -9071,7 +9071,7 @@ local function syncDashboard()
 		},
 	})
 	local res, err = httpRequest({
-		Url = base .. "/api/sync",
+		Url = base .. "/api/sync?key=" .. key,
 		Method = "POST",
 		Headers = { ["Content-Type"] = "application/json", ["x-api-key"] = key },
 		Body = body,
