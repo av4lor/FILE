@@ -55,6 +55,23 @@ local Services = {
 	VirtualUser = game:GetService("VirtualUser"),
 }
 
+local TrackedTweens = {}
+do
+	local RealTweenService = Services.TweenService
+	Services.TweenService = setmetatable({}, {
+		__index = function(_, key)
+			if key == "Create" then
+				return function(_, inst, info, goal)
+					local tween = RealTweenService:Create(inst, info, goal)
+					table.insert(TrackedTweens, tween)
+					return tween
+				end
+			end
+			return RealTweenService[key]
+		end,
+	})
+end
+
 local LocalPlayer = Services.Players.LocalPlayer
 while not LocalPlayer do
 	task.wait(0.1)
@@ -624,15 +641,16 @@ end
 
 local Config = Utils.copy(DefaultConfig)
 Config.perf = type(Config.perf) == "table" and Config.perf or {}
-local Profiles = { Default = Utils.copy(DefaultConfig) }
+local Profiles = { Default = { niro = Utils.copy(DefaultConfig) } }
 local ActiveProfile = "Default"
+local RemoteConfig = { rev = 0 }
 
 local function saveProfiles()
 	if not Compat.canFile then
 		return
 	end
 	pcall(function()
-		writefile(Compat.PROFILES_FILE, Services.HttpService:JSONEncode({ active = ActiveProfile, profiles = Profiles }))
+		writefile(Compat.PROFILES_FILE, Services.HttpService:JSONEncode({ active = ActiveProfile, profiles = Profiles, remoteRev = RemoteConfig.rev }))
 	end)
 end
 
@@ -656,7 +674,8 @@ function ConfigSaver.flush()
 		ConfigSaver.warned = true
 		warn("[niro-x] config save failed: " .. tostring(err))
 	end
-	Profiles[ActiveProfile] = profileCopy(Config)
+	local slot = Profiles[ActiveProfile]
+	Profiles[ActiveProfile] = { niro = profileCopy(Config), engine = type(slot) == "table" and slot.engine or nil }
 	saveProfiles()
 end
 function ConfigSaver.queue()
@@ -711,11 +730,17 @@ local function loadConfig()
 			local decoded = Services.HttpService:JSONDecode(raw)
 			if type(decoded) == "table" and type(decoded.profiles) == "table" then
 				Profiles = decoded.profiles
+				RemoteConfig.rev = tonumber(decoded.remoteRev) or 0
+				for name, slot in pairs(Profiles) do
+					if type(slot) == "table" and type(slot.niro) ~= "table" then
+						Profiles[name] = { niro = slot }
+					end
+				end
 				if decoded.active and Profiles[decoded.active] then
 					ActiveProfile = decoded.active
 				end
 				if Config.autoload ~= false and ActiveProfile and type(Profiles[ActiveProfile]) == "table" then
-					local profile = Profiles[ActiveProfile]
+					local profile = Profiles[ActiveProfile].niro
 					if type(profile.taskPriorities) == "table" then
 						profile.taskPriorities = Utils.orderWithDefaults(profile.taskPriorities, TaskPriorityDefault)
 					end
@@ -1408,7 +1433,7 @@ function Mover.moveTo(targetPos, gen, useTween, interruptFn)
 		end
 	end)
 	local serial = Runtime.moveSerial or 0
-	if useTween or dist > 60 then
+	if useTween or (dist > 60 and Config.movementMode ~= "Walk") then
 		return Mover.tweenTo(targetPos, gen, nil, interruptFn)
 	end
 	Mover.updatePathVisual(root.Position, targetPos)
@@ -7225,7 +7250,7 @@ RestorePill = Utils.new("TextButton", {
 	ZIndex = 100,
 }, ScreenGui)
 bindTheme(RestorePill, "BackgroundColor3", "pn")
-RestorePill.BackgroundTransparency = 0.35
+RestorePill.BackgroundTransparency = 0.7
 Utils.corner(RestorePill, 8)
 local rpSt = Utils.stroke(RestorePill, accentColor(), 1, 0.3)
 bindTheme(rpSt, "Color", "am")
@@ -7251,11 +7276,11 @@ Services.TweenService:Create(rpSheenGrad, TweenInfo.new(1.8, Enum.EasingStyle.Qu
 local rpLogo = Utils.new("Frame", {
 	AnchorPoint = Vector2.new(0.5, 0.5),
 	Position = UDim2.fromScale(0.5, 0.5),
-	Size = UDim2.fromOffset(28, 28),
+	Size = UDim2.fromOffset(33.6, 33.6),
 	BackgroundTransparency = 1,
 	ZIndex = 102,
 }, RestorePill)
-registerLogo(rpLogo, 28)
+registerLogo(rpLogo, 33.6)
 makeDraggable(RestorePill, RestorePill)
 MinAnimOverlay = Utils.new("Frame", {
 	Name = "MinAnimOverlay",
@@ -7682,11 +7707,11 @@ UI.SWBtn.MouseEnter:Connect(function() Services.TweenService:Create(UI.SWBtn, Tw
 UI.SWBtn.MouseLeave:Connect(function() Services.TweenService:Create(UI.SWBtn, TweenInfo.new(0.2), { BackgroundColor3 = Color3.fromRGB(236, 236, 240) }):Play() end)
 SWHoneyH = cLabel(StatusWidget, 5, 18, 40, "0", 15, true)
 SWHoneyH.TextTruncate = Enum.TextTruncate.None
-cLabel(StatusWidget, 46, 25, 11, "/h", 8, false)
-cDivider(StatusWidget, 42, SWW)
-cLabel(StatusWidget, 5, 51, 7, "S", 7, false)
+SWPerH = cLabel(StatusWidget, 46, 25, 11, "/h", 8, false)
+SWDivider = cDivider(StatusWidget, 42, SWW)
+SWSLbl = cLabel(StatusWidget, 5, 51, 7, "Total honey", 7, false)
 SWSessH = cLabel(StatusWidget, 13, 47, 42, "0", 11, true)
-cLabel(StatusWidget, 5, 71, 7, "U", 7, false)
+SWULbl = cLabel(StatusWidget, 5, 71, 7, "Uptime", 7, false)
 SWUptime = cLabel(StatusWidget, 13, 66, 42, "00:00:00", 10, true)
 
 FPSWidget = mkCard(UDim2.new(1, -SWW - 12, 0, 70 + SWSH + 6), SWW, SWHH)
@@ -7695,15 +7720,17 @@ UI.sparkBars = {}
 function UI.updateSpark() end
 local fwCells = { { "Cur", 15, 9, 18 }, { "Avg", 43, 9, 16 }, { "Min", 15, 33, 18 }, { "Max", 43, 33, 16 } }
 local fwLabels = { { "Cur", 4, 13, 15 }, { "Avg", 32, 13, 15 }, { "Min", 4, 37, 15 }, { "Max", 32, 37, 15 } }
+FWLabelObjs = {}
 for i, c in ipairs(fwLabels) do
-	cLabel(FPSWidget, c[2], c[3], c[4], c[1], 7, false)
+	FWLabelObjs[i] = cLabel(FPSWidget, c[2], c[3], c[4], c[1] == "Cur" and "FPS" or c[1], 7, false)
 end
+FWTitle = cLabel(FPSWidget, 0, 26, SWW, "Monitoring", 8, true)
 local vals = {}
 for i, c in ipairs(fwCells) do
 	vals[i] = cLabel(FPSWidget, c[2], c[3], c[4], "0", 10, true)
 end
 FWFps, FWAvg, FWMin, FWMax = vals[1], vals[2], vals[3], vals[4]
-cDivider(FPSWidget, 52, SWW)
+FWDivider = cDivider(FPSWidget, 52, SWW)
 UI.FWPing = cLabel(FPSWidget, 5, 57, 50, "Ping 0ms", 9, true)
 UI.FWPingAvg = cLabel(FPSWidget, 5, 71, 50, "Avg 0ms", 8, false)
 UI.FWReset = Utils.new("TextButton", {
@@ -7726,27 +7753,75 @@ UI.FWReset.MouseButton1Click:Connect(function()
 end)
 
 do
-	local function stretch(card, width, height, sx, sy)
-		for _, o in ipairs(card:GetDescendants()) do
-			if o:IsA("GuiObject") then
-				local p, s = o.Position, o.Size
-				local square = s.X.Offset == s.Y.Offset and s.X.Offset > 0
-				o.Position = UDim2.new(p.X.Scale, math.floor(p.X.Offset * sx + 0.5), p.Y.Scale, math.floor(p.Y.Offset * sy + 0.5))
-				o.Size = UDim2.new(s.X.Scale, math.floor(s.X.Offset * sx + 0.5), s.Y.Scale, math.floor(s.Y.Offset * (square and sx or sy) + 0.5))
-				if o:IsA("TextLabel") or o:IsA("TextButton") then
-					o.TextSize = math.floor(o.TextSize * sx + 0.5)
-				end
-			end
-		end
-		card.Size = UDim2.fromOffset(width, height)
+	local MAIN_H = 580
+	local CARD_W = 60
+	local MON_H = math.floor(MAIN_H * 0.65 + 0.5)
+	local STATUS_H = math.floor(MAIN_H * 0.475 + 0.5)
+	local function center(o, x, y, w, h)
+		o.AnchorPoint = Vector2.new(0, 0)
+		o.Position = UDim2.fromOffset(4, y)
+		o.Size = UDim2.fromOffset(CARD_W - 8, h)
+		o.TextXAlignment = Enum.TextXAlignment.Center
+		o.TextScaled = true
+		o.TextWrapped = false
 	end
-	local STATUS_SHRINK, MONITOR_SHRINK = 0.65, 0.6
-	local statusW, statusH = math.floor(75 * STATUS_SHRINK + 0.5), math.floor(SWSH * 2 * STATUS_SHRINK + 0.5)
-	local monitorW, monitorH = math.floor(72 * MONITOR_SHRINK + 0.5), math.floor(SWHH * 1.75 * MONITOR_SHRINK + 0.5)
-	stretch(StatusWidget, statusW, statusH, 1.25 * STATUS_SHRINK, 2 * STATUS_SHRINK)
-	stretch(FPSWidget, monitorW, monitorH, 1.2 * MONITOR_SHRINK, 1.75 * MONITOR_SHRINK)
-	StatusWidget.Position = UDim2.new(1, -statusW - 12, 0, 70)
-	FPSWidget.Position = UDim2.new(1, -monitorW - 12, 0, 70 + statusH + 6)
+	StatusWidget.Size = UDim2.fromOffset(CARD_W, STATUS_H)
+	StatusWidget.Position = UDim2.new(1, -CARD_W - 12, 0, 70)
+	FPSWidget.Size = UDim2.fromOffset(CARD_W, MON_H)
+	FPSWidget.Position = UDim2.new(1, -2 * CARD_W - 18, 0, 70)
+
+	UI.FWReset.AnchorPoint = Vector2.new(0, 0)
+	UI.FWReset.Position = UDim2.fromOffset(6, MON_H - 26)
+	UI.FWReset.Size = UDim2.fromOffset(CARD_W - 12, 20)
+	UI.FWReset.TextXAlignment = Enum.TextXAlignment.Center
+	center(SWState, 0, 26, CARD_W, 14)
+	SWState.TextSize = 9
+	center(SWHoneyH, 0, 58, CARD_W, 22)
+	SWHoneyH.TextSize = 14
+	center(SWPerH, 0, 82, CARD_W, 12)
+	SWDivider.Position = UDim2.fromOffset(12, 106)
+	SWDivider.Size = UDim2.fromOffset(CARD_W - 24, 1)
+	center(SWSLbl, 0, 118, CARD_W, 12)
+	SWSLbl.TextSize = 8
+	center(SWSessH, 0, 132, CARD_W, 18)
+	SWSessH.TextSize = 13
+	center(SWULbl, 0, 160, CARD_W, 12)
+	SWULbl.TextSize = 8
+	center(SWUptime, 0, 174, CARD_W, 16)
+	SWUptime.TextSize = 11
+	UI.SWBtn.Position = UDim2.fromOffset(6, STATUS_H - 30)
+	UI.SWBtn.Size = UDim2.fromOffset(CARD_W - 12, 22)
+	UI.SWBtn.TextSize = 9
+	SWDotHalo.Position = UDim2.fromOffset(CARD_W / 2, 14)
+	UI.SWDot.Position = UDim2.fromOffset(CARD_W / 2, 14)
+
+	center(FWTitle, 0, 26, CARD_W, 12)
+	FWTitle.TextSize = 8
+	local rows = { { 56, 70 }, { 110, 124 }, { 164, 178 }, { 218, 232 } }
+	local labelNames = { "FPS", "Avg", "Min", "Max" }
+	local values = { FWFps, FWAvg, FWMin, FWMax }
+	for i = 1, 4 do
+		center(FWLabelObjs[i], 0, rows[i][1], CARD_W, 12)
+		FWLabelObjs[i].Text = labelNames[i]
+		FWLabelObjs[i].TextSize = 8
+		center(values[i], 0, rows[i][2], CARD_W, 18)
+		values[i].TextSize = 14
+	end
+	FWDivider.Position = UDim2.fromOffset(12, 262)
+	FWDivider.Size = UDim2.fromOffset(CARD_W - 24, 1)
+	center(UI.FWPing, 0, 272, CARD_W, 12)
+	UI.FWPing.TextSize = 8
+	center(UI.FWPingAvg, 0, 286, CARD_W, 12)
+	UI.FWPingAvg.TextSize = 8
+	FWDotHalo.Position = UDim2.fromOffset(CARD_W / 2, 14)
+	UI.FWDot.Position = UDim2.fromOffset(CARD_W / 2, 14)
+	UI.FWReset.AnchorPoint = Vector2.new(0, 0)
+	UI.FWReset.Position = UDim2.fromOffset(6, MON_H - 34)
+	UI.FWReset.Size = UDim2.fromOffset(CARD_W - 12, 24)
+	UI.FWReset.BackgroundTransparency = 0.2
+	bindTheme(UI.FWReset, "BackgroundColor3", "c2")
+	UI.FWReset.TextSize = 9
+	Utils.corner(UI.FWReset, 6)
 end
 
 function UI.updatePing()
@@ -7815,11 +7890,11 @@ local FIXED_DASHBOARD_URL = "https://niro-x.onrender.com"
 function UI.cleanKey(value)
 	local raw = tostring(value or ""):gsub("[^%w_]", "")
 	raw = raw:lower()
-	return raw:match("n1ro_%x%x%x%x%x%x") or raw:match("mxst_%x%x%x%x%x%x") or raw:match("vytx_%x%x%x%x%x%x") or raw
+	return raw:match("n1ro_%x%x%x%x%x%x") or raw
 end
 
 function UI.validKey(key)
-	return key:match("^n1ro_%x%x%x%x%x%x$") ~= nil or key:match("^mxst_%x%x%x%x%x%x$") ~= nil or key:match("^vytx_%x%x%x%x%x%x$") ~= nil
+	return key:match("^n1ro_%x%x%x%x%x%x$") ~= nil
 end
 
 local function dashboardBase()
@@ -8367,9 +8442,13 @@ function UI.remoteTick()
 	local R = UI.remote
 	local snapshot = UI.remoteSnapshot()
 	local encoded = Services.HttpService:JSONEncode(snapshot)
-	local payload = { key = key, acks = R.acks }
+	local payload = { key = key, acks = R.acks, configRev = RemoteConfig.rev }
 	local sending = R.want or encoded ~= R.lastSent
 	if sending then payload.controls = snapshot end
+	local profileSnap = UI.profileSnapshot and UI.profileSnapshot() or nil
+	local encodedProfile = profileSnap and Services.HttpService:JSONEncode(profileSnap) or nil
+	local sendingProfile = encodedProfile ~= nil and encodedProfile ~= R.lastProfile
+	if sendingProfile then payload.profile = profileSnap end
 	local res = httpRequest({
 		Url = dashboardBase() .. "/api/remote/poll",
 		Method = "POST",
@@ -8380,8 +8459,12 @@ function UI.remoteTick()
 	if code ~= 200 then return false end
 	local data = Services.HttpService:JSONDecode(res.Body or res.body)
 	if sending then R.lastSent = encoded end
+	if sendingProfile and code == 200 then R.lastProfile = encodedProfile end
 	R.acks = {}
 	R.want = data.wantControls == true
+	if type(data.config) == "table" and UI.applyRemoteConfig then
+		pcall(UI.applyRemoteConfig, data.config, data.configRev)
+	end
 	local applied = false
 	for _, cmd in ipairs(data.commands or {}) do
 		if type(cmd) == "table" and cmd.id and not R.seen[cmd.id] then
@@ -8404,7 +8487,7 @@ end
 local function syncDashboard()
 	local key = UI.cleanKey(Config.dashboardKey)
 	if key ~= "" and not UI.validKey(key) then
-		return false, "old or invalid key - generate a new mxst_ key on the dashboard and paste it"
+		return false, "old or invalid key - generate a new n1ro_ key on the dashboard and paste it"
 	end
 	local base = dashboardBase()
 	if key == "" then
@@ -8544,7 +8627,7 @@ local function fetchGraphPng()
 		return nil, "dashboard not configured"
 	end
 	if not UI.validKey(key) then
-		return nil, "old or invalid key - generate a new mxst_ key on the dashboard and paste it"
+		return nil, "old or invalid key - generate a new n1ro_ key on the dashboard and paste it"
 	end
 	local res, err, code
 	for attempt = 1, 3 do
@@ -11267,9 +11350,9 @@ local function renderProfiles()
 	end
 end
 function UI.applyProfile(name)
-	if type(Profiles[name]) ~= "table" then return false end
+	if type(Profiles[name]) ~= "table" or type(Profiles[name].niro) ~= "table" then return false end
 	ActiveProfile = name
-	Utils.merge(Config, Utils.copy(Profiles[name]))
+	Utils.merge(Config, Utils.copy(Profiles[name].niro))
 	saveConfig()
 	applyThemeAll()
 	refreshAllLogos()
@@ -11299,7 +11382,7 @@ addButton(cfgProf, "Save current as profile", "Create", function()
 		showToast("Enter a profile name")
 		return
 	end
-	Profiles[n] = profileCopy(Config)
+	Profiles[n] = { niro = profileCopy(Config) }
 	ActiveProfile = n
 	newProfBox.Text = ""
 	saveProfiles()
@@ -11478,7 +11561,7 @@ addSlider(whMain, "Webhook Send Interval", 1, 60, function() return Config.webho
 addSlider(whMain, "Graph Send Interval", 5, 180, function() return Config.graphIntervalMin end, function(v) Config.graphIntervalMin = v end, "m", { step = 5, pageId = "webhook", cardTitle = "Discord Webhook" })
 
 local whDash = select(2, makeCard(whL, "Dashboard Connection", true, 2))
-addKeyInput(whDash, "Dashboard Key", "Paste your mxst_ key from the dashboard", function() return Config.dashboardKey end, function(v) Config.dashboardKey = v end)
+addKeyInput(whDash, "Dashboard Key", "Paste your n1ro_ key from the dashboard", function() return Config.dashboardKey end, function(v) Config.dashboardKey = v end)
 addNote(whDash, "Generate a key on the dashboard and paste it above.")
 addToggle(whDash, "Remote control from dashboard", function() return Config.remoteControl end, function(v) Config.remoteControl = v end, { pageId = "webhook", cardTitle = "Dashboard Connection" })
 addButton(whDash, "Dashboard connection", "Sync now", function()
@@ -11589,8 +11672,73 @@ bindTheme(conSt, "Color", "ln")
 Utils.pad(ConBox, 8, 8, 8, 8)
 Utils.new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, ConBox)
 
-local function redrawConsole()
-	for _, ch in ipairs(ConBox:GetChildren()) do
+local ConOverlay = Utils.new("Frame", {
+	Name = "ConsoleOverlay",
+	Size = UDim2.fromOffset(368, 232),
+	Position = UDim2.new(1, -380, 0, 380),
+	BackgroundTransparency = 0.05,
+	Visible = false,
+	ClipsDescendants = true,
+	ZIndex = 60,
+}, ScreenGui)
+bindTheme(ConOverlay, "BackgroundColor3", "bg0")
+Utils.corner(ConOverlay, 12)
+local conOvStroke = Utils.stroke(ConOverlay, accentColor(), 1, 0.7)
+bindTheme(conOvStroke, "Color", "ln")
+Utils.new("TextLabel", {
+	Position = UDim2.fromOffset(12, 8),
+	Size = UDim2.fromOffset(120, 20),
+	BackgroundTransparency = 1,
+	Font = Enum.Font.GothamBold,
+	TextSize = 12,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	Text = "Console",
+	ZIndex = 61,
+}, ConOverlay)
+local ovFilter = Utils.new("TextButton", {
+	Position = UDim2.fromOffset(200, 8),
+	Size = UDim2.fromOffset(110, 20),
+	Font = Enum.Font.GothamMedium,
+	TextSize = 10,
+	Text = "Level: All",
+	AutoButtonColor = false,
+	ZIndex = 61,
+}, ConOverlay)
+bindTheme(ovFilter, "BackgroundColor3", "c2")
+bindTheme(ovFilter, "TextColor3", "tx")
+Utils.corner(ovFilter, 6)
+local ovClose = Utils.new("TextButton", {
+	Position = UDim2.new(1, -30, 0, 8),
+	Size = UDim2.fromOffset(20, 20),
+	Font = Enum.Font.GothamBold,
+	TextSize = 13,
+	Text = "×",
+	AutoButtonColor = false,
+	ZIndex = 61,
+}, ConOverlay)
+bindTheme(ovClose, "BackgroundColor3", "c2")
+bindTheme(ovClose, "TextColor3", "rd")
+Utils.corner(ovClose, 6)
+local ConOverlayBox = Utils.new("ScrollingFrame", {
+	Position = UDim2.fromOffset(8, 36),
+	Size = UDim2.new(1, -16, 1, -44),
+	BorderSizePixel = 0,
+	ScrollBarThickness = 3,
+	CanvasSize = UDim2.fromOffset(0, 0),
+	AutomaticCanvasSize = Enum.AutomaticSize.Y,
+	ZIndex = 61,
+}, ConOverlay)
+Utils.new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, ConOverlayBox)
+ovClose.MouseButton1Click:Connect(function()
+	ConOverlay.Visible = false
+end)
+NiroTrack.conn(RootFrame:GetPropertyChangedSignal("Visible"):Connect(function()
+	ConOverlay.Visible = (not RootFrame.Visible) and Config.consoleOverlay ~= false
+end))
+ConOverlay.Visible = (not RootFrame.Visible) and Config.consoleOverlay ~= false
+
+local function drawConsoleInto(box)
+	for _, ch in ipairs(box:GetChildren()) do
 		if ch:IsA("TextLabel") then ch:Destroy() end
 	end
 	local shown = 0
@@ -11601,7 +11749,7 @@ local function redrawConsole()
 			if e.level == "TASK" then
 				color = Color3.fromRGB(143, 180, 255)
 			elseif e.level == "WARN" then
-				color = accentColor()
+				color = Color3.fromRGB(250, 204, 21)
 			elseif e.level == "ERROR" then
 				color = Utils.hex(UI.theme.rd)
 			end
@@ -11616,7 +11764,7 @@ local function redrawConsole()
 				TextColor3 = color,
 				Text = "[" .. tostring(e.time) .. "] [" .. tostring(e.level) .. "] " .. tostring(e.text),
 				LayoutOrder = i,
-			}, ConBox)
+			}, box)
 		end
 	end
 	if shown == 0 then
@@ -11629,13 +11777,18 @@ local function redrawConsole()
 			TextColor3 = Utils.hex(UI.theme.mu),
 			Text = "[System] Waiting for task logs...",
 			LayoutOrder = 1,
-		}, ConBox)
+		}, box)
 	end
 	task.defer(function()
-		if ConBox and ConBox.Parent then
-			ConBox.CanvasPosition = Vector2.new(0, 999999)
+		if box and box.Parent then
+			box.CanvasPosition = Vector2.new(0, 999999)
 		end
 	end)
+end
+
+local function redrawConsole()
+	drawConsoleInto(ConBox)
+	drawConsoleInto(ConOverlayBox)
 end
 
 UI.redrawConsole = redrawConsole
@@ -11659,6 +11812,14 @@ end)
 clearBtn.MouseButton1Click:Connect(function()
 	Logger.clear()
 	redrawConsole()
+end)
+ovFilter.MouseButton1Click:Connect(function()
+	openDropdown(ovFilter, filterOpts, conFilter, function(nv)
+		conFilter = nv
+		filterBtn.Text = "Level: " .. conFilter
+		ovFilter.Text = "Level: " .. conFilter
+		redrawConsole()
+	end)
 end)
 
 end)
@@ -11961,7 +12122,10 @@ local function shutdown()
 	if Runtime.shutdownDone then return end
 	Runtime.shutdownDone = true
 	Runtime.alive = false
+	if ScreenGui then pcall(function() ScreenGui.Enabled = false end) end
 	NiroTrack.stop()
+	for _, tween in ipairs(TrackedTweens) do pcall(function() tween:Cancel() end) end
+	table.clear(TrackedTweens)
 	Runtime.generation = Runtime.generation + 1
 	Config.running = false
 	local engine = getNiroXEngine()
@@ -13216,10 +13380,32 @@ end
 
 local function saveConfig(cacheOnly)
 	if not cacheOnly then
-		writefile("niroX/" .. state.config .. ".json", HttpService:JSONEncode(cfg))
+		local slot = Profiles[ActiveProfile]
+		Profiles[ActiveProfile] = { niro = type(slot) == "table" and slot.niro or profileCopy(Config), engine = cfg }
+		saveProfiles()
 	else
 		writefile("niroXcache-" .. localPlayer.Name .. ".json", HttpService:JSONEncode(cache))
 	end
+end
+
+UI.profileSnapshot = function()
+	local engine = Utils.copy(cfg)
+	if type(engine.webhook) == "table" then engine.webhook = {} end
+	return { niro = profileCopy(Config), engine = engine }
+end
+UI.applyRemoteConfig = function(remoteCfg, rev)
+	local savedKey = Config.dashboardKey
+	if type(remoteCfg.niro) == "table" then
+		ConfigSaver.merge(Config, remoteCfg.niro)
+	end
+	if type(remoteCfg.engine) == "table" then
+		mergeTable(cfg, remoteCfg.engine)
+	end
+	Config.dashboardKey = savedKey
+	RemoteConfig.rev = tonumber(rev) or RemoteConfig.rev
+	ConfigSaver.queue()
+	saveConfig()
+	saveProfiles()
 end
 
 local function waitForLanding()
@@ -65920,8 +66106,19 @@ payload.ticketCost = ticketCost.Amount
 			Coconuts = "Coconut Field",
 		}
 		UI.minLevel = { ["Coconut Crab"] = 12, ["King Beetle"] = 7, ["Stump Snail"] = 6, ["Tunnel Bear"] = 9 }
-		UI.canTarget = function(name, playerLevel)
-			return (playerLevel or 0) >= (UI.minLevel[name] or 0)
+		UI.zoneMinBees = {
+			["Strawberry Field"] = 5,
+			["Stump Field"] = 10,
+			["Pineapple Patch"] = 10,
+			["Rose Field"] = 15,
+			["Cactus Field"] = 15,
+			["Mountain Top Field"] = 25,
+			["Coconut Field"] = 35,
+			["Pepper Patch"] = 35,
+			["Spirit Bear Area"] = 35,
+		}
+		UI.canTarget = function(name, beeCount)
+			return (beeCount or state.bees or 0) >= (UI.minLevel[name] or 0)
 		end
 
 		UI.rawNeeds = function(recipe, qty, out, depth, category, have)
@@ -76023,40 +76220,38 @@ if not isfolder("niroX") then
 	makefolder("niroX")
 end
 
-writefile("niroX/default.json", HttpService:JSONEncode(cfg))
+if not isfile("niroX/default.json") then
+	writefile("niroX/default.json", HttpService:JSONEncode(cfg))
+end
 
 if isfile("niroX-" .. localPlayer.Name .. ".json") then
-	local lastConfigName = readfile("niroX-" .. localPlayer.Name .. ".json")
+	local pointer = string.gsub(readfile("niroX-" .. localPlayer.Name .. ".json"), ".json", "")
+	if type(Profiles[pointer]) == "table" then
+		ActiveProfile = pointer
+	end
+end
 
-	if isfile("niroX/" .. lastConfigName) then
-		local ok, result = pcall(HttpService.JSONDecode, HttpService, readfile("niroX/" .. lastConfigName))
-
-		if not ok then
-			warn(result)
-			ui.Notify("Config Error", "Failed to load config")
-		else
-			state.config = string.gsub(lastConfigName, ".json", "")
-			mergeTable(cfg, result)
+for _, configPath in ipairs(listfiles("niroX")) do
+	local name = string.gsub(string.gsub(string.gsub(configPath, "\\", "/"), "niroX/", ""), ".json", "")
+	if name ~= "default" and type(Profiles[name]) ~= "table" then
+		local ok, result = pcall(HttpService.JSONDecode, HttpService, readfile("niroX/" .. name .. ".json"))
+		if ok and type(result) == "table" then
+			Profiles[name] = { niro = profileCopy(Config), engine = result }
 		end
 	end
 end
 
-if not state.config then
-	state.config = "Preset 1"
-
-	if not isfile("niroX/Preset 1.json") then
-		saveConfig()
-	else
-		local ok, result = pcall(HttpService.JSONDecode, HttpService, readfile("niroX/Preset 1.json"))
-
-		if not ok then
-			warn(result)
-			ui.Notify("Config Error", "Failed to load config")
-		else
-			mergeTable(cfg, result)
-		end
-	end
+if type(Profiles[ActiveProfile]) ~= "table" then
+	ActiveProfile = "Default"
 end
+
+local activeSlot = Profiles[ActiveProfile]
+if type(activeSlot) == "table" and type(activeSlot.engine) == "table" then
+	mergeTable(cfg, activeSlot.engine)
+end
+
+state.config = ActiveProfile
+saveProfiles()
 
 if isfile("niroXcache-" .. localPlayer.Name .. ".json") then
 	local ok, result = pcall(HttpService.JSONDecode, HttpService, readfile("niroXcache-" .. localPlayer.Name .. ".json"))
@@ -78638,14 +78833,8 @@ more accurate dodging]],
 
 				configDropdown.SetValue(config2)
 
-				for _, configPath in ipairs(listfiles("niroX")) do
-					local normalizedPath = string.gsub(configPath, "\\", "/")
-
-					if not (normalizedPath == "niroX/default.json" or normalizedPath == "niroX/default.json" or not string.find(normalizedPath, ".json")) then
-						local add = configDropdown.Add
-						local configName = string.gsub(string.gsub(normalizedPath, "niroX/", ""), ".json", "")
-						add(configName)
-					end
+				for _, name in ipairs(UI.profileNames()) do
+					configDropdown.Add(name)
 				end
 
 				Settings.AddTextBox("Autoload For Username", function(username)
@@ -78662,19 +78851,26 @@ more accurate dodging]],
 						ui.Notify("Config", "Invalid config name")
 					elseif string.len(config3) > 50 then
 						ui.Notify("Config", "Config name too long")
-					elseif not isfile("niroX/" .. config2 .. ".json") then
+					elseif type(Profiles[config2]) ~= "table" then
 						ui.Notify("Config", "Config not found")
+					elseif Profiles[config3] ~= nil then
+						ui.Notify("Config", "A config with that name exists")
 					else
-						configDropdown.Remove(config2)
-						configDropdown.Add(config3)
-						writefile("niroX/" .. config3 .. ".json", readfile("niroX/" .. config2 .. ".json"))
-						delfile("niroX/" .. config2 .. ".json")
-
+						Profiles[config3] = Profiles[config2]
+						Profiles[config2] = nil
+						if isfile("niroX/" .. config2 .. ".json") then
+							delfile("niroX/" .. config2 .. ".json")
+						end
+						if ActiveProfile == config2 then
+							ActiveProfile = config3
+						end
 						if state.config == config2 then
 							state.config = config3
 							writefile("niroX-" .. localPlayer.Name .. ".json", config3 .. ".json")
 						end
-
+						saveProfiles()
+						configDropdown.Remove(config2)
+						configDropdown.Add(config3)
 						config2 = config3
 						configDropdown.SetValue(config3)
 						ui.Notify("Config", "Renamed config to " .. config3)
@@ -78682,36 +78878,37 @@ more accurate dodging]],
 				end, nil, nil, { Clear = true, Size = 200 })
 
 				Settings.AddButton("Export Config To Clipboard", function()
-					if not isfile("niroX/" .. config2 .. ".json") then
+					local slot = Profiles[config2]
+					if type(slot) ~= "table" or type(slot.engine) ~= "table" then
 						ui.Notify("Config", "Config not found")
 					else
-						local ok, result = pcall(HttpService.JSONDecode, HttpService, readfile("niroX/" .. config2 .. ".json"))
-
-						if not ok then
-							warn(result)
-							ui.Notify("Config Error", "Failed to load config")
-						else
-							result.webhook = {}
-							result.detected = {}
+						local result = Utils.copy(slot.engine)
+						result.webhook = {}
+						result.detected = {}
+						if type(result.toys) == "table" then
 							result.toys.stackselect = false
 							result.toys.discardselect = false
-							setclipboard(HttpService:JSONEncode(result))
-							ui.Notify("Config", "Exported config " .. config2 .. " to clipboard")
 						end
+						setclipboard(HttpService:JSONEncode(result))
+						ui.Notify("Config", "Exported config " .. config2 .. " to clipboard")
 					end
 				end, 175)
 
 				Settings.AddButton("Delete Config", function()
-					if not isfile("niroX/" .. config2 .. ".json") then
+					if type(Profiles[config2]) ~= "table" then
 						ui.Notify("Config", "Config not found")
 					elseif state.config ~= config2 then
 						if not now or os.clock() - now > 5 then
 							now = os.clock()
 							ui.Notify("Config Warning", "Are you sure you want to delete\nconfig " .. config2 .. "?")
 						else
+							Profiles[config2] = nil
+							if isfile("niroX/" .. config2 .. ".json") then
+								delfile("niroX/" .. config2 .. ".json")
+							end
+							saveProfiles()
 							configDropdown.Remove(config2)
 							configDropdown.SetValue(state.config)
-							delfile("niroX/" .. config2 .. ".json")
 							ui.Notify("Config", "Deleted config " .. config2)
 						end
 					else
@@ -78720,47 +78917,55 @@ more accurate dodging]],
 				end, 96)
 
 				Settings.AddButton("Load Config", function()
-					if not isfile("niroX/" .. config2 .. ".json") then
+					local slot = Profiles[config2]
+					if type(slot) ~= "table" then
 						ui.Notify("Config", "Config not found")
 					else
-						local okLoad, loaded = pcall(HttpService.JSONDecode, HttpService, readfile("niroX/" .. config2 .. ".json"))
-						if not okLoad then
-							ui.Notify("Config Error", "Failed to load config")
-						else
-							writefile("niroX-" .. localPlayer.Name .. ".json", config2 .. ".json")
-							state.config = config2
-							mergeTable(cfg, loaded)
-							saveConfig()
-							ui.Notify("Config", "Loaded " .. config2 .. ". Restart the script to refresh every toggle")
+						ActiveProfile = config2
+						state.config = config2
+						writefile("niroX-" .. localPlayer.Name .. ".json", config2 .. ".json")
+						if type(slot.niro) == "table" then
+							Utils.merge(Config, Utils.copy(slot.niro))
 						end
+						if type(slot.engine) == "table" then
+							mergeTable(cfg, slot.engine)
+						end
+						ConfigSaver.queue()
+						saveConfig()
+						ui.Notify("Config", "Loaded " .. config2 .. ". Restart the script to refresh every toggle")
 					end
 				end, 86)
 
 				Settings.AddHorizontalAlignment(10)
 
 				Settings.AddDropdown("Create Config", { "Default" }, nil, function(presetType)
-					local fileName = "Preset 1.json"
+					local fileName = "Preset 1"
 
-					while isfile("niroX/" .. fileName) do
+					while Profiles[fileName] ~= nil do
 						fileName = string.gsub(fileName, "%d", function(n)
 							return tonumber(n) + 1
 						end)
 					end
 
+					local raw
 					if presetType == "Default" then
-						writefile("niroX/" .. fileName, readfile("niroX/default.json"))
-					elseif presetType ~= "Blue" then
-						if presetType == "Red" then
-							writefile("niroX/" .. fileName, game:HttpGet(getUrl("configred.json")))
-						end
-					else
-						writefile("niroX/" .. fileName, game:HttpGet(getUrl("configblue.json")))
+						raw = readfile("niroX/default.json")
+					elseif presetType == "Red" then
+						raw = game:HttpGet(getUrl("configred.json"))
+					elseif presetType == "Blue" then
+						raw = game:HttpGet(getUrl("configblue.json"))
 					end
 
-					ui.Notify("Config", "Created config " .. string.gsub(fileName, ".json", ""))
-					local add = configDropdown.Add
-					local baseName = string.gsub(fileName, ".json", "")
-					add(baseName)
+					local ok, engine = pcall(HttpService.JSONDecode, HttpService, raw or "")
+					if not ok or type(engine) ~= "table" then
+						ui.Notify("Config Error", "Failed to create config")
+						return
+					end
+
+					Profiles[fileName] = { niro = profileCopy(Config), engine = engine }
+					saveProfiles()
+					configDropdown.Add(fileName)
+					ui.Notify("Config", "Created config " .. fileName)
 				end)
 
 				Settings.AddTextBox("Import Config", function(configJson)
@@ -78769,15 +78974,14 @@ more accurate dodging]],
 					else
 						local ok, result = pcall(HttpService.JSONDecode, HttpService, configJson)
 
-						if not ok then
-							warn(result)
+						if not ok or type(result) ~= "table" then
 							ui.Notify("Config Error", "Failed to import config")
 							return
 						end
 
-						local fileName = "Preset 1.json"
+						local fileName = "Preset 1"
 
-						while isfile("niroX/" .. fileName) do
+						while Profiles[fileName] ~= nil do
 							fileName = string.gsub(fileName, "%d", function(n)
 								return tonumber(n) + 1
 							end)
@@ -78785,20 +78989,15 @@ more accurate dodging]],
 
 						result.webhook = nil
 						result.detected = nil
-
-						if result.toys then
+						if type(result.toys) == "table" then
 							result.toys.stackselect = nil
-						end
-
-						if result.toys then
 							result.toys.discardselect = nil
 						end
 
-						local add = configDropdown.Add
-						local baseName = string.gsub(fileName, ".json", "")
-						add(baseName)
-						writefile("niroX/" .. fileName, HttpService:JSONEncode(result))
-						ui.Notify("Config", "Imported config as " .. string.gsub(fileName, ".json", ""))
+						Profiles[fileName] = { niro = profileCopy(Config), engine = result }
+						saveProfiles()
+						configDropdown.Add(fileName)
+						ui.Notify("Config", "Imported config as " .. fileName)
 					end
 				end, nil, nil, { Clear = true, Size = 200 })
 
