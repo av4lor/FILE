@@ -8463,7 +8463,7 @@ function UI.remoteTick()
 	R.acks = {}
 	R.want = data.wantControls == true
 	if type(data.config) == "table" and UI.applyRemoteConfig then
-		pcall(UI.applyRemoteConfig, data.config, data.configRev)
+		pcall(UI.applyRemoteConfig, data.config, data.configRev, data.configName)
 	end
 	local applied = false
 	for _, cmd in ipairs(data.commands or {}) do
@@ -13389,11 +13389,25 @@ local function saveConfig(cacheOnly)
 end
 
 UI.profileSnapshot = function()
-	local engine = Utils.copy(cfg)
-	if type(engine.webhook) == "table" then engine.webhook = {} end
-	return { niro = profileCopy(Config), engine = engine }
+	local out = {}
+	for name, slot in pairs(Profiles) do
+		if type(slot) == "table" then
+			local isActive = name == ActiveProfile
+			local engine = isActive and Utils.copy(cfg) or (type(slot.engine) == "table" and Utils.copy(slot.engine) or nil)
+			if type(engine) == "table" and type(engine.webhook) == "table" then engine.webhook = {} end
+			out[name] = { niro = isActive and profileCopy(Config) or slot.niro, engine = engine }
+		end
+	end
+	return { active = ActiveProfile, profiles = out }
 end
-UI.applyRemoteConfig = function(remoteCfg, rev)
+UI.applyRemoteConfig = function(remoteCfg, rev, name)
+	local target = type(name) == "string" and name ~= "" and name or ActiveProfile
+	if target ~= ActiveProfile then
+		Profiles[target] = { niro = type(remoteCfg.niro) == "table" and remoteCfg.niro or profileCopy(Config), engine = type(remoteCfg.engine) == "table" and remoteCfg.engine or nil }
+		RemoteConfig.rev = tonumber(rev) or RemoteConfig.rev
+		saveProfiles()
+		return
+	end
 	local savedKey = Config.dashboardKey
 	if type(remoteCfg.niro) == "table" then
 		ConfigSaver.merge(Config, remoteCfg.niro)
