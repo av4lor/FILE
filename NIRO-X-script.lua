@@ -9511,6 +9511,7 @@ end
 
 local NIROX_TOGGLE_VALUES = {}
 local NIROX_TOGGLE_PATHS = {
+	-- Autofarm
 	["Auto Farm"] = "autofarm.enabled",
 	["Farm Bubbles"] = "autofarm.farmbubbles",
 	["Farm Fuzz Bombs"] = "autofarm.farmfuzzbombs",
@@ -9523,20 +9524,27 @@ local NIROX_TOGGLE_PATHS = {
 	["Farm Under Balloons"] = "autofarm.farmballoons2",
 	["Farm Fireflies"] = "autofarm.farmfireflies",
 	["Walk Through Flames"] = "autofarm.farmfires",
-	["Auto Convert"] = "convert.convertHoney",
-	["Stand In Precise Crosshair"] = "convert.standInPrecise",
-	["Convert Hive Balloon"] = "convert.convertHiveBalloon",
-	["Equip Honey Mask for Balloon"] = "convert.autoHoneyMask",
-	["Farm Puffshrooms"] = "puffshrooms.enabled",
-	["High Level Priority"] = "puffshrooms.highlvlpriority",
 	["Farm Digital Duped Tokens"] = "autofarm.farmdupedtokens",
-	["Farm Sprouts"] = "sprouts.enabled",
-	["Auto Plant Sprouts"] = "sprouts.plant",
-	["Plant During Day Only"] = "sprouts.plantday",
-	["Plant During Night Only"] = "sprouts.plantnight",
 	["Farm Combo Coconuts"] = "autofarm.farmcombococonuts",
 	["Collect Showers"] = "autofarm.farmshowers",
-	["Auto Stick Bug"] = "stickbug.enabled",
+	["Play Puppy Ball"] = "autofarm.farmpuppyball",
+	["Pop Star"] = "autofarm.autopopstar",
+	["Scorch Star"] = "autofarm.autoscorchingstar",
+	["Select Field"] = "autofarm.field1",
+	["Field Interval (minutes)"] = "autofarm.fieldinterval",
+	["Sprinkler Position"] = "autofarm.sprinklerpos",
+	["Amount Marks On Field"] = "autofarm.farmmarks",
+	["Max combo"] = "autofarm.comboamount",
+	["Enable Auto Quests"] = "autoquest.enabled",
+	-- Faces, buffs and tokens
+	["Face Bubbles"] = "face.bubbles",
+	["Star Saw"] = "combat.starsaw",
+	["Baby Love"] = "combat.babylove",
+	["Tween To Shower"] = "detected.fastshowertween",
+	["Fast tween to rare items"] = "detected.fastraretween",
+	["Tween speed"] = "vars.tweenspeed",
+	["Movement"] = "vars.movement",
+	-- Combat and bosses
 	["Farm Ladybugs"] = "combat.killLadybug",
 	["Farm Rhino Beetles"] = "combat.killRhinoBeetle",
 	["Farm Spiders"] = "combat.killSpider",
@@ -9547,19 +9555,56 @@ local NIROX_TOGGLE_PATHS = {
 	["King Beetle"] = "combat.killkingbeetle",
 	["Commando Chick"] = "combat.killcommando",
 	["Coconut Crab (BubbleHop Walk)"] = "combat.killcrab",
-	["Enable Auto Quests"] = "autoquest.enabled",
-	["Auto Claim Completed"] = "autoquest.claim2",
+	-- Convert and masks
+	["Auto Convert"] = "convert.convertHoney",
+	["Stand In Precise Crosshair"] = "convert.standInPrecise",
+	["Stand In Crosshair At"] = "convert.standInPreciseAt",
+	["Convert Hive Balloon"] = "convert.convertHiveBalloon",
+	["Equip Honey Mask for Balloon"] = "convert.autoHoneyMask",
+	["Default Mask"] = "convert.defaultMask",
+	-- Sprouts and puffshrooms
+	["Farm Sprouts"] = "sprouts.enabled",
+	["Auto Plant Sprouts"] = "sprouts.plant",
+	["Plant During Day Only"] = "sprouts.plantday",
+	["Plant During Night Only"] = "sprouts.plantnight",
+	["Farm Puffshrooms"] = "puffshrooms.enabled",
+	["High Level Priority"] = "puffshrooms.highlvlpriority",
+	-- Planters
 	["Auto planters"] = "planters.enabled",
+	["Harvest after time"] = "planters.nectar.harvestaftertime",
+	["Harvest at percentage"] = "planters.nectar.harvestatpercentage",
+	["Harvest at"] = "planters.nectar.harvestat",
+	["Time to harvest"] = "planters.nectar.timetoharvest",
+	["Don't harvest smoking"] = "planters.nectar.ignoresmoking",
+	["Preset"] = "planters.nectar.preset",
+	-- Quests and other systems
+	["Auto Claim Completed"] = "autoquest.claim2",
 	["Auto RBC"] = "rbc.enabled",
 	["Use Materials"] = "toys.materials",
+	["Auto Stick Bug"] = "stickbug.enabled",
+	-- Added
+	["Follow boosted field"] = "misc.follow",
+	["Ignore trash tokens (Honey/RJ/Treat)"] = "autofarm.ignorehoneytokens",
+	["Duped Tokens In Field"] = "autofarm.dupedtokens",
 }
 
 local function syncNiroToggleToNiroX(label, value)
-	NIROX_TOGGLE_VALUES[label] = value == true
+	if label == nil then return end
+	NIROX_TOGGLE_VALUES[label] = value
+	local sproutBuckets = { ["Farm Basic Sprouts"] = "Basic", ["Farm Rare Sprouts"] = "Rare", ["Farm Moon Sprouts"] = "Moon", ["Farm Gummy Sprouts"] = "Gummy", ["Farm Epic Sprouts"] = "Epic+", ["Farm Legendary Sprouts"] = "Epic+", ["Farm Supreme Sprouts"] = "Epic+", ["Farm Festive Sprouts"] = "Epic+" }
+	if sproutBuckets[label] then
+		local selected, any = {}, false
+		for sproutLabel, bucket in pairs(sproutBuckets) do
+			if NIROX_TOGGLE_VALUES[sproutLabel] == true then selected[bucket] = true any = true end
+		end
+		local engineNow = getNiroXEngine()
+		if engineNow and type(engineNow.set) == "function" then pcall(engineNow.set, "sprouts.rarity3", any and selected or false) end
+		return
+	end
 	local path = NIROX_TOGGLE_PATHS[label]
 	local engine = getNiroXEngine()
 	if path and engine and type(engine.set) == "function" then
-		local ok, result = pcall(engine.set, path, value == true)
+		local ok, result = pcall(engine.set, path, value)
 		if not ok or result == false then
 			Logger.warn("[NIRO-X Bridge] Could not apply " .. tostring(label))
 		end
@@ -9666,6 +9711,12 @@ end
 
 function addDropdown(cb, label, options, getFn, setFn, opts)
 	opts = opts or {}
+	local originalSetFn = setFn
+	setFn = function(value)
+		if originalSetFn then originalSetFn(value) end
+		syncNiroToggleToNiroX(label, value)
+	end
+	if label and getFn then pcall(function() syncNiroToggleToNiroX(label, getFn()) end) end
 	local row = Utils.new("Frame", { Size = UDim2.new(1, 0, 0, 28), BackgroundTransparency = 1 }, cb)
 	local lx = opts.sub and 12 or 0
 	if opts.sub then
@@ -9730,6 +9781,12 @@ end
 
 function addSlider(cb, label, minV, maxV, getFn, setFn, suffix, opts)
 	opts = opts or {}
+	local originalSetFn = setFn
+	setFn = function(value)
+		if originalSetFn then originalSetFn(value) end
+		syncNiroToggleToNiroX(label, value)
+	end
+	if label and getFn then pcall(function() syncNiroToggleToNiroX(label, getFn()) end) end
 	local row = Utils.new("Frame", { Size = UDim2.new(1, 0, 0, 38), BackgroundTransparency = 1 }, cb)
 	local lx = opts.sub and 12 or 0
 	if opts.sub then
@@ -11669,13 +11726,13 @@ Utils.new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder
 
 local ConOverlay = Utils.new("Frame", {
 	Name = "ConsoleOverlay",
-	Size = UDim2.fromOffset(368, 232),
-	Position = UDim2.new(1, -380, 0, 380),
+	Size = UDim2.fromScale(0.5, 0.5),
+	Position = UDim2.new(1, 12, 0, 0),
 	BackgroundTransparency = 0.05,
 	Visible = false,
 	ClipsDescendants = true,
 	ZIndex = 60,
-}, ScreenGui)
+}, RootFrame)
 bindTheme(ConOverlay, "BackgroundColor3", "bg0")
 Utils.corner(ConOverlay, 12)
 local conOvStroke = Utils.stroke(ConOverlay, accentColor(), 1, 0.7)
@@ -11727,10 +11784,7 @@ Utils.new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder
 ovClose.MouseButton1Click:Connect(function()
 	ConOverlay.Visible = false
 end)
-NiroTrack.conn(RootFrame:GetPropertyChangedSignal("Visible"):Connect(function()
-	ConOverlay.Visible = (not RootFrame.Visible) and Config.consoleOverlay ~= false
-end))
-ConOverlay.Visible = (not RootFrame.Visible) and Config.consoleOverlay ~= false
+ConOverlay.Visible = Config.consoleOverlay ~= false
 
 local function drawConsoleInto(box)
 	for _, ch in ipairs(box:GetChildren()) do
@@ -80117,8 +80171,9 @@ NiroTrack.spawn(function()
 	for label, path in pairs(NIROX_TOGGLE_PATHS) do
 		local value = NIROX_TOGGLE_VALUES[label]
 		if value == nil and label == "Auto Farm" then value = Config.autoFarm == true end
-		if value ~= nil then pcall(engineOrError.set, path, value == true) end
+		if value ~= nil then pcall(engineOrError.set, path, value) end
 	end
+	syncNiroToggleToNiroX("Farm Basic Sprouts", NIROX_TOGGLE_VALUES["Farm Basic Sprouts"])
 	if Config.running and Config.autoFarm then
 		local started, startError = pcall(engineOrError.start)
 		if not started then Logger.err("[NIRO-X] Start failed: " .. tostring(startError)) end
