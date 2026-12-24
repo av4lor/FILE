@@ -7586,6 +7586,7 @@ local function shutdown()
 	Runtime.shutdownDone = true
 	Runtime.alive = false
 	if ScreenGui then pcall(function() ScreenGui.Enabled = false end) end
+	if _G.niroXPopups then pcall(function() _G.niroXPopups:Destroy() end) end
 	NiroTrack.stop()
 	for _, tween in ipairs(TrackedTweens) do pcall(function() tween:Cancel() end) end
 	table.clear(TrackedTweens)
@@ -9098,7 +9099,7 @@ connections.CancelAll = function(manager)
 	end
 end
 
-local ui = {}
+local ui = { popups = {} }
 local uiParts = {}
 
 if _G.atlas then
@@ -9119,6 +9120,16 @@ do
 	ScreenGui.ScreenInsets = Enum.ScreenInsets.None
 	ScreenGui.Parent = gethui and gethui() or getService("CoreGui")
 	_G.atlas = ScreenGui
+	if _G.niroXPopups then
+		_G.niroXPopups:Destroy()
+	end
+	ui.popupGui = Instance.new("ScreenGui")
+	ui.popupGui.Name = "NiroXPopups"
+	ui.popupGui.ResetOnSpawn = false
+	ui.popupGui.ScreenInsets = Enum.ScreenInsets.None
+	ui.popupGui.DisplayOrder = 1000000
+	ui.popupGui.Parent = ScreenGui.Parent
+	_G.niroXPopups = ui.popupGui
 	local visible = true
 	local fieldClones = {}
 	local vector2 = Vector2.new(450, 280)
@@ -10933,9 +10944,12 @@ do
 				P.Text = n
 				P.Parent = box
 
-				P.MouseButton1Click:Connect(function()
+				local function openModal()
 					ui.Modal(Z, y, p)
-				end)
+				end
+
+				P.MouseButton1Click:Connect(openModal)
+				table.insert(ui.popups, { label = folderName .. ": " .. n, open = openModal })
 			end
 
 			folderApi.AddAmuletModal = function(n, y, o)
@@ -10945,9 +10959,12 @@ do
 				H.Text = "Configure Amulet"
 				H.Parent = box
 
-				H.MouseButton1Click:Connect(function()
+				local function openAmulet()
 					ui.AmuletModal(n, y, o)
-				end)
+				end
+
+				H.MouseButton1Click:Connect(openAmulet)
+				table.insert(ui.popups, { label = n, open = openAmulet })
 			end
 
 			folderApi.AddBeeModal = function(text, configKey, v81)
@@ -10967,10 +10984,10 @@ do
 				UICorner7.CornerRadius = UDim.new(0, 4)
 				UICorner7.Parent = TextButton3
 
-				TextButton3.MouseButton1Click:Connect(function()
+				local function openBee()
 					local beeSelection = configKey and cfg[configKey]
 					local beeModels = ReplicatedStorage.BeeModels
-					local Modal = ScreenGui:FindFirstChild("Modal")
+					local Modal = ui.popupGui:FindFirstChild("Modal")
 
 					if Modal then
 						Modal:Destroy()
@@ -10982,7 +10999,7 @@ do
 					Frame12.BorderSizePixel = 0
 					Frame12.Position = UDim2.new(0.5, -125, 0.125, 0)
 					Frame12.Size = UDim2.new(0, 250, 0.75, 0)
-					Frame12.Parent = ScreenGui
+					Frame12.Parent = ui.popupGui
 					local UICorner8 = Instance.new("UICorner")
 					UICorner8.Name = "UICorner"
 					UICorner8.CornerRadius = UDim.new(0, 4)
@@ -11135,9 +11152,11 @@ do
 							end
 						end
 					end
-				end)
+				end
 
 				table.insert(fieldClones, { text, clone })
+				TextButton3.MouseButton1Click:Connect(openBee)
+				table.insert(ui.popups, { label = folderName .. ": " .. text, open = openBee })
 			end
 
 			folderApi.Toggle = function(visible2, v80)
@@ -11215,7 +11234,7 @@ do
 	end
 
 	ui.Modal = function(text, entryNames, entryInfo)
-		local Modal = ScreenGui:FindFirstChild("Modal")
+		local Modal = ui.popupGui:FindFirstChild("Modal")
 
 		if Modal then
 			Modal:Destroy()
@@ -11227,7 +11246,7 @@ do
 		local search = box.Search
 		search.Title.Text = text
 		local textBox = search.TextBox
-		clone.Parent = ScreenGui
+		clone.Parent = ui.popupGui
 
 		close.MouseButton1Click:Connect(function()
 			clone:Destroy()
@@ -12151,14 +12170,14 @@ do
 	end
 
 	ui.AmuletModal = function(text, amuletKey, v70)
-		local Modal = ScreenGui:FindFirstChild("Modal")
+		local Modal = ui.popupGui:FindFirstChild("Modal")
 
 		if Modal then
 			Modal:Destroy()
 		end
 
 		local clone = uiParts.modal:Clone()
-		clone.Parent = ScreenGui
+		clone.Parent = ui.popupGui
 		local box = clone.Box
 		local close = clone.Close
 		local search = box.Search
@@ -71417,6 +71436,9 @@ end
 
 ScreenGui.Destroying:Connect(function()
 	stopMovement()
+	if ui and ui.popupGui then
+		ui.popupGui:Destroy()
+	end
 	connections:CancelAll()
 	threads:CancelAll()
 
@@ -75644,8 +75666,13 @@ _G.NiroXEngine = {
 	cfg = cfg,
 	state = state,
 	discord = discord,
-	popups = {},
-	openPopup = function() return false end,
+	popups = ui.popups,
+	openPopup = function(index)
+		local entry = ui and ui.popups[index]
+		if not entry then return false end
+		task.spawn(entry.open)
+		return true
+	end,
 	start = function()
 		state.stop = false
 		cfg.autofarm.enabled = true
@@ -75726,8 +75753,9 @@ NiroTrack.spawn(function()
 	end
 	local function mergeInto(target, saved)
 		for k, v in pairs(saved) do
-			if target[k] == nil then continue end
-			if type(v) == "table" and type(target[k]) == "table" then
+			if target[k] == nil then
+				target[k] = v
+			elseif type(v) == "table" and type(target[k]) == "table" then
 				mergeInto(target[k], v)
 			elseif type(v) == type(target[k]) then
 				target[k] = v
