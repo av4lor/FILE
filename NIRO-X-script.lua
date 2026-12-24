@@ -246,6 +246,7 @@ local cfg = {
 	},
 	combat = {
 		avoidmobs = true,
+		farmmaterials = false,
 		killAphid = true,
 		snail = false,
 		killmondochick = false,
@@ -330,6 +331,7 @@ local cfg = {
 	misc = {
 		autorejoin2 = false,
 		anonymous = false,
+		hideothers = false,
 		mobiletoggle = false,
 		console = false,
 		custompatterns = false,
@@ -1004,6 +1006,9 @@ if http_request then
 end
 
 httprequest = function(requestOptions, v25)
+	if type(requestOptions) == "table" and string.find(tostring(requestOptions.Url or ""), "gumtune", 1, true) then
+		return nil
+	end
 	local ok, result = pcall(http_request, requestOptions)
 
 	if not ok or not (not result.Success or not (result.StatusCode == 200 or result.StatusCode == 204)) then
@@ -1434,12 +1439,12 @@ do
 	local vector2 = Vector2.new(450, 280)
 	local vector22 = Vector2.new(450, 280)
 	local vector23 = Vector2.new(450, 280)
-	local vector24 = Vector2.new(450, 280)
-	local color_ = Color3.fromRGB(21, 22, 23)
-	local color_2 = Color3.fromRGB(30, 30, 30)
-	local color_3 = Color3.fromRGB(42, 42, 42)
-	local color_4 = Color3.fromRGB(52, 53, 56)
-	local color_5 = Color3.fromRGB(65, 67, 71)
+	local vector24 = Vector2.new(225, 140)
+	local color_ = Color3.fromRGB(12, 12, 27)
+	local color_2 = Color3.fromRGB(20, 20, 43)
+	local color_3 = Color3.fromRGB(27, 27, 56)
+	local color_4 = Color3.fromRGB(35, 35, 71)
+	local color_5 = Color3.fromRGB(50, 51, 99)
 	local ImageLabel = _G.background and Instance.new("ImageLabel") or Instance.new("Frame")
 	ImageLabel.Name = "Window"
 	ImageLabel.Active = true
@@ -1450,6 +1455,412 @@ do
 	ImageLabel.Size = UDim2.new(0, vector22.X, 0, vector22.Y)
 	ImageLabel.Parent = ScreenGui
 	mobileToggleButton = ImageLabel
+
+	local hexRoot = Instance.new("Frame")
+	hexRoot.Name = "HexBackground"
+	hexRoot.Size = UDim2.fromScale(1, 1)
+	hexRoot.BackgroundTransparency = 1
+	hexRoot.ClipsDescendants = true
+	hexRoot.ZIndex = 1
+	hexRoot.Parent = ImageLabel
+	local hexAccent = Color3.fromRGB(108, 114, 255)
+	local hexAccent2 = Color3.fromRGB(79, 85, 232)
+	local hexR = 32
+	local hexDx = hexR * 1.5
+	local hexDy = hexR * 1.7320508
+	local hexSide = hexR + 1.4
+	local hexApothem = hexR * 0.8660254
+	local hexEdgeAng = { 0, 60, 120, 180, 240, 300 }
+	local hexCells = {}
+	for col = 0, 19 do
+		for row = 0, 10 do
+			local cx = col * hexDx
+			local cy = row * hexDy + ((col % 2 == 1) and (hexDy * 0.5) or 0)
+			local edges = {}
+			for eIdx = 1, 6 do
+				local a = math.rad(hexEdgeAng[eIdx] + 30)
+				local bar = Instance.new("Frame")
+				bar.AnchorPoint = Vector2.new(0.5, 0.5)
+				bar.Position = UDim2.fromOffset(cx + math.cos(a) * hexApothem, cy + math.sin(a) * hexApothem)
+				bar.Size = UDim2.fromOffset(hexSide, 1.35)
+				bar.Rotation = hexEdgeAng[eIdx] + 120
+				bar.BackgroundColor3 = (row + col) % 2 == 0 and hexAccent or hexAccent2
+				bar.BackgroundTransparency = 0.86
+				bar.BorderSizePixel = 0
+				bar.ZIndex = 1
+				bar.Parent = hexRoot
+				table.insert(edges, bar)
+			end
+			local seed = (math.abs(math.sin(col * 12.9898 + row * 78.233) * 43758.5453)) % 1
+			table.insert(hexCells, { cx = cx, cy = cy, edges = edges })
+		end
+	end
+	local scanLine = Instance.new("Frame")
+	scanLine.Name = "ScanLine"
+	scanLine.Size = UDim2.new(1, 0, 0, 2)
+	scanLine.Position = UDim2.fromScale(0, 0)
+	scanLine.BackgroundColor3 = hexAccent
+	scanLine.BackgroundTransparency = 0.42
+	scanLine.BorderSizePixel = 0
+	scanLine.ZIndex = 4
+	scanLine.Parent = ImageLabel
+	local scanGrad = Instance.new("UIGradient")
+	scanGrad.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.25, 0.2), NumberSequenceKeypoint.new(0.5, 0), NumberSequenceKeypoint.new(0.75, 0.2), NumberSequenceKeypoint.new(1, 1) })
+	scanGrad.Parent = scanLine
+	TweenService:Create(scanLine, TweenInfo.new(4.5, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Position = UDim2.fromScale(0, 1) }):Play()
+	local hexLastTick = 0
+	RunService.Heartbeat:Connect(function()
+		local t = os.clock()
+		if t - hexLastTick < 0.12 or not hexRoot.Parent then return end
+		hexLastTick = t
+		for _, cell in ipairs(hexCells) do
+			local k = (math.sin((cell.cx * 0.009 + cell.cy * 0.009) - t * 1.6) + 1) * 0.5
+			local tr = 0.93 - k * 0.40
+			local col = hexAccent2:Lerp(hexAccent, k)
+			for _, bar in ipairs(cell.edges) do
+				bar.BackgroundColor3 = col
+				bar.BackgroundTransparency = tr
+			end
+		end
+	end)
+
+	do
+	local function pillFrame(name, x, y, w, h)
+		local card = Instance.new("Frame")
+		card.Name = name
+		card.Active = true
+		card.BackgroundColor3 = Color3.fromRGB(27, 27, 56)
+		card.BorderSizePixel = 0
+		card.ClipsDescendants = true
+		card.Position = UDim2.new(0, x, 0, y)
+		card.Size = UDim2.new(0, w, 0, h)
+		card.ZIndex = 1
+		card.Parent = ScreenGui
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, 10)
+		corner.Parent = card
+		local stroke = Instance.new("UIStroke")
+		stroke.Color = Color3.fromRGB(50, 51, 99)
+		stroke.Thickness = 1
+		stroke.Parent = card
+		return card
+	end
+	local pillMuted = Color3.fromRGB(140, 142, 178)
+	local pillText = Color3.fromRGB(240, 242, 255)
+	local function pillLabel(parent, text, y, size, font, color)
+		local lbl = Instance.new("TextLabel")
+		lbl.BackgroundTransparency = 1
+		lbl.Font = font
+		lbl.Text = text
+		lbl.TextColor3 = color
+		lbl.TextSize = size
+		lbl.TextXAlignment = Enum.TextXAlignment.Center
+		lbl.Position = UDim2.new(0, 0, 0, y)
+		lbl.Size = UDim2.new(1, 0, 0, size + 3)
+		lbl.ZIndex = 2
+		lbl.Parent = parent
+		return lbl
+	end
+	local function pillLogoAndDot(parent, dotColor)
+		local grip = pillLabel(parent, "::::", 2, 8, Enum.Font.Gotham, pillMuted)
+		local logo = Instance.new("ImageLabel")
+		logo.AnchorPoint = Vector2.new(0.5, 0)
+		logo.Position = UDim2.new(0.5, 0, 0, 8)
+		logo.Size = UDim2.fromOffset(20, 20)
+		logo.BackgroundTransparency = 1
+		logo.Image = "rbxassetid://118814443877924"
+		logo.ZIndex = 2
+		logo.Parent = parent
+		local dot = Instance.new("Frame")
+		dot.AnchorPoint = Vector2.new(0.5, 0)
+		dot.Position = UDim2.new(0.5, 0, 0, 31)
+		dot.Size = UDim2.fromOffset(5, 5)
+		dot.BackgroundColor3 = dotColor
+		dot.BorderSizePixel = 0
+		dot.ZIndex = 2
+		dot.Parent = parent
+		local dotCorner = Instance.new("UICorner")
+		dotCorner.CornerRadius = UDim.new(1, 0)
+		dotCorner.Parent = dot
+		return dot
+	end
+	local function pillButton(parent, text, y, h)
+		local btn = Instance.new("TextButton")
+		btn.AnchorPoint = Vector2.new(0.5, 0)
+		btn.Position = UDim2.new(0.5, 0, 0, y)
+		btn.Size = UDim2.fromOffset(46, h)
+		btn.BackgroundColor3 = Color3.fromRGB(45, 45, 90)
+		btn.BorderSizePixel = 0
+		btn.AutoButtonColor = true
+		btn.Font = Enum.Font.GothamBold
+		btn.Text = text
+		btn.TextColor3 = pillText
+		btn.TextSize = 9
+		btn.ZIndex = 2
+		btn.Parent = parent
+		local btnCorner = Instance.new("UICorner")
+		btnCorner.CornerRadius = UDim.new(0, 6)
+		btnCorner.Parent = btn
+		return btn
+	end
+	local function formatHoney(value)
+		local abs = math.abs(value)
+		if abs >= 1e12 then
+			return string.format("%.2fT", value / 1e12)
+		elseif abs >= 1e9 then
+			return string.format("%.2fB", value / 1e9)
+		elseif abs >= 1e6 then
+			return string.format("%.2fM", value / 1e6)
+		end
+		return tostring(math.floor(value))
+	end
+	local function formatUptime(seconds)
+		local total = math.floor(seconds)
+		return string.format("%02d:%02d:%02d", math.floor(total / 3600), math.floor(total % 3600 / 60), total % 60)
+	end
+
+	local monitorCard = pillFrame("Monitor", 5, 100, 58, 151)
+	local monitorDot = pillLogoAndDot(monitorCard, Color3.fromRGB(92, 230, 160))
+	local monitorTitle = pillLabel(monitorCard, "Monitoring", 38, 8, Enum.Font.GothamBold, pillText)
+	local fpsLabel = pillLabel(monitorCard, "FPS", 52, 8, Enum.Font.Gotham, pillMuted)
+	local fpsValue = pillLabel(monitorCard, "0", 61, 10, Enum.Font.GothamBold, pillText)
+	local avgLabel = pillLabel(monitorCard, "Avg", 74, 8, Enum.Font.Gotham, pillMuted)
+	local avgValue = pillLabel(monitorCard, "0", 83, 10, Enum.Font.GothamBold, pillText)
+	local minLabel = pillLabel(monitorCard, "Min", 96, 8, Enum.Font.Gotham, pillMuted)
+	local minValue = pillLabel(monitorCard, "0", 105, 10, Enum.Font.GothamBold, pillText)
+	local maxLabel = pillLabel(monitorCard, "Max", 118, 8, Enum.Font.Gotham, pillMuted)
+	local maxValue = pillLabel(monitorCard, "0", 127, 10, Enum.Font.GothamBold, pillText)
+	local fpsSum, fpsCount, fpsMin, fpsMax, fpsLast = 0, 0, math.huge, 0, 0
+	local resetButton = pillButton(monitorCard, "Reset", 136, 13)
+	resetButton.MouseButton1Click:Connect(function()
+		fpsSum, fpsCount, fpsMin, fpsMax = 0, 0, math.huge, 0
+	end)
+	RunService.Heartbeat:Connect(function(dt)
+		local fps = dt > 0 and 1 / dt or 0
+		fpsLast = fps
+		fpsSum += fps
+		fpsCount += 1
+		fpsMin = math.min(fpsMin, fps)
+		fpsMax = math.max(fpsMax, fps)
+	end)
+	local monitorLastTick = 0
+	RunService.Heartbeat:Connect(function()
+		local t = os.clock()
+		if t - monitorLastTick < 0.25 or not monitorCard.Parent then return end
+		monitorLastTick = t
+		fpsValue.Text = tostring(math.floor(fpsLast + 0.5))
+		avgValue.Text = fpsCount > 0 and tostring(math.floor(fpsSum / fpsCount + 0.5)) or "0"
+		minValue.Text = fpsCount > 0 and tostring(math.floor(fpsMin + 0.5)) or "0"
+		maxValue.Text = fpsCount > 0 and tostring(math.floor(fpsMax + 0.5)) or "0"
+	end)
+
+	local statusCard = pillFrame("Status", 71, 100, 58, 132)
+	local statusDot = pillLogoAndDot(statusCard, pillMuted)
+	local statusTitle = pillLabel(statusCard, "Farming", 38, 8, Enum.Font.GothamBold, pillText)
+	local honeyHourLabel = pillLabel(statusCard, "Honey/h", 52, 8, Enum.Font.Gotham, pillMuted)
+	local honeyHourValue = pillLabel(statusCard, "0", 61, 10, Enum.Font.GothamBold, pillText)
+	local totalHoneyLabel = pillLabel(statusCard, "Total honey", 74, 8, Enum.Font.Gotham, pillMuted)
+	local totalHoneyValue = pillLabel(statusCard, "0", 83, 10, Enum.Font.GothamBold, pillText)
+	local uptimeLabel = pillLabel(statusCard, "Uptime", 96, 8, Enum.Font.Gotham, pillMuted)
+	local uptimeValue = pillLabel(statusCard, "00:00:00", 105, 9, Enum.Font.GothamBold, pillText)
+	local stopButton = pillButton(statusCard, "Stop", 116, 13)
+	stopButton.MouseButton1Click:Connect(function()
+		if cfg.autofarm.enabled then
+			cfg.autofarm.enabled = false
+			threads:Cancel("Autofarm")
+		else
+			cfg.autofarm.enabled = true
+			if _G.niroStartFarm then
+				_G.niroStartFarm()
+			end
+		end
+	end)
+	local statusLastTick = 0
+	RunService.Heartbeat:Connect(function()
+		local t = os.clock()
+		if t - statusLastTick < 0.25 or not statusCard.Parent then return end
+		statusLastTick = t
+		local running = cfg.autofarm.enabled == true
+		local uptime = math.max(1, t - state.start)
+		local gained = localPlayer.CoreStats.Honey.Value - state.honeyatstart
+		statusDot.BackgroundColor3 = running and Color3.fromRGB(92, 230, 160) or pillMuted
+		statusTitle.Text = running and "Farming" or "Idle"
+		stopButton.Text = running and "Stop" or "Start"
+		honeyHourValue.Text = formatHoney(gained / uptime * 3600)
+		totalHoneyValue.Text = formatHoney(localPlayer.CoreStats.Honey.Value)
+		uptimeValue.Text = formatUptime(uptime)
+	end)
+
+	end
+
+	local function bootTween(inst, t, props, style, dir)
+		TweenService:Create(inst, TweenInfo.new(t, style or Enum.EasingStyle.Quint, dir or Enum.EasingDirection.Out), props):Play()
+	end
+	local function bootLoop(inst, t, props, reverses)
+		TweenService:Create(inst, TweenInfo.new(t, reverses and Enum.EasingStyle.Sine or Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1, reverses or false), props):Play()
+	end
+	local function bootFrame(props, parent)
+		local f = Instance.new("Frame")
+		f.BorderSizePixel = 0
+		for k, v in pairs(props) do
+			f[k] = v
+		end
+		f.Parent = parent
+		return f
+	end
+	local function bootCorner(inst, radius)
+		local c = Instance.new("UICorner")
+		c.CornerRadius = UDim.new(0, radius)
+		c.Parent = inst
+		return c
+	end
+	local function bootStroke(inst, color, thickness, transparency)
+		local st = Instance.new("UIStroke")
+		st.Color = color
+		st.Thickness = thickness
+		st.Transparency = transparency
+		st.Parent = inst
+		return st
+	end
+
+	local bootAccent = Color3.fromRGB(108, 114, 255)
+	local bootAccent2 = Color3.fromRGB(79, 85, 232)
+	local bootRoot = Instance.new("Frame")
+	bootRoot.Name = "NIROBoot"
+	bootRoot.Size = UDim2.fromScale(1, 1)
+	bootRoot.BackgroundColor3 = bootAccent:Lerp(Color3.new(0, 0, 0), 0.5)
+	bootRoot.BackgroundTransparency = 1
+	bootRoot.BorderSizePixel = 0
+	bootRoot.ZIndex = 200
+	bootRoot.Parent = ScreenGui
+	bootTween(bootRoot, 0.4, { BackgroundTransparency = 0.6 })
+	mobileToggleButton.Visible = false
+	ScreenGui.Monitor.Visible = false
+	ScreenGui.Status.Visible = false
+	local bootCorners = { { 0, 0, bootAccent }, { 1, 0, bootAccent2 }, { 0, 1, bootAccent2 }, { 1, 1, bootAccent } }
+	for i, c in ipairs(bootCorners) do
+		for ring = 1, 5 do
+			local size = 110 + ring * 90
+			local glow = bootFrame({ AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(c[1], c[2]), Size = UDim2.fromOffset(size, size), BackgroundColor3 = c[3], BackgroundTransparency = 1, ZIndex = 201 }, bootRoot)
+			bootCorner(glow, size)
+			bootTween(glow, 0.6, { BackgroundTransparency = 0.9 })
+			task.delay(0.6 + i * 0.15, function()
+				if glow.Parent then
+					bootLoop(glow, 1.4, { Size = UDim2.fromOffset(size + 50, size + 50), BackgroundTransparency = 0.95 }, true)
+				end
+			end)
+		end
+	end
+
+	local bootCenter = bootFrame({ AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.45), Size = UDim2.fromOffset(230, 230), BackgroundTransparency = 1, ZIndex = 201 }, bootRoot)
+	local bootScale = Instance.new("UIScale")
+	bootScale.Scale = 0
+	bootScale.Parent = bootCenter
+	bootTween(bootScale, 0.7, { Scale = 1 }, Enum.EasingStyle.Back)
+
+	local bootRings = { { 216, 2, 1.6, 1, bootAccent }, { 186, 3, 2.4, -1, Color3.new(1, 1, 1) }, { 156, 2, 3.2, 1, bootAccent2 } }
+	for _, r in ipairs(bootRings) do
+		local ring = bootFrame({ AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(r[1], r[1]), BackgroundTransparency = 1, ZIndex = 202 }, bootCenter)
+		bootCorner(ring, r[1])
+		bootStroke(ring, r[5], r[2], 0)
+		local grad = Instance.new("UIGradient")
+		grad.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.45, 0.85), NumberSequenceKeypoint.new(0.55, 1), NumberSequenceKeypoint.new(1, 0) })
+		grad.Parent = ring
+		bootLoop(grad, r[3], { Rotation = 360 * r[4] })
+	end
+
+	for i = 1, 3 do
+		local orbit = bootFrame({ AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(216, 216), BackgroundTransparency = 1, Rotation = i * 120, ZIndex = 203 }, bootCenter)
+		local dot = bootFrame({ AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0), Size = UDim2.fromOffset(9, 9), BackgroundColor3 = Color3.new(1, 1, 1), ZIndex = 204 }, orbit)
+		bootCorner(dot, 9)
+		bootStroke(dot, bootAccent, 3, 0.55)
+		bootLoop(orbit, 2.1, { Rotation = i * 120 + 360 })
+	end
+
+	local bootLogo = Instance.new("ImageLabel")
+	bootLogo.AnchorPoint = Vector2.new(0.5, 0.5)
+	bootLogo.Position = UDim2.fromScale(0.5, 0.5)
+	bootLogo.Size = UDim2.fromOffset(120, 120)
+	bootLogo.BackgroundTransparency = 1
+	bootLogo.Image = "rbxassetid://118814443877924"
+	bootLogo.ZIndex = 205
+	bootLogo.Parent = bootCenter
+	bootLoop(bootLogo, 1.6, { Position = UDim2.new(0.5, 0, 0.5, -8) }, true)
+
+	local bootTitle = Instance.new("TextLabel")
+	bootTitle.AnchorPoint = Vector2.new(0.5, 0.5)
+	bootTitle.Position = UDim2.new(0.5, 0, 0.45, 148)
+	bootTitle.Size = UDim2.fromOffset(300, 34)
+	bootTitle.BackgroundTransparency = 1
+	bootTitle.Font = Enum.Font.GothamBold
+	bootTitle.Text = ""
+	bootTitle.TextColor3 = Color3.fromRGB(240, 242, 255)
+	bootTitle.TextSize = 24
+	bootTitle.ZIndex = 205
+	bootTitle.Parent = bootRoot
+	local bootBar = bootFrame({ AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.45, 182), Size = UDim2.fromOffset(240, 4), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.85, ZIndex = 204 }, bootRoot)
+	bootCorner(bootBar, 4)
+	local bootFill = bootFrame({ Size = UDim2.fromScale(0, 1), BackgroundColor3 = Color3.new(1, 1, 1), ZIndex = 205 }, bootBar)
+	bootCorner(bootFill, 4)
+	local fillGrad = Instance.new("UIGradient")
+	fillGrad.Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, bootAccent), ColorSequenceKeypoint.new(0.5, Color3.new(1, 1, 1)), ColorSequenceKeypoint.new(1, bootAccent2) })
+	fillGrad.Parent = bootFill
+	bootLoop(fillGrad, 1, { Offset = Vector2.new(1, 0) })
+	local bootStatus = Instance.new("TextLabel")
+	bootStatus.AnchorPoint = Vector2.new(0.5, 0.5)
+	bootStatus.Position = UDim2.new(0.5, 0, 0.45, 204)
+	bootStatus.Size = UDim2.fromOffset(300, 18)
+	bootStatus.BackgroundTransparency = 1
+	bootStatus.Font = Enum.Font.Gotham
+	bootStatus.Text = ""
+	bootStatus.TextColor3 = Color3.fromRGB(140, 142, 178)
+	bootStatus.TextSize = 11
+	bootStatus.ZIndex = 205
+	bootStatus.Parent = bootRoot
+
+	for i = 1, 26 do
+		local size = math.random(2, 5)
+		local x = math.random()
+		local mote = bootFrame({ Position = UDim2.new(x, 0, 1, 10), Size = UDim2.fromOffset(size, size), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.3, ZIndex = 203 }, bootRoot)
+		bootCorner(mote, size)
+		bootTween(mote, 2.5 + math.random() * 2, { Position = UDim2.new(x + (math.random() - 0.5) * 0.1, 0, math.random() * 0.4, 0), BackgroundTransparency = 1 }, Enum.EasingStyle.Sine)
+	end
+
+	task.spawn(function()
+		local name = "niro-x"
+		for i = 1, #name do
+			if not bootRoot.Parent then
+				return
+			end
+			bootTitle.Text = name:sub(1, i)
+			task.wait(0.09)
+		end
+	end)
+	task.spawn(function()
+		local steps = { { "Loading interface", 0.25 }, { "Reading your hive", 0.5 }, { "Mapping fields", 0.75 }, { "Ready", 1 } }
+		for _, step in ipairs(steps) do
+			if not bootRoot.Parent then
+				return
+			end
+			bootStatus.Text = step[1]
+			bootTween(bootFill, 0.75, { Size = UDim2.fromScale(step[2], 1) }, Enum.EasingStyle.Sine)
+			task.wait(0.85)
+		end
+	end)
+	task.delay(3.9, function()
+		if not bootRoot.Parent then
+			return
+		end
+		bootTween(bootScale, 0.4, { Scale = 1.35 }, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+		bootTween(bootRoot, 0.4, { BackgroundTransparency = 1 })
+		task.wait(0.35)
+		if bootRoot.Parent then
+			bootRoot:Destroy()
+			mobileToggleButton.Visible = true
+			ScreenGui.Monitor.Visible = true
+			ScreenGui.Status.Visible = true
+		end
+	end)
 
 	local fieldImages = {
 		["Dandelion Field"] = "rbxassetid://2908769047",
@@ -1892,15 +2303,19 @@ do
 	do
 		local Frame8 = Instance.new("Frame")
 		Frame8.Name = "Modal"
-		Frame8.BackgroundColor3 = Color3.fromRGB(27, 27, 29)
+		Frame8.BackgroundColor3 = Color3.fromRGB(27, 27, 56)
 		Frame8.BorderSizePixel = 0
 		Frame8.Position = UDim2.new(0.5, -150, 0.05, 0)
 		Frame8.Size = UDim2.new(0, 300, 0.9, 0)
 		uiParts.modal = Frame8
 		local UICorner5 = Instance.new("UICorner")
 		UICorner5.Name = "UICorner"
-		UICorner5.CornerRadius = UDim.new(0, 4)
+		UICorner5.CornerRadius = UDim.new(0, 10)
 		UICorner5.Parent = Frame8
+		local modalStroke = Instance.new("UIStroke")
+		modalStroke.Color = Color3.fromRGB(50, 51, 99)
+		modalStroke.Thickness = 1
+		modalStroke.Parent = Frame8
 		local ScrollingFrame = Instance.new("ScrollingFrame")
 		ScrollingFrame.Name = "Box"
 		ScrollingFrame.AutomaticCanvasSize = Enum.AutomaticSize.Y
@@ -1981,7 +2396,7 @@ do
 		local Frame8 = Instance.new("Frame")
 		Frame8.Name = "Console"
 		Frame8.Active = true
-		Frame8.BackgroundColor3 = color_
+		Frame8.BackgroundColor3 = Color3.fromRGB(27, 27, 56)
 		Frame8.BackgroundTransparency = 0.05
 		Frame8.BorderSizePixel = 0
 		Frame8.ClipsDescendants = true
@@ -2012,8 +2427,12 @@ do
 		Frame9.Size = UDim2.new(0, 20, 0, 20)
 		Frame9.Parent = Frame8
 		local UICorner5 = Instance.new("UICorner")
-		UICorner5.CornerRadius = UDim.new(0, 5)
+		UICorner5.CornerRadius = UDim.new(0, 10)
 		UICorner5.Parent = Frame8
+		local consoleStroke = Instance.new("UIStroke")
+		consoleStroke.Color = Color3.fromRGB(50, 51, 99)
+		consoleStroke.Thickness = 1
+		consoleStroke.Parent = Frame8
 
 		Frame9.InputBegan:Connect(function(n)
 			if n.UserInputType == Enum.UserInputType.MouseButton1 or n.UserInputType == Enum.UserInputType.Touch then
@@ -2091,18 +2510,45 @@ do
 			local atBottom = ScrollingFrame.CanvasPosition.Y >= ScrollingFrame.AbsoluteCanvasSize.Y - ScrollingFrame.AbsoluteWindowSize.Y - 5
 
 			for match in string.gmatch(message, "([^\n]+)") do
-				local text = prefix .. match
-				local textSize = TextService:GetTextSize(text, 14, Enum.Font.Ubuntu, Vector2.new(math.huge, 0))
+				local showHead = prefix ~= ""
+				local rowTime = showHead and os.date("%X") or ""
+				local rowLevel = showHead and level or ""
 				prefix = ""
-				local TextLabel3 = Instance.new("TextLabel")
+				local TextLabel3 = Instance.new("Frame")
 				TextLabel3.BackgroundTransparency = 1
-				TextLabel3.Font = Enum.Font.Ubuntu
-				TextLabel3.Text = text
-				TextLabel3.TextSize = 14
-				TextLabel3.TextColor3 = textColor3
-				TextLabel3.TextXAlignment = Enum.TextXAlignment.Left
-				TextLabel3.Size = UDim2.new(0, textSize.X, 0, 15)
+				TextLabel3.BorderSizePixel = 0
+				TextLabel3.Size = UDim2.new(1, 0, 0, 16)
 				TextLabel3.Parent = ScrollingFrame
+				local timeLabel = Instance.new("TextLabel")
+				timeLabel.BackgroundTransparency = 1
+				timeLabel.Font = Enum.Font.Gotham
+				timeLabel.Text = rowTime
+				timeLabel.TextColor3 = Color3.fromRGB(140, 142, 178)
+				timeLabel.TextSize = 12
+				timeLabel.TextXAlignment = Enum.TextXAlignment.Left
+				timeLabel.Position = UDim2.new(0, 0, 0, 0)
+				timeLabel.Size = UDim2.new(0, 62, 1, 0)
+				timeLabel.Parent = TextLabel3
+				local levelLabel = Instance.new("TextLabel")
+				levelLabel.BackgroundTransparency = 1
+				levelLabel.Font = Enum.Font.GothamBold
+				levelLabel.Text = rowLevel
+				levelLabel.TextColor3 = textColor3
+				levelLabel.TextSize = 12
+				levelLabel.TextXAlignment = Enum.TextXAlignment.Left
+				levelLabel.Position = UDim2.new(0, 66, 0, 0)
+				levelLabel.Size = UDim2.new(0, 52, 1, 0)
+				levelLabel.Parent = TextLabel3
+				local messageLabel = Instance.new("TextLabel")
+				messageLabel.BackgroundTransparency = 1
+				messageLabel.Font = Enum.Font.Gotham
+				messageLabel.Text = match
+				messageLabel.TextColor3 = (level == "Warn" or level == "Error") and textColor3 or Color3.fromRGB(240, 242, 255)
+				messageLabel.TextSize = 12
+				messageLabel.TextXAlignment = Enum.TextXAlignment.Left
+				messageLabel.Position = UDim2.new(0, 122, 0, 0)
+				messageLabel.Size = UDim2.new(1, -122, 1, 0)
+				messageLabel.Parent = TextLabel3
 				table.insert(consoleLabels, TextLabel3)
 
 				if not state.disconnect and not (not cfg.webhook.dashboard or cfg.webhook.key == "") then
@@ -2208,10 +2654,11 @@ do
 		local ImageLabel4 = Instance.new("ImageLabel")
 		ImageLabel4.Name = "Image"
 		ImageLabel4.BackgroundTransparency = 1
-		ImageLabel4.Image = "rbxassetid://120901539385431"
+		ImageLabel4.Image = "rbxassetid://118814443877924"
 		ImageLabel4.Position = UDim2.new(0, 8, 0, 8)
 		ImageLabel4.Size = UDim2.new(0, 28, 0, 28)
 		ImageLabel4.Parent = ImageButton2
+		TweenService:Create(ImageLabel4, TweenInfo.new(1.6, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Position = UDim2.new(0, 8, 0, 4) }):Play()
 
 		ImageButton2.InputBegan:Connect(function(n)
 			if n.UserInputType == Enum.UserInputType.MouseButton1 or n.UserInputType == Enum.UserInputType.Touch then
@@ -2223,9 +2670,33 @@ do
 			end
 		end)
 
+		local hiddenByMain = {}
+		local function syncOtherUIs(mainOpen)
+			if not cfg.misc.hideothers then
+				return
+			end
+			if mainOpen then
+				table.clear(hiddenByMain)
+				for _, child in ipairs(ScreenGui:GetChildren()) do
+					if child:IsA("GuiObject") and child ~= mobileToggleButton and child ~= ImageButton2 and child.Visible then
+						hiddenByMain[child] = true
+						child.Visible = false
+					end
+				end
+			else
+				for child in pairs(hiddenByMain) do
+					if child.Parent then
+						child.Visible = true
+					end
+				end
+				table.clear(hiddenByMain)
+			end
+		end
+
 		ImageButton2.MouseButton1Click:Connect(function()
 			state.mobiletoggle = mobileToggleButton.Visible
 			mobileToggleButton.Visible = not mobileToggleButton.Visible
+			syncOtherUIs(mobileToggleButton.Visible)
 
 			if cfg.misc.console then
 				logger.toggle(mobileToggleButton.Visible)
@@ -3295,14 +3766,14 @@ do
 
 					local Frame12 = Instance.new("Frame")
 					Frame12.Name = "Modal"
-					Frame12.BackgroundColor3 = Color3.fromRGB(27, 27, 29)
+					Frame12.BackgroundColor3 = Color3.fromRGB(27, 27, 56)
 					Frame12.BorderSizePixel = 0
 					Frame12.Position = UDim2.new(0.5, -125, 0.125, 0)
 					Frame12.Size = UDim2.new(0, 250, 0.75, 0)
 					Frame12.Parent = ScreenGui
 					local UICorner8 = Instance.new("UICorner")
 					UICorner8.Name = "UICorner"
-					UICorner8.CornerRadius = UDim.new(0, 4)
+					UICorner8.CornerRadius = UDim.new(0, 10)
 					UICorner8.Parent = Frame12
 					local ScrollingFrame4 = Instance.new("ScrollingFrame")
 					ScrollingFrame4.Name = "Box"
@@ -6884,6 +7355,7 @@ local goTo, goToField, buffs, pickBoostedField, tokenFilter, memoryMatch, handle
 local closePopups, claimHive, autoGiftedBasic, autoMutations, autoRoyalJelly, reportStatus, useToyTimed, farmState, nextMoveTime, tokenPriority
 local patterns, pickTarget, collectObject, collectTarget, farmStep, walkPattern, farmFor, setFacing, equipAccessory, equipCollector
 local getAggroMobs, findPlanter, planterRewards, useItems, doAntChallenge, windShrine, useBlender, useDispensers, bagPercent, shouldConvert
+
 local convertHoney, nightMemoryMatch
 
 do
@@ -62897,6 +63369,64 @@ connections:Add("antiafk", localPlayer.Idled:Connect(function()
 	VirtualUser:Button2Up(Vector2.new(0, 0), workspace.CurrentCamera.CFrame)
 end))
 
+do
+	local relayBase = "https://niro-x.onrender.com"
+	local seenCommands = {}
+	local pendingAcks = {}
+	local craftQueue = {}
+	local function runCraft(cmd)
+		local recipe = typeof(cmd.recipe) == "string" and cmd.recipe:sub(1, 80) or ""
+		local count = math.clamp(math.floor(tonumber(cmd.count) or 1), 1, 500)
+		local wasFarming = threads:Get("Autofarm") ~= nil
+		if wasFarming then
+			threads:Cancel("Autofarm")
+		end
+		local ok = recipe ~= "" and pcall(useBlender, recipe, count, false, "[Dashboard]") or false
+		if wasFarming and cfg.autofarm.enabled then
+			threads:Add("Autofarm", autofarmLoop)
+		end
+		table.insert(pendingAcks, { id = cmd.id, ok = ok == true, error = ok and "" or "craft failed" })
+	end
+	task.spawn(function()
+		while task.wait(5) do
+			local key = cfg.webhook.key
+			if key ~= "" then
+				local sending = pendingAcks
+				pendingAcks = {}
+				local body = httprequest({
+					Headers = { ["Content-Type"] = "application/json", ["x-api-key"] = key },
+					Method = "POST",
+					Url = relayBase .. "/api/remote/poll",
+					Body = HttpService:JSONEncode({ acks = sending, configRev = 0 }),
+				}, "Dashboard poll failed:")
+				local decoded = body and select(2, pcall(HttpService.JSONDecode, HttpService, body))
+				if type(decoded) == "table" then
+					for _, cmd in ipairs(decoded.commands or {}) do
+						if type(cmd) == "table" and cmd.id and cmd.type == "craft" and not seenCommands[cmd.id] then
+							seenCommands[cmd.id] = true
+							table.insert(craftQueue, cmd)
+						end
+					end
+				else
+					for _, a in ipairs(sending) do
+						table.insert(pendingAcks, a)
+					end
+				end
+			end
+		end
+	end)
+	task.spawn(function()
+		while task.wait(1) do
+			if #craftQueue > 0 then
+				runCraft(table.remove(craftQueue, 1))
+			end
+		end
+	end)
+end
+_G.niroStartFarm = function()
+	threads:Add("Autofarm", autofarmLoop)
+end
+
 threads:Add("antistuck", function()
 	local position2 = nil
 
@@ -63278,6 +63808,15 @@ do
 
 			_G.loading = nil
 			claimHive()
+			pcall(function()
+				local probeCache = gameApi:Cache()
+				for key, value in pairs(probeCache) do
+					local name = tostring(key)
+					if string.find(string.lower(name), "quest") or string.find(string.lower(name), "bee") then
+						logger.log("[Probe]", name, type(value) == "table" and HttpService:JSONEncode(value):sub(1, 400) or tostring(value))
+					end
+				end
+			end)
 			if not cfg then
 				return
 			end
@@ -63916,6 +64455,21 @@ which bees and get all 3 targets if
 				Monsters.AddSwitch("Auto Kill Mantis", nil, "combat", "killMantis")
 				Monsters.AddSwitch("Auto Kill Scorpion", nil, "combat", "killScorpion")
 				Monsters.AddSwitch("Auto Kill Werewolf", nil, "combat", "killWerewolf")
+				local farmMaterialsKeys = { "killtunnelbear", "killkingbeetle", "killAphid", "killLadybug", "killRhinoBeetle", "killSpider", "killMantis", "killScorpion", "killWerewolf", "killvicious", "killwindy", "killcrab", "killmondochick", "killcommando", "lootmondo" }
+				local farmMaterialsPrev = {}
+				Monsters.AddSwitch("Farm Materials", function(enabled)
+					for _, key in ipairs(farmMaterialsKeys) do
+						if enabled then
+							if farmMaterialsPrev[key] == nil then
+								farmMaterialsPrev[key] = cfg.combat[key] == true
+							end
+							cfg.combat[key] = true
+						elseif farmMaterialsPrev[key] ~= nil then
+							cfg.combat[key] = farmMaterialsPrev[key]
+							farmMaterialsPrev[key] = nil
+						end
+					end
+				end, "combat", "farmmaterials", { Tooltip = "Kills and loots all bosses and mobs. Turning it off restores your previous picks." })
 				viciousFolder.AddSwitch("Auto Kill Vicious Bee", nil, "combat", "killvicious")
 				viciousFolder.AddSwitch("Gifted Vicious Only", nil, "combat", "giftedvicious")
 				viciousFolder.AddSlider("Min Level", nil, 1, 12, "combat", "viciousmin", { Left = true })
@@ -66015,6 +66569,8 @@ public server.
 Are you sure you want to enable it?]])
 					end
 				end, "misc", "autorejoin2", { Tooltip = "You need to have NIRO-X in your\nautoexec folder" })
+
+				Debug.AddSwitch("Hide other UIs while main is open", function() end, "misc", "hideothers", { Tooltip = "Hides the monitor, status and console while the main UI is open" })
 
 				Debug.Toggle(true)
 
