@@ -65876,9 +65876,7 @@ payload.ticketCost = ticketCost.Amount
 				end
 			end
 
-			local v147, v148, v149
-
-			for _, missingIngredient in v147, v148, v149 do
+			for _, missingIngredient in ipairs(missingIngredients) do
 				if cfg.toys.progblender then
 					logger.log(logPrefix, "Crafting x" .. count, recipe)
 					logger.log(logPrefix, "Missing x" .. missingIngredient.Amount, missingIngredient.Type)
@@ -65907,6 +65905,73 @@ payload.ticketCost = ticketCost.Amount
 			end
 		end
 
+		UI.rawSources = {
+			Strawberries = { "Ladybug", "Scorpion", "King Beetle" },
+			Blueberries = { "Rhino Beetle", "Mantis", "King Beetle" },
+			Pineapples = { "Scorpion", "Mantis", "Spider", "Tunnel Bear" },
+			["Sunflower Seeds"] = { "Ladybug", "Spider", "Werewolf", "Tunnel Bear", "Wild Windy Bee" },
+			Coconuts = { "Coconut Crab" },
+		}
+		UI.rawFields = {
+			Strawberries = "Strawberry Field",
+			Blueberries = "Blue Flower Field",
+			Pineapples = "Pineapple Patch",
+			["Sunflower Seeds"] = "Sunflower Field",
+			Coconuts = "Coconut Field",
+		}
+		UI.minLevel = { ["Coconut Crab"] = 12, ["King Beetle"] = 7, ["Stump Snail"] = 6, ["Tunnel Bear"] = 9 }
+		UI.canTarget = function(name, playerLevel)
+			return (playerLevel or 0) >= (UI.minLevel[name] or 0)
+		end
+
+		UI.rawNeeds = function(recipe, qty, out, depth, category, have)
+			out = out or {}
+			depth = depth or 0
+			if have and category and have(recipe, category, qty) then
+				local owned = out[recipe] or { Category = category, Amount = 0 }
+				owned.Amount = owned.Amount + qty
+				out[recipe] = owned
+				return out
+			end
+			local okInfo, info = pcall(function() return gameApi.Blender(recipe) end)
+			if depth > 6 or not okInfo or type(info) ~= "table" or type(info.Ingredients) ~= "table" then
+				local leaf = out[recipe] or { Category = category, Amount = 0 }
+				leaf.Amount = leaf.Amount + qty
+				out[recipe] = leaf
+				return out
+			end
+			for _, ing in ipairs(info.Ingredients) do
+				UI.rawNeeds(ing.Type, ing.Amount * qty, out, depth + 1, ing.Category, have)
+			end
+			return out
+		end
+
+		UI.craftShortfall = function(recipe, qty, cache)
+			local function haveFn(item, category, amount)
+				local okHas, has = pcall(function()
+					return gameApi.ItemPackages.PlayerHas({ Category = category, Type = item, Amount = amount }, cache)
+				end)
+				return okHas and has == true
+			end
+			local raw = UI.rawNeeds(recipe, qty, nil, 0, nil, haveFn)
+			local short = {}
+			for item, entry in pairs(raw) do
+				local okHas, has = pcall(function()
+					return gameApi.ItemPackages.PlayerHas({ Category = entry.Category, Type = item, Amount = entry.Amount }, cache)
+				end)
+				if not okHas or not has then
+					local lo, hi = 0, entry.Amount
+					while lo < hi do
+						local mid = math.ceil((lo + hi) / 2)
+						if haveFn(item, entry.Category, mid) then lo = mid else hi = mid - 1 end
+					end
+					table.insert(short, { item = item, need = entry.Amount - lo })
+				end
+			end
+			table.sort(short, function(a, b) return a.item < b.item end)
+			return short
+		end
+
 		UI.craftOwned = function(recipeName, qty)
 			local cache = gameApi:Cache()
 			if not cache then
@@ -65918,14 +65983,13 @@ payload.ticketCost = ticketCost.Amount
 				Logger.warn("[Craft] unknown recipe: " .. tostring(recipeName))
 				return false
 			end
-			for _, ing in ipairs(info.Ingredients) do
-				local okHas, has = pcall(function()
-					return gameApi.ItemPackages.PlayerHas({ Category = ing.Category, Type = ing.Type, Amount = ing.Amount * qty }, cache)
-				end)
-				if not okHas or not has then
-					Logger.warn("[Craft] missing " .. tostring(ing.Type) .. " for " .. qty .. "x " .. tostring(recipeName))
-					return false
+			local short = UI.craftShortfall(recipeName, qty, cache)
+			if #short > 0 then
+				for _, row in ipairs(short) do
+					Logger.warn("[Craft] short " .. row.need .. " " .. tostring(row.item) .. " for " .. qty .. "x " .. tostring(recipeName))
 				end
+				return false
+			end
 			end
 			Logger.info("[Craft] starting " .. qty .. "x " .. tostring(recipeName) .. " from owned ingredients")
 			local okRun, runErr = pcall(useBlender, recipeName, qty, false, "[Craft]")
