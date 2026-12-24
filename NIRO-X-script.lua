@@ -29,6 +29,9 @@ end
 
 local env = (getgenv and getgenv()) or _G
 local StatusWidget, FPSWidget
+local getNiroXEngine, antiLagGet, antiLagSet, syncNiroToggleToNiroX, refreshSliderStyles, NIROX_TOGGLE_VALUES, NIROX_TOGGLE_PATHS
+local ATLAS_COLUMNS = {}
+local engineGetPath, engineSetPath
 if env["__niro-x"] and type(env["__niro-x"].shutdown) == "function" then
 	pcall(env["__niro-x"].shutdown)
 	task.wait(0.1)
@@ -1055,483 +1058,8 @@ function Game.activeFieldName()
 	return list[idx]
 end
 
-local Mover = {}
-
-function Mover.cancel()
-	Runtime.moveSerial = (Runtime.moveSerial or 0) + 1
-	if Runtime.noclipConn then
-		pcall(function()
-			Runtime.noclipConn:Disconnect()
-		end)
-		Runtime.noclipConn = nil
-	end
-	if Runtime.activeTween then
-		pcall(function()
-			Runtime.activeTween:Cancel()
-		end)
-		Runtime.activeTween = nil
-	end
-	if Runtime.moveObjects then
-		for _, obj in ipairs(Runtime.moveObjects) do
-			pcall(function()
-				obj:Destroy()
-			end)
-		end
-		Runtime.moveObjects = nil
-	end
-	if Runtime.moveCollision then
-		for part, orig in pairs(Runtime.moveCollision) do
-			if part and part.Parent then
-				pcall(function()
-					part.CanCollide = orig
-				end)
-			end
-		end
-		Runtime.moveCollision = nil
-	end
-	if Runtime.flightHumanoid then
-		local fh = Runtime.flightHumanoid
-		Runtime.flightHumanoid = nil
-		pcall(function()
-			if fh.Parent and fh.Health > 0 then
-				fh:ChangeState(Enum.HumanoidStateType.GettingUp)
-			end
-		end)
-	end
-end
-
-function Mover.updatePathVisual(fromPos, toPos)
-	if not Config.drawPathOverlay then
-		if Runtime.pathPart then
-			pcall(function()
-				Runtime.pathPart:Destroy()
-			end)
-			Runtime.pathPart = nil
-		end
-		return
-	end
-	if not Runtime.pathPart then
-		Runtime.pathPart = Utils.new("Part", {
-			Name = "niro-x_PathLine",
-			Anchored = true,
-			CanCollide = false,
-			Material = Enum.Material.Neon,
-			Color = Utils.hex(Themes[Config.themeIndex].am),
-			Transparency = 0.45,
-			Size = Vector3.new(0.25, 0.25, 1),
-		}, workspace)
-	end
-	local dist = (toPos - fromPos).Magnitude
-	Runtime.pathPart.Size = Vector3.new(0.25, 0.25, math.max(0.5, dist))
-	Runtime.pathPart.CFrame = CFrame.lookAt((fromPos + toPos) * 0.5, toPos)
-end
-
-function Mover.isValid(gen)
-	return Runtime.alive and Config.running and gen == Runtime.generation
-end
-
-function Mover.flightPath(startPos, targetPos)
-	local cruise = math.max(startPos.Y, targetPos.Y) + 14
-	local danger = {}
-	for _, h in ipairs(Actions.hazards(Actions.dodgeRadius())) do
-		danger[#danger + 1] = h
-	end
-	for k, expires in pairs(Mover.blacklist) do
-		local bp = Mover.blacklistPos[k]
-		if bp and os.time() < expires then
-			danger[#danger + 1] = { position = bp, radius = 14 }
-		end
-	end
-	local function segmentHits(a, b)
-		local ab = Vector3.new(b.X - a.X, 0, b.Z - a.Z)
-		local len = ab.Magnitude
-		for _, h in ipairs(danger) do
-			local hp = Vector3.new(h.position.X, 0, h.position.Z)
-			local ap = Vector3.new(a.X, 0, a.Z)
-			local t = len > 0.01 and math.clamp((hp - ap):Dot(ab) / (len * len), 0, 1) or 0
-			local closest = ap + ab * t
-			if (closest - hp).Magnitude < h.radius then
-				return h
-			end
-		end
-		return nil
-	end
-	local hit = segmentHits(startPos, targetPos)
-	if not hit then
-		return { targetPos }
-	end
-	local flatDir = Vector3.new(targetPos.X - startPos.X, 0, targetPos.Z - startPos.Z)
-	local side = flatDir.Magnitude > 0.01 and flatDir.Unit:Cross(Vector3.yAxis) or Vector3.xAxis
-	local mid = (startPos + targetPos) * 0.5
-	local best, bestClear = nil, -math.huge
-	for _, sign in ipairs({ 1, -1 }) do
-		for _, extra in ipairs({ 0, 12, 24 }) do
-			local detour = Vector3.new(mid.X + side.X * sign * (hit.radius + extra), cruise, mid.Z + side.Z * sign * (hit.radius + extra))
-			local clear = math.huge
-			for _, h in ipairs(danger) do
-				clear = math.min(clear, (Vector3.new(detour.X - h.position.X, 0, detour.Z - h.position.Z)).Magnitude - h.radius)
-			end
-			if clear > bestClear then
-				best, bestClear = detour, clear
-			end
-		end
-	end
-	local up = Vector3.new(startPos.X, cruise, startPos.Z)
-	local over = Vector3.new(targetPos.X, cruise, targetPos.Z)
-	return { up, best, over, targetPos }
-end
-
-function Mover.tweenTo(targetPos, gen, speed, interruptFn)
-	local char, hum, root = Game.character()
-	if not char or not hum or not root then
-		return false
-	end
-	Mover.cancel()
-	local serial = Runtime.moveSerial or 0
-	local startPos = root.Position
-	local dist = (startPos - targetPos).Magnitude
-	if dist < 4 then
-		return true
-	end
-	Mover.updatePathVisual(startPos, targetPos)
-	local overrideSpeed = speed and tonumber(speed) or nil
-	local curSpeed = overrideSpeed or (math.clamp(tonumber(Config.tweenSpeed) or 6, 1, 12) * 10)
-	local colMap = {}
-	for _, part in ipairs(char:GetDescendants()) do
-		if part:IsA("BasePart") and part.Parent then
-			colMap[part] = part.CanCollide
-			part.CanCollide = false
-		end
-	end
-	Runtime.moveCollision = colMap
-	Runtime.flightHumanoid = hum
-	Runtime.noclipConn = NiroTrack.conn(Services.RunService.Stepped:Connect(function()
-		if not Mover.isValid(gen) or Runtime.moveSerial ~= serial or not char.Parent then
-			if Runtime.noclipConn then
-				pcall(function() Runtime.noclipConn:Disconnect() end)
-				Runtime.noclipConn = nil
-			end
-			return
-		end
-		for part in pairs(colMap) do
-			if part and part.Parent then
-				part.CanCollide = false
-			end
-		end
-	end))
-	pcall(function()
-		root.AssemblyLinearVelocity = Vector3.zero
-		root.AssemblyAngularVelocity = Vector3.zero
-		hum:ChangeState(Enum.HumanoidStateType.Physics)
-	end)
-	local attachment = Instance.new("Attachment")
-	attachment.Name = "niro-xMovement"
-	attachment.Parent = root
-	local align = Instance.new("AlignPosition")
-	align.Mode = Enum.PositionAlignmentMode.OneAttachment
-	align.Attachment0 = attachment
-	align.Position = targetPos
-	align.MaxForce = math.huge
-	align.MaxVelocity = curSpeed
-	align.Responsiveness = 20
-	align.Parent = root
-	local orient = Instance.new("AlignOrientation")
-	orient.Mode = Enum.OrientationAlignmentMode.OneAttachment
-	orient.Attachment0 = attachment
-	orient.CFrame = root.CFrame.Rotation
-	orient.MaxTorque = math.huge
-	orient.Responsiveness = 20
-	orient.RigidityEnabled = true
-	orient.Parent = root
-	Runtime.moveObjects = { align, orient, attachment }
-	local maximum = os.clock() + 30
-	local path = Mover.flightPath(startPos, targetPos)
-	for _, wp in ipairs(path) do
-		align.Position = wp
-		local deadline = math.min(maximum, os.clock() + (root.Position - wp).Magnitude / math.max(10, curSpeed) + 3)
-		while Mover.isValid(gen)
-			and Runtime.moveSerial == serial
-			and root.Parent
-			and hum.Health > 0
-			and (root.Position - wp).Magnitude > 2.5
-			and os.clock() < deadline
-			and (not interruptFn or not interruptFn())
-		do
-			local vel = overrideSpeed or (math.clamp(tonumber(Config.tweenSpeed) or 6, 1, 12) * 10)
-			align.MaxVelocity = vel
-			pcall(function()
-				root.AssemblyAngularVelocity = Vector3.zero
-			end)
-			task.wait(0.05)
-		end
-		if not (Mover.isValid(gen) and Runtime.moveSerial == serial and root.Parent and hum.Health > 0) then
-			break
-		end
-	end
-	local arrived = Mover.isValid(gen)
-		and Runtime.moveSerial == serial
-		and root.Parent ~= nil
-		and hum.Health > 0
-		and (root.Position - targetPos).Magnitude <= 6
-		and (not interruptFn or not interruptFn())
-	if Runtime.moveSerial == serial then
-		Mover.cancel()
-	end
-	return arrived
-end
-
-local PathfindingService = game:GetService("PathfindingService")
-
-Mover.blacklist = {}
-Mover.blacklistPos = {}
-Mover.failCounts = {}
-Mover.BLACKLIST_SECONDS = 3600
-Mover.MAX_FAILS = 3
-
-local function areaKey(p)
-	return math.floor(p.X / 12) .. ":" .. math.floor(p.Y / 12) .. ":" .. math.floor(p.Z / 12)
-end
-
-function Mover.isBlacklisted(pos)
-	local k = areaKey(pos)
-	local expires = Mover.blacklist[k]
-	if not expires then
-		return false
-	end
-	if os.time() < expires then
-		return true
-	end
-	Mover.blacklist[k] = nil
-	return false
-end
-
-local function recordFailure(pos, reason)
-	local k = areaKey(pos)
-	local n = (Mover.failCounts[k] or 0) + 1
-	Mover.failCounts[k] = n
-	if n >= Mover.MAX_FAILS then
-		Mover.failCounts[k] = nil
-		Mover.blacklist[k] = os.time() + Mover.BLACKLIST_SECONDS
-		Mover.blacklistPos[k] = pos
-		Logger.warn("[Mover] area blacklisted for 1 hour after " .. Mover.MAX_FAILS .. " failed routes: " .. tostring(reason))
-	else
-		Logger.info("[Mover] route failed (" .. n .. "/" .. Mover.MAX_FAILS .. "): " .. tostring(reason))
-	end
-end
-
-local function recordSuccess(pos)
-	Mover.failCounts[areaKey(pos)] = nil
-end
-
-local function groundedGoal(pos, char)
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = { char }
-	local hit = workspace:Raycast(pos + Vector3.new(0, 60, 0), Vector3.new(0, -160, 0), params)
-	if hit and hit.Instance and hit.Instance.CanCollide then
-		return Vector3.new(pos.X, hit.Position.Y + 3, pos.Z)
-	end
-	return pos
-end
-
-local function computeRoute(from, to)
-	local ok, path = pcall(PathfindingService.CreatePath, PathfindingService, {
-		AgentRadius = 2,
-		AgentHeight = 5,
-		AgentCanJump = true,
-		AgentCanClimb = false,
-		WaypointSpacing = 4,
-	})
-	if not ok or not path then
-		return nil, "CreatePath failed"
-	end
-	local computed, err = pcall(path.ComputeAsync, path, from, to)
-	if not computed then
-		return nil, "ComputeAsync error: " .. tostring(err)
-	end
-	if path.Status ~= Enum.PathStatus.Success then
-		return nil, "no route (" .. tostring(path.Status) .. ")"
-	end
-	return path
-end
-
-local function walkWaypoints(path, gen, serial, interruptFn)
-	local waypoints = path:GetWaypoints()
-	for _, wp in ipairs(waypoints) do
-		local target = wp.Position
-		local stuckJumps = 0
-		local t0 = os.clock()
-		local _, hum, root = Game.character()
-		if not hum or not root or hum.Health <= 0 then
-			return false, "dead"
-		end
-		hum:MoveTo(target)
-		if wp.Action == Enum.PathWaypointAction.Jump and target.Y - root.Position.Y > 2.5 then
-			hum.Jump = true
-		end
-		local lastPos, stuckSince = root.Position, os.clock()
-		while true do
-			if not Mover.isValid(gen) or Runtime.moveSerial ~= serial then
-				return false, "cancelled"
-			end
-			if interruptFn and interruptFn() then
-				return false, "interrupted"
-			end
-			local _, h2, r2 = Game.character()
-			if not h2 or not r2 or h2.Health <= 0 then
-				return false, "dead"
-			end
-			local flat = Vector3.new(r2.Position.X - target.X, 0, r2.Position.Z - target.Z).Magnitude
-			if flat < 3 and math.abs(r2.Position.Y - target.Y) < 6 then
-				break
-			end
-			if os.clock() - t0 > 7 then
-				return false, "waypoint timeout"
-			end
-			if (r2.Position - lastPos).Magnitude > 0.4 then
-				lastPos = r2.Position
-				stuckSince = os.clock()
-			elseif os.clock() - stuckSince > 0.9 then
-				stuckJumps = stuckJumps + 1
-				if stuckJumps > 3 then
-					return false, "stuck"
-				end
-				if target.Y - r2.Position.Y > 2.5 then
-					h2.Jump = true
-				end
-				h2:MoveTo(target)
-				stuckSince = os.clock()
-			end
-			task.wait(0.1)
-		end
-	end
-	return true
-end
-
-function Mover.moveTo(targetPos, gen, useTween, interruptFn)
-	if Config.movementMode == "Tween" then
-		useTween = true
-	elseif Config.movementMode == "Walk" then
-		useTween = false
-	end
-	local char, hum, root = Game.character()
-	if not hum or not root or hum.Health <= 0 then
-		return false
-	end
-	local dist = (root.Position - targetPos).Magnitude
-	if dist < 4 then
-		return true
-	end
-	if Mover.isBlacklisted(targetPos) then
-		task.wait(0.25)
-		return false
-	end
-	Mover.cancel()
-	pcall(function()
-		if hum:GetState() == Enum.HumanoidStateType.Physics then
-			hum:ChangeState(Enum.HumanoidStateType.GettingUp)
-		end
-	end)
-	local serial = Runtime.moveSerial or 0
-	if useTween or (dist > 60 and Config.movementMode ~= "Walk") then
-		return Mover.tweenTo(targetPos, gen, nil, interruptFn)
-	end
-	Mover.updatePathVisual(root.Position, targetPos)
-	local goal = groundedGoal(targetPos, char)
-	local ok, why = false, "no attempt"
-	if math.abs(goal.Y - root.Position.Y) < 6 then
-		local direct = { GetWaypoints = function() return { { Position = goal, Action = Enum.PathWaypointAction.Walk } } end }
-		if walkWaypoints(direct, gen, serial, interruptFn) then
-			return true
-		end
-		if not Mover.isValid(gen) or Runtime.moveSerial ~= serial or (interruptFn and interruptFn()) then
-			return false
-		end
-	end
-	for _ = 1, 2 do
-		local path, perr = computeRoute(root.Position, goal)
-		if not path then
-			why = perr
-		else
-			local walked, wwhy = walkWaypoints(path, gen, serial, interruptFn)
-			if walked then
-				local _, _, now = Game.character()
-				ok = now ~= nil and (now.Position - targetPos).Magnitude <= 6
-				why = ok and "arrived" or "ended short"
-				break
-			end
-			why = wwhy
-			if wwhy == "cancelled" or wwhy == "interrupted" or wwhy == "dead" then
-				break
-			end
-		end
-	end
-	if not ok and (useTween or dist > 90) and Mover.isValid(gen) and Runtime.moveSerial == serial and not Mover.isBlacklisted(targetPos) then
-		ok = Mover.tweenTo(targetPos, gen, nil, interruptFn)
-		why = ok and "tween fallback" or "tween failed"
-	end
-	if Mover.isValid(gen) and why ~= "cancelled" and why ~= "interrupted" and why ~= "dead" then
-		if ok then
-			recordSuccess(targetPos)
-		else
-			recordFailure(targetPos, why)
-		end
-	end
-	return ok
-end
-
 local Actions = {}
 
-function Actions.dig()
-	if not Config.autoDig then
-		return
-	end
-	local now = os.clock()
-	if now - Runtime.lastDig < 0.18 then
-		return
-	end
-	local ch, hum = Game.character()
-	if not ch or not hum then
-		return
-	end
-	Runtime.lastDig = now
-	local didLocal = false
-	if not Runtime.collectorRun and now >= Runtime.collectorRetryAt then
-		local ok, collect = pcall(function()
-			local cols = Services.ReplicatedStorage:FindFirstChild("Collectors")
-			local lc = cols and cols:FindFirstChild("LocalCollect")
-			if lc then
-				return require(lc).Run
-			end
-			return nil
-		end)
-		Runtime.collectorRun = (ok and type(collect) == "function") and collect or nil
-		Runtime.collectorRetryAt = now + 30
-	end
-	if Runtime.collectorRun then
-		didLocal = pcall(Runtime.collectorRun)
-	end
-	local tool = ch:FindFirstChildOfClass("Tool")
-	if not tool then
-		local bp = LocalPlayer:FindFirstChildOfClass("Backpack")
-		tool = bp and bp:FindFirstChildOfClass("Tool")
-		if tool then
-			pcall(hum.EquipTool, hum, tool)
-		end
-	end
-	if tool then
-		if type(tool.Activate) == "function" then
-			pcall(tool.Activate, tool)
-		end
-		local click = tool:FindFirstChild("ClickEvent")
-		if click and click:IsA("RemoteEvent") then
-			pcall(click.FireServer, click)
-		end
-	end
-	if not didLocal then
-		Game.fireRemote("ToolCollect")
-	end
-end
 
 local SPRINKLER_COUNTS = {
 	["Basic Sprinkler"] = 1,
@@ -1541,123 +1069,12 @@ local SPRINKLER_COUNTS = {
 	["The Supreme Saturator"] = 1,
 }
 
-function Actions.sprinklerFromName(name)
-	local key = tostring(name or ""):lower():gsub("[^%a]", "")
-	for _, entry in ipairs({ { "supremesaturator", 1, "Supreme Saturator" }, { "diamonddrencher", 4, "Diamond Drenchers" }, { "goldengusher", 3, "Golden Gushers" }, { "silversoaker", 2, "Silver Soakers" }, { "basicsprinkler", 1, "Basic Sprinkler" } }) do
-		if key:find(entry[1], 1, true) then
-			return entry[2], entry[3]
-		end
-	end
-	return nil
-end
 
-function Actions.getSprinklerCount()
-	local ok, name = pcall(function()
-		return require(Services.ReplicatedStorage.ClientStatCache):Get().EquippedSprinkler
-	end)
-	local count, label = Actions.sprinklerFromName(ok and name or nil)
-	if not count then
-		local okR, stats = pcall(function()
-			return Services.ReplicatedStorage.Events.RetrievePlayerStats:InvokeServer()
-		end)
-		count, label = Actions.sprinklerFromName(okR and type(stats) == "table" and stats.EquippedSprinkler or nil)
-	end
-	if count then
-		Runtime.sprinkler = { count, label }
-		return count, label
-	end
-	if Runtime.sprinkler then
-		return Runtime.sprinkler[1], Runtime.sprinkler[2]
-	end
-	Logger.warn("[Sprinkler] could not read your equipped sprinkler, placing 1")
-	return 1, "Sprinkler"
-end
 
-function Actions.sprinklerSpots(count)
-	local r = 15
-	local spots = {}
-	local n = math.max(1, math.min(count or 1, 4))
-	if n == 1 then
-		return { { 0, 0 } }
-	end
-	local offsetDeg = n == 4 and 45 or 90
-	for i = 0, n - 1 do
-		local a = math.rad(offsetDeg + i * 360 / n)
-		table.insert(spots, { math.cos(a) * r, math.sin(a) * r })
-	end
-	return spots
-end
 
-local function jumpAndBuild(gen)
-	local _, hum, root = Game.character()
-	if not hum or not root then
-		return false
-	end
-	hum:Move(Vector3.zero)
-	task.wait(0.15)
-	local gravity = workspace.Gravity
-	local velocity = hum.UseJumpPower and hum.JumpPower or math.sqrt(2 * gravity * hum.JumpHeight)
-	local apex = velocity / gravity
-	hum.Jump = true
-	local started = os.clock()
-	while os.clock() - started < math.max(apex - 0.08, 0.1) do
-		if not Mover.isValid(gen) then
-			return false
-		end
-		task.wait()
-	end
-	return Game.fireRemote("PlayerActivesCommand", { Name = "Sprinkler Builder" })
-end
 
-function Actions.placeSprinkler(fieldPart, gen)
-	if not Config.autoSprinkler or not fieldPart then
-		return
-	end
-	local now = os.clock()
-	if Runtime.lastSprinklerField == fieldPart.Name and now - Runtime.lastSprinklerAt < 45 then
-		return
-	end
-	Runtime.lastSprinklerField = fieldPart.Name
-	Runtime.lastSprinklerAt = now
-	local count, sprName = Actions.getSprinklerCount()
-	local placed = 0
-	for _, offset in ipairs(Actions.sprinklerSpots(count)) do
-		if not Mover.isValid(gen) then
-			break
-		end
-		local _, _, root = Game.character()
-		if not root then
-			break
-		end
-		local spot = Vector3.new(fieldPart.Position.X + offset[1], root.Position.Y, fieldPart.Position.Z + offset[2])
-		Mover.moveTo(spot, gen, false)
-		task.wait(0.2)
-		_, _, root = Game.character()
-		if root and Game.inField(root.Position, fieldPart) and jumpAndBuild(gen) then
-			placed = placed + 1
-			task.wait(1)
-		end
-	end
-	if placed > 0 then
-		Logger.task("[Sprinkler] Placed " .. placed .. "/" .. count .. " " .. sprName .. " in " .. fieldPart.Name)
-	end
-end
 
-function Actions.lootSkipped(icon)
-	return icon == "1472135114" or icon == "2028574353"
-end
 
-function Actions.tweenLoot(config, icon)
-	if not (config and config.fastrare) or Actions.lootSkipped(icon) then
-		return false
-	end
-	for name, selected in pairs(config.raretween or {}) do
-		if selected and table.find(Actions.SproutLoot[name] or {}, icon) then
-			return true
-		end
-	end
-	return false
-end
 
 function Actions.LootItems()
 	local items = {}
@@ -1680,53 +1097,8 @@ local function tokenHiddenByPerf()
 	return false
 end
 
-local function tokenVisualsStripped()
-	local now = os.clock()
-	local c = Runtime.visStripCache
-	if c and now - c.at < 2 then
-		return c.v
-	end
-	local v = false
-	local cols = workspace:FindFirstChild("Collectibles")
-	if cols then
-		local seen, visible = 0, 0
-		for _, t in ipairs(cols:GetChildren()) do
-			if t:IsA("BasePart") then
-				seen += 1
-				if t.Transparency < 0.9 then
-					visible += 1
-				end
-				if seen >= 12 then
-					break
-				end
-			end
-		end
-		v = seen >= 3 and visible == 0
-	end
-	Runtime.visStripCache = { at = now, v = v }
-	return v
-end
 
-local function tokenUsable(tok, maxTrans)
-	if not tok or not tok.Parent or not tok:IsA("BasePart") then
-		return false
-	end
-	local touchedAt = Runtime.touchedTokens and Runtime.touchedTokens[tok]
-	if touchedAt and os.clock() - touchedAt < 600 then
-		return false
-	end
-	if tokenHiddenByPerf() or tokenVisualsStripped() then
-		return true
-	end
-	if tok.Transparency <= (maxTrans or 0.9) then
-		return true
-	end
-	return tok.Transparency <= 0.92 and Actions.tokenKind(tok) ~= nil
-end
 
-local function tokenMaxTrans()
-	return Config.ignoreGhostTokens and 0.65 or 0.92
-end
 
 local TokenIconIds = {
 	["1629547638"] = "Token Link",
@@ -1750,261 +1122,15 @@ for _, name in ipairs(AbilityTokenOrder) do
 	AbilityTokenAlias[key] = name
 end
 
-function Actions.tokenKind(tok)
-	if not tok then
-		return nil
-	end
-	Runtime.tokenKindCache = Runtime.tokenKindCache or setmetatable({}, { __mode = "k" })
-	local hit = Runtime.tokenKindCache[tok]
-	if hit ~= nil and not (hit.kind == false and hit.icon == "" and (hit.tries or 0) < 6 and os.clock() >= (hit.retry or 0)) then
-		return hit.kind or nil
-	end
-	local priorTries = hit and hit.tries or 0
-	local icon = Actions.tokenIcon(tok)
-	local kind = nil
-	Runtime.tokenIconKinds = Runtime.tokenIconKinds or {}
-	if icon ~= "" then
-		kind = TokenIconIds[icon] or Runtime.tokenIconKinds[icon]
-	end
-	if not kind then
-		local names = { tok.Name }
-		for _, attr in ipairs({ "TokenType", "Type", "Ability", "AbilityName", "Token", "Name", "DisplayName" }) do
-			local v = tok:GetAttribute(attr)
-			if type(v) == "string" then
-				names[#names + 1] = v
-			end
-		end
-		for _, ch in ipairs(tok:GetChildren()) do
-			if ch:IsA("StringValue") or ch:IsA("ObjectValue") then
-				local ok, v = pcall(function() return ch.Value end)
-				if ok and type(v) == "string" then
-					names[#names + 1] = v
-				elseif ok and typeof(v) == "Instance" then
-					names[#names + 1] = v.Name
-				end
-			end
-		end
-		for _, raw in ipairs(names) do
-			local key = tostring(raw):lower():gsub("[^a-z0-9]", "")
-			if #key >= 3 then
-				if AbilityTokenAlias[key] then
-					kind = AbilityTokenAlias[key]
-					break
-				end
-				for _, name in ipairs(AbilityTokenOrder) do
-					local nk = AbilityTokenKeys[name]
-					if key == nk or key:find(nk, 1, true) then
-						kind = name
-						break
-					end
-				end
-				if kind then
-					break
-				end
-			end
-		end
-	end
-	if kind and icon ~= "" then
-		Runtime.tokenIconKinds[icon] = kind
-	end
-	Runtime.tokenKindCache[tok] = { icon = icon, kind = kind or false, tries = priorTries + 1, retry = os.clock() + 0.4 }
-	return kind
-end
 
-NiroTrack.spawn(function()
-	local cols = workspace:WaitForChild("Collectibles", 60)
-	if cols then
-		cols.ChildAdded:Connect(function(tok)
-			task.wait()
-			pcall(Actions.tokenKind, tok)
-		end)
-	end
-end)
 
-function Actions.tokenAllowed(tok)
-	if not tok then
-		return false
-	end
-	if Config.ignoreTrashTokens and Actions.isTrashToken(tok) then
-		return false
-	end
-	local kind = Actions.tokenKind(tok)
-	if kind and type(Config.abilityTokens) == "table" and Config.abilityTokens[kind] == false then
-		return false
-	end
-	return true
-end
 
-function Actions.tokenRank(tok)
-	local kind = Actions.tokenKind(tok)
-	if not kind then
-		return nil
-	end
-	local list = (type(Config.tokenPriorities) == "table" and #Config.tokenPriorities > 0) and Config.tokenPriorities or TokenPriorityDefault
-	for i, name in ipairs(list) do
-		if name == kind then
-			return i
-		end
-	end
-	for i, name in ipairs(AbilityTokenOrder) do
-		if name == kind then
-			return #list + i
-		end
-	end
-	return #list + #AbilityTokenOrder + 1
-end
 
-function Actions.tokenPriorityScore(tok, rootPosition, distanceWeight)
-	if not tok or not tok.Parent or not tok:IsA("BasePart") then
-		return math.huge
-	end
-	local kind = Actions.tokenKind(tok)
-	local rank = Actions.tokenRank(tok)
-	local distance = rootPosition and (Vector3.new(tok.Position.X - rootPosition.X, 0, tok.Position.Z - rootPosition.Z)).Magnitude or 0
-	local priority = rank and math.max(0, rank - 1) or (#AbilityTokenOrder + 8)
-	if kind == "Token Link" then
-		priority = -8
-	end
-	local weight = tonumber(distanceWeight) or 1
-	return distance * weight + priority * 7
-end
 
-function Actions.findBestToken(options)
-	options = options or {}
-	local cols = workspace:FindFirstChild("Collectibles")
-	local _, _, root = Game.character()
-	if not cols or not root then
-		return nil
-	end
-	local origin = options.origin or root.Position
-	local radius = tonumber(options.radius) or math.huge
-	local maxHeight = tonumber(options.maxHeight) or 250
-	local minHeight = tonumber(options.minHeight) or -250
-	local best, bestScore = nil, math.huge
-	for _, tok in ipairs(cols:GetChildren()) do
-		if tokenUsable(tok, options.maxTransparency or tokenMaxTrans()) and Actions.tokenAllowed(tok) then
-			local deltaY = tok.Position.Y - origin.Y
-			local delta = Vector3.new(tok.Position.X - origin.X, 0, tok.Position.Z - origin.Z).Magnitude
-			if delta <= radius and deltaY <= maxHeight and deltaY >= minHeight then
-				if not options.fieldPart or Game.inField(tok.Position, options.fieldPart) then
-					local score = Actions.tokenPriorityScore(tok, root.Position, options.distanceWeight)
-					if options.rareOnly then
-						local icon = Actions.tokenIcon(tok)
-						if not Actions.tweenLoot(Config, icon) then score = math.huge end
-					end
-					if score < bestScore then
-						best, bestScore = tok, score
-					end
-				end
-			end
-		end
-	end
-	return best, bestScore
-end
 
-local function isTokenLink(tok)
-	for _, ch in ipairs(tok:GetChildren()) do
-		if ch:IsA("Decal") or ch:IsA("Texture") then
-			if string.find(tostring(ch.Texture), "1629547638", 1, true) then
-				return true
-			end
-		end
-	end
-	return false
-end
 
-function Actions.restoreWalkMass()
-	if not Runtime.walkMassChanges then
-		return
-	end
-	for part, state in pairs(Runtime.walkMassChanges) do
-		if part and part.Parent and part.CustomPhysicalProperties == state.applied then
-			pcall(function()
-				part.CustomPhysicalProperties = state.original
-			end)
-		end
-	end
-	Runtime.walkMassChanges = nil
-end
 
-function Actions.applyWalkMass(char, enabled)
-	if not enabled or not char then
-		Actions.restoreWalkMass()
-		Runtime.walkMassChar = nil
-		Runtime.walkMassParts = nil
-		return
-	end
-	if Runtime.walkMassChar ~= char or not Runtime.walkMassParts then
-		Runtime.walkMassChar = char
-		local list = {}
-		for _, d in ipairs(char:GetDescendants()) do
-			if d:IsA("BasePart") then
-				table.insert(list, d)
-			end
-		end
-		Runtime.walkMassParts = list
-	end
-	Runtime.walkMassChanges = Runtime.walkMassChanges or {}
-	for _, part in ipairs(Runtime.walkMassParts) do
-		if part and part.Parent then
-			local state = Runtime.walkMassChanges[part]
-			local original = part.CustomPhysicalProperties
-			if not state
-				or original ~= state.applied
-				or (state.original == nil and part.Material ~= state.material)
-			then
-				if state and original == state.applied then
-					part.CustomPhysicalProperties = state.original
-					original = state.original
-				end
-				local base = part.CurrentPhysicalProperties
-				local applied = PhysicalProperties.new(
-					math.clamp(base.Density * 3, 0.01, 100),
-					base.Friction,
-					base.Elasticity,
-					base.FrictionWeight,
-					base.ElasticityWeight
-				)
-				part.CustomPhysicalProperties = applied
-				Runtime.walkMassChanges[part] = { original = original, applied = applied, material = part.Material }
-			end
-		end
-	end
-end
 
-function Actions.applyWalkSpeed(humanoid)
-	if not humanoid then
-		Actions.restoreWalkMass()
-		return
-	end
-	local enabled = Runtime.alive and (Config.walkspeedon or Config.walkdynamic)
-	Actions.applyWalkMass(humanoid.Parent, enabled)
-	if enabled then
-		if Runtime.speedHumanoid ~= humanoid then
-			Runtime.speedHumanoid = humanoid
-			Runtime.baseWalkSpeed = humanoid.WalkSpeed
-			Runtime.appliedWalkSpeed = nil
-		elseif Runtime.appliedWalkSpeed and math.abs(humanoid.WalkSpeed - Runtime.appliedWalkSpeed) > 0.01 then
-			Runtime.baseWalkSpeed = humanoid.WalkSpeed
-		end
-		local target
-		if Config.walkdynamic then
-			local mult = math.clamp(tonumber(Config.walkmult) or 1.5, 1, 3)
-			target = (Runtime.baseWalkSpeed or 16) * mult
-		else
-			target = math.clamp(tonumber(Config.walkspeed) or 50, 25, 90)
-		end
-		Runtime.appliedWalkSpeed = target
-		humanoid.WalkSpeed = target
-	elseif Runtime.speedHumanoid == humanoid then
-		if Runtime.baseWalkSpeed and (not Runtime.appliedWalkSpeed or math.abs(humanoid.WalkSpeed - Runtime.appliedWalkSpeed) <= 0.01) then
-			humanoid.WalkSpeed = Runtime.baseWalkSpeed
-		end
-		Runtime.speedHumanoid = nil
-		Runtime.baseWalkSpeed = nil
-		Runtime.appliedWalkSpeed = nil
-	end
-end
 
 function Actions.parseSuffixNumber(str)
 	if type(str) == "number" then
@@ -2159,581 +1285,28 @@ local MaskOptions = {
 	"Propeller Hat", "None",
 }
 
-function Actions.getEquippedMask()
-	local char = Game.character()
-	if not char then
-		return nil
-	end
-	for _, child in ipairs(char:GetChildren()) do
-		if child:IsA("Accessory") then
-			for _, m in ipairs(MaskOptions) do
-				if m ~= "None" and child.Name:lower():find(m:lower():gsub("s$", ""), 1, true) then
-					return m
-				end
-			end
-		end
-	end
-	return nil
-end
 
-function Actions.particlePart(obj)
-	if not obj then
-		return nil
-	end
-	if obj:IsA("BasePart") then
-		return obj
-	end
-	if obj:IsA("Model") then
-		return obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true)
-	end
-	return nil
-end
 
-function Actions.classifyParticleTarget(obj)
-	if not obj then
-		return nil, 99
-	end
-	local nl = obj.Name:lower()
-	local part = Actions.particlePart(obj)
-	if not part then
-		return nil, 99
-	end
-	if nl:find("bubble", 1, true) then
-		if nl:find("gold", 1, true) or nl:find("golden", 1, true) or obj:GetAttribute("Gold") == true or obj:FindFirstChild("Gold") then
-			return "gold_bubble", 1
-		end
-		local ok, h, s, v = pcall(function()
-			return part.Color:ToHSV()
-		end)
-		if ok and h >= 0.08 and h <= 0.17 and s >= 0.45 and v >= 0.55 then
-			return "gold_bubble", 1
-		end
-		return "bubble", 3
-	end
-	if nl:find("fuzz", 1, true) then
-		return "fuzz_bomb", 2
-	end
-	return nil, 99
-end
 
-function Actions.findParticleTarget(fieldPart)
-	if not Config.farmBubbles and not Config.farmFuzzBombs then
-		return nil, nil, nil
-	end
-	local particles = workspace:FindFirstChild("Particles")
-	local _, _, root = Game.character()
-	if not particles or not root or not fieldPart then
-		return nil, nil, nil
-	end
-	local frame = fieldPart.CFrame
-	local halfX, halfZ = fieldPart.Size.X * 0.5 + 4, fieldPart.Size.Z * 0.5 + 4
-	local bestObj, bestPart, bestKind = nil, nil, nil
-	local bestPrio, bestDist = 99, math.huge
-	local candidates = {}
-	for _, child in ipairs(particles:GetChildren()) do
-		candidates[#candidates + 1] = child
-		if child:IsA("Folder") then
-			for _, inner in ipairs(child:GetChildren()) do
-				candidates[#candidates + 1] = inner
-			end
-		end
-	end
-	for _, obj in ipairs(candidates) do
-		local kind, prio = Actions.classifyParticleTarget(obj)
-		if kind then
-			local allowed = (kind == "fuzz_bomb" and Config.farmFuzzBombs) or ((kind == "gold_bubble" or kind == "bubble") and Config.farmBubbles)
-			if allowed then
-				local p = Actions.particlePart(obj)
-				if p and p.Parent then
-					local lp = frame:PointToObjectSpace(p.Position)
-					if math.abs(lp.X) <= halfX and math.abs(lp.Z) <= halfZ and math.abs(lp.Y) <= 22 then
-						local d = Vector3.new(p.Position.X - root.Position.X, 0, p.Position.Z - root.Position.Z).Magnitude
-						if prio < bestPrio or (prio == bestPrio and d < bestDist) then
-							bestPrio = prio
-							bestDist = d
-							bestObj = obj
-							bestPart = p
-							bestKind = kind
-						end
-					end
-				end
-			end
-		end
-	end
-	if not bestObj and os.clock() - (Runtime.particleReportAt or 0) > 60 then
-		Runtime.particleReportAt = os.clock()
-		local seen, names = {}, {}
-		for _, obj in ipairs(candidates) do
-			if not seen[obj.Name] and #names < 30 then
-				seen[obj.Name] = true
-				names[#names + 1] = obj.Name
-			end
-		end
-		Logger.info("[Particles] no bubble/fuzz target; names here: " .. table.concat(names, ", "))
-	end
-	return bestObj, bestPart, bestKind
-end
 
-function Actions.facePosition(pos)
-	local _, _, root = Game.character()
-	if not root or not pos then
-		return
-	end
-	local flat = Vector3.new(pos.X, root.Position.Y, pos.Z)
-	if (flat - root.Position).Magnitude > 0.25 then
-		pcall(function()
-			root.CFrame = CFrame.lookAt(root.Position, flat)
-		end)
-	end
-end
 
-function Actions.farmParticleTarget(fieldPart, gen)
-	local obj, part, kind = Actions.findParticleTarget(fieldPart)
-	local _, hum, root = Game.character()
-	if not obj or not part or not hum or not root then
-		return false
-	end
-	local targetPos = part.Position
-	local isBubble = (kind == "gold_bubble" or kind == "bubble")
-	if isBubble and Config.faceBubbles then
-		Actions.facePosition(targetPos)
-	end
-	local walkPos = Vector3.new(targetPos.X, root.Position.Y, targetPos.Z)
-	local dist = (walkPos - root.Position).Magnitude
-	Actions.dig()
-	if dist <= 24 then
-		hum:MoveTo(walkPos)
-		local dl = os.clock() + math.clamp(dist / 30, 0.08, 0.65)
-		while Mover.isValid(gen) and obj.Parent and part.Parent and os.clock() < dl do
-			local _, _, r = Game.character()
-			if not r then
-				break
-			end
-			if isBubble and Config.faceBubbles then
-				Actions.facePosition(part.Position)
-			end
-			local curDist = Vector3.new(part.Position.X - r.Position.X, 0, part.Position.Z - r.Position.Z).Magnitude
-			if curDist <= 3.2 then
-				break
-			end
-			hum:MoveTo(Vector3.new(part.Position.X, r.Position.Y, part.Position.Z))
-			Services.RunService.Heartbeat:Wait()
-		end
-	else
-		Mover.moveTo(Vector3.new(targetPos.X, targetPos.Y + 1.5, targetPos.Z), gen, false)
-		if isBubble and Config.faceBubbles then
-			Actions.facePosition(part.Position)
-		end
-	end
-	return true
-end
 
-local function inFieldBounds(fp, pos, pad, maxY)
-	if not fp or not pos then
-		return false
-	end
-	local lp = fp.CFrame:PointToObjectSpace(pos)
-	local p = pad or 4
-	local my = maxY or 24
-	return math.abs(lp.X) <= fp.Size.X * 0.5 + p and math.abs(lp.Z) <= fp.Size.Z * 0.5 + p and math.abs(lp.Y) <= my
-end
 
 local WALK_MAX_STUDS = 60
 
-local function walkOrMoveToPart(part, gen, speedHint, useTween)
-	local _, hum, root = Game.character()
-	if not part or not part.Parent or not hum or not root then
-		return false
-	end
-	Actions.dig()
-	local dist = (Vector3.new(part.Position.X, root.Position.Y, part.Position.Z) - root.Position).Magnitude
-	if dist > WALK_MAX_STUDS then
-		Mover.tweenTo(Vector3.new(part.Position.X, part.Position.Y + 1.5, part.Position.Z), gen)
-	else
-		local deadline = os.clock() + math.clamp(dist / (speedHint or 24) + 0.6, 0.8, 4)
-		while Mover.isValid(gen) and part.Parent and os.clock() < deadline do
-			local _, _, r = Game.character()
-			if not r then
-				break
-			end
-			local flat = Vector3.new(part.Position.X - r.Position.X, 0, part.Position.Z - r.Position.Z)
-			if flat.Magnitude <= 3.5 then
-				break
-			end
-			if Config.autoDodgeMobs and not Actions.safePosition(r.Position, nil, Actions.hazards()) then
-				return false
-			end
-			hum:MoveTo(Vector3.new(part.Position.X, r.Position.Y, part.Position.Z))
-			Services.RunService.Heartbeat:Wait()
-		end
-	end
-	if part.Parent then
-		local _, _, rootNow = Game.character()
-		if rootNow and (rootNow.Position - part.Position).Magnitude <= 8 then
-			Runtime.touchedTokens = Runtime.touchedTokens or {}
-			Runtime.touchedTokens[part] = os.clock()
-		end
-	end
-	Actions.dig()
-	return true
-end
 
-local function findNearestInContainers(fp, containers, matchFn, pad, maxY)
-	local _, _, root = Game.character()
-	if not fp or not root then
-		return nil
-	end
-	local bestPart, bestDist = nil, math.huge
-	for _, container in ipairs(containers) do
-		if container then
-			for _, obj in ipairs(container:GetChildren()) do
-				if matchFn(obj) then
-					local p = obj:IsA("BasePart") and obj or Actions.particlePart(obj)
-					if p and p.Parent and inFieldBounds(fp, p.Position, pad, maxY) then
-						local d = Vector3.new(p.Position.X - root.Position.X, 0, p.Position.Z - root.Position.Z).Magnitude
-						if d < bestDist then
-							bestDist = d
-							bestPart = p
-						end
-					end
-				end
-			end
-		end
-	end
-	return bestPart
-end
 
-function Actions.farmBloomsStep(fp, gen)
-	if not Config.farmBlooms then
-		return false
-	end
-	local containers = {
-		workspace:FindFirstChild("Particles"),
-		workspace:FindFirstChild("Blooms"),
-		workspace:FindFirstChild("Bloom"),
-	}
-	local p = findNearestInContainers(fp, containers, function(obj)
-		local nl = obj.Name:lower()
-		if nl:find("petal", 1, true) then
-			return false
-		end
-		return nl:find("bloom", 1, true) ~= nil
-			or nl:find("pollenbloom", 1, true) ~= nil
-	end, 6, 26)
-	if not p then
-		return false
-	end
-	return walkOrMoveToPart(p, gen, 28, false)
-end
 
-function Actions.collectPetalDropsStep(fp, gen)
-	if not Config.farmPetalDrops then
-		return false
-	end
-	local containers = {
-		workspace:FindFirstChild("Collectibles"),
-		workspace:FindFirstChild("Particles"),
-		workspace:FindFirstChild("Blooms"),
-	}
-	local p = findNearestInContainers(fp, containers, function(obj)
-		local nl = obj.Name:lower()
-		if nl:find("petal", 1, true) then
-			return true
-		end
-		if obj:IsA("BasePart") then
-			local d = obj:FindFirstChildOfClass("Decal") or obj:FindFirstChildOfClass("Texture")
-			if d and type(d.Texture) == "string" and d.Texture:lower():find("petal", 1, true) then
-				return true
-			end
-		end
-		return false
-	end, 8, 22)
-	if not p then
-		return false
-	end
-	local ok = walkOrMoveToPart(p, gen, 32, false)
-	if ok then
-		Stats.tokensCollected = Stats.tokensCollected + 1
-	end
-	return ok
-end
 
-function Actions.walkFlamesStep(fp, gen)
-	if not Config.walkFlames then
-		return false
-	end
-	local containers = {
-		workspace:FindFirstChild("PlayerFlames"),
-		workspace:FindFirstChild("Particles"),
-	}
-	local p = findNearestInContainers(fp, containers, function(obj)
-		local nl = obj.Name:lower()
-		return nl:find("flame", 1, true) ~= nil
-	end, 4, 16)
-	if not p then
-		return false
-	end
-	return walkOrMoveToPart(p, gen, 32, false)
-end
 
-function Actions.playPuppyBallStep(fp, gen)
-	if not Config.playPuppyBall then
-		return false
-	end
-	local containers = {
-		workspace:FindFirstChild("Particles"),
-		workspace,
-	}
-	local p = findNearestInContainers(fp, containers, function(obj)
-		local nl = obj.Name:lower()
-		return nl:find("puppyball", 1, true) ~= nil
-			or (nl == "ball" and (obj:IsA("BasePart") or obj:IsA("Model")))
-	end, 8, 20)
-	if not p then
-		return false
-	end
-	return walkOrMoveToPart(p, gen, 30, false)
-end
 
-function Actions.catchFallingCoconutsStep(fp, gen)
-	if not Config.collectCoconuts then
-		return false
-	end
-	local p = findNearestInContainers(fp, { workspace:FindFirstChild("Particles") }, function(obj)
-		local nl = obj.Name:lower()
-		if nl:find("coconut", 1, true) and not nl:find("combo", 1, true) then
-			return true
-		end
-		if nl == "warningdisk" then
-			local part = obj:IsA("BasePart") and obj or Actions.particlePart(obj)
-			if part then
-				local ok, h, s, v = pcall(function() return part.Color:ToHSV() end)
-				if ok and s < 0.25 and v > 0.65 then
-					return true
-				end
-			end
-		end
-		return false
-	end, 6, 18)
-	if not p then
-		return false
-	end
-	return walkOrMoveToPart(p, gen, math.max(30, Config.cocoTweenSpeed * 0.4), true)
-end
 
-function Actions.farmComboCoconutsStep(fp, gen)
-	if not Config.farmComboCoconuts then
-		return false
-	end
-	if Config.onlyExtendCocoBuff then
-		local ok, bt = pcall(function()
-			return require(Services.ReplicatedStorage:WaitForChild("BuffTile", 1))
-		end)
-		if ok and bt and bt.GetBuffInfo then
-			local ok2, info = pcall(bt.GetBuffInfo, "Coconut Combo")
-			if ok2 and type(info) == "table" and tonumber(info.TimeLeft) and tonumber(info.TimeLeft) > Config.extendBelow then
-				return false
-			end
-		end
-	end
-	local p = findNearestInContainers(fp, { workspace:FindFirstChild("Particles") }, function(obj)
-		local nl = obj.Name:lower()
-		return nl:find("combo", 1, true) ~= nil and nl:find("coco", 1, true) ~= nil
-	end, 8, 22)
-	if not p then
-		return false
-	end
-	return walkOrMoveToPart(p, gen, math.max(34, Config.comboCocoTweenSpeed * 0.45), true)
-end
 
-function Actions.collectStarShowersStep(fp, gen)
-	if not Config.collectShowers and not Config.farmMeteorShowers then
-		return false
-	end
-	local p = findNearestInContainers(fp, { workspace:FindFirstChild("Particles") }, function(obj)
-		local nl = obj.Name:lower()
-		if Config.collectShowers and (nl:find("starshower", 1, true) or nl:find("shootingstar", 1, true) or (nl:find("star", 1, true) and nl:find("target", 1, true))) then
-			return true
-		end
-		if Config.farmMeteorShowers and nl:find("meteor", 1, true) then
-			return true
-		end
-		return false
-	end, 10, 26)
-	if not p then
-		return false
-	end
-	return walkOrMoveToPart(p, gen, math.max(34, Config.starShowerTweenSpeed * 0.45), Config.tweenToShower)
-end
 
-function Actions.hitPreciseCrosshairsStep(fp, gen)
-	local want = Config.farmPreciseCrosshairs
-	if not want and Config.standCrosshair then
-		local pct = Game.bagRatio() * 100
-		want = pct >= (Config.standCrosshairAt or 90)
-	end
-	if not want then
-		return false
-	end
-	local p = findNearestInContainers(fp, { workspace:FindFirstChild("Particles") }, function(obj)
-		local nl = obj.Name:lower()
-		return nl:find("crosshair", 1, true) ~= nil or nl:find("precisetarget", 1, true) ~= nil
-	end, 6, 20)
-	if not p then
-		return false
-	end
-	return walkOrMoveToPart(p, gen, 34, false)
-end
 
-function Actions.collectTokenLinkStep(fp, gen)
-	if type(Config.abilityTokens) == "table" and Config.abilityTokens["Token Link"] == false then
-		return false
-	end
-	local cols = workspace:FindFirstChild("Collectibles")
-	if not cols then
-		return false
-	end
-	local maxTrans = tokenMaxTrans()
-	local p = findNearestInContainers(fp, { cols }, function(obj)
-		if not tokenUsable(obj, maxTrans) then
-			return false
-		end
-		if Runtime.touchedTokens and Runtime.touchedTokens[obj] then
-			return false
-		end
-		return isTokenLink(obj)
-	end, 2, 14)
-	if not p then
-		return false
-	end
-	if not Runtime.touchedTokens then
-		Runtime.touchedTokens = {}
-	end
-	local ok = walkOrMoveToPart(p, gen, 34, false)
-	if ok and not p.Parent then
-		Runtime.touchedTokens[p] = os.clock()
-		Stats.tokensCollected = Stats.tokensCollected + 1
-		Runtime.goldStreak = 0
-	end
-	return ok
-end
 
-function Actions.collectSmileyTokensStep(fp, gen)
-	if not Config.farmDigitalSmiley then
-		return false
-	end
-	if type(Config.abilityTokens) == "table" and Config.abilityTokens["Smile Token"] == false then
-		return false
-	end
-	local cols = workspace:FindFirstChild("Collectibles")
-	if not cols then
-		return false
-	end
-	local maxTrans = tokenMaxTrans()
-	local p = findNearestInContainers(fp, { cols }, function(obj)
-		if not tokenUsable(obj, maxTrans) then
-			return false
-		end
-		local nl = obj.Name:lower()
-		if not Actions.tokenAllowed(obj) then
-			return false
-		end
-		if nl:find("smile", 1, true) then
-			return true
-		end
-		local d = obj:FindFirstChildOfClass("Decal") or obj:FindFirstChildOfClass("Texture")
-		if d and type(d.Texture) == "string" and d.Texture:lower():find("smile", 1, true) then
-			return true
-		end
-		return false
-	end, 3, 14)
-	if not p then
-		return false
-	end
-	local ok = walkOrMoveToPart(p, gen, 32, false)
-	if ok and not p.Parent then
-		Stats.tokensCollected = Stats.tokensCollected + 1
-	end
-	return ok
-end
 
-function Actions.collectMarkTokensStep(fp, gen)
-	local ds = Config.digitalSmiley
-	if not Config.farmDigitalSmiley or not ds or not ds.marksOnField then
-		return false
-	end
-	local cols = workspace:FindFirstChild("Collectibles")
-	if not cols then
-		return false
-	end
-	local maxTrans = tokenMaxTrans()
-	local p = findNearestInContainers(fp, { cols }, function(obj)
-		if not tokenUsable(obj, maxTrans) then
-			return false
-		end
-		local nl = obj.Name:lower()
-		if nl:find("mark", 1, true) then
-			if not Actions.tokenAllowed(obj) then
-				return false
-			end
-			local kind = Actions.tokenKind(obj)
-			if kind and (kind == "Honey Mark" or kind == "Pollen Mark" or kind == "Festive Mark") then
-				return false
-			end
-			if type(Config.abilityTokens) == "table" then
-				for _, markName in ipairs({ "Honey Mark", "Pollen Mark", "Festive Mark" }) do
-					if Config.abilityTokens[markName] ~= false then
-						return true
-					end
-				end
-				return false
-			end
-			return true
-		end
-		local d = obj:FindFirstChildOfClass("Decal") or obj:FindFirstChildOfClass("Texture")
-		return d ~= nil and type(d.Texture) == "string" and d.Texture:lower():find("mark", 1, true) ~= nil
-	end, 3, 18)
-	if not p then
-		return false
-	end
-	local ok = walkOrMoveToPart(p, gen, 32, false)
-	if ok then
-		Stats.tokensCollected = Stats.tokensCollected + 1
-	end
-	return ok
-end
 
-function Actions.collectDupedTokensStep(fp, gen)
-	if not Config.farmDigitalDuped then
-		return false
-	end
-	local cols = workspace:FindFirstChild("Collectibles")
-	if not cols then
-		return false
-	end
-	local maxTrans = tokenMaxTrans()
-	local p = findNearestInContainers(fp, { cols }, function(obj)
-		if not tokenUsable(obj, maxTrans) then
-			return false
-		end
-		local nl = obj.Name:lower()
-		if nl:find("duped", 1, true) or nl:find("dup", 1, true) then
-			return Actions.tokenAllowed(obj)
-		end
-		if obj:GetAttribute("Duped") == true or obj:FindFirstChild("Duped") then
-			return true
-		end
-		return false
-	end, 3, 14)
-	if not p then
-		return false
-	end
-	local ok = walkOrMoveToPart(p, gen, 32, false)
-	if ok then
-		Stats.tokensCollected = Stats.tokensCollected + 1
-	end
-	return ok
-end
 
 local MaterialOrder = {
 	"Red Extract", "Blue Extract", "Enzymes", "Oil", "Glue", "Tropical Drink",
@@ -2753,842 +1326,32 @@ function Actions.getBuffStart(buffName)
 	return nil
 end
 
-function Actions.isBuffActive(buffName, particleHints)
-	local info = Actions.getBuffStart(buffName)
-	if type(info) == "number" and info > 0 then
-		return true
-	elseif type(info) == "table" then
-		if tonumber(info.TimeLeft) and tonumber(info.TimeLeft) > 0 then
-			return true
-		end
-		if info.Active == true then
-			return true
-		end
-	elseif info == true then
-		return true
-	end
-	if particleHints then
-		local parts = workspace:FindFirstChild("Particles")
-		if parts then
-			for _, obj in ipairs(parts:GetChildren()) do
-				local nl = obj.Name:lower()
-				for _, hint in ipairs(particleHints) do
-					if nl:find(hint, 1, true) then
-						return true
-					end
-				end
-			end
-		end
-	end
-	return false
-end
 
-function Actions.hasPassive(passiveName)
-	if not passiveName then
-		return false
-	end
-	local want = passiveName:lower()
-	local cache = Runtime.passiveCache or {}
-	Runtime.passiveCache = cache
-	local now = os.clock()
-	if cache[want] and now - cache[want].ts < 10 then
-		return cache[want].val
-	end
-	local found = false
-	local ok, csc = pcall(function()
-		return require(Services.ReplicatedStorage.ClientStatCache)
-	end)
-	if ok and csc and csc.Get then
-		local ok2, stats = pcall(function() return csc:Get() end)
-		if ok2 and type(stats) == "table" then
-			local amulets = stats.EquippedAmulets or stats.Amulets
-			if type(amulets) == "table" then
-				for _, am in pairs(amulets) do
-					if type(am) == "table" then
-						local pList = am.Passives or am.Passive
-						if type(pList) == "string" and pList:lower():find(want, 1, true) then
-							found = true
-						elseif type(pList) == "table" then
-							for _, pn in pairs(pList) do
-								if type(pn) == "string" and pn:lower():find(want, 1, true) then
-									found = true
-								end
-							end
-						end
-					end
-				end
-			end
-			if not found and type(stats.Passives) == "table" then
-				for _, pn in pairs(stats.Passives) do
-					if type(pn) == "string" and pn:lower():find(want, 1, true) then
-						found = true
-					end
-				end
-			end
-		end
-	end
 
-	cache[want] = { val = found, ts = now }
-	return found
-end
 
-function Actions.isPopStarActive()
-	return Actions.isBuffActive("Pop Star", { "popstar", "pop star" })
-end
 
-function Actions.isScorchStarActive()
-	return Actions.isBuffActive("Scorch Star", { "scorchstar", "scorch star" })
-end
 
-function Actions.isStarSawActive()
-	return Actions.isBuffActive("Star Saw", { "starsaw", "star saw" })
-end
 
-function Actions.tickMaterials()
-	if not Config.useMaterials or type(Config.materials) ~= "table" then
-		return
-	end
-	Runtime.matLastUsed = Runtime.matLastUsed or {}
-	local now = os.time()
-	for _, name in ipairs(MaterialOrder) do
-		local mc = Config.materials[name]
-		if mc and mc.enabled then
-			local last = Runtime.matLastUsed[name] or 0
-			local lo = tonumber(mc.minCd) or 1
-			local hi = tonumber(mc.maxCd) or (lo * 2)
-			local mins = math.clamp(tonumber(mc.interval) or lo, lo, hi)
-			local minGap = math.max(5, mins * 60)
-			local shouldUse = false
-			if mc.mode == "On Buff End" then
-				if not Actions.isBuffActive(mc.buff or name, nil) and (now - last >= 6) then
-					shouldUse = true
-				end
-			else
-				if now - last >= minGap then
-					shouldUse = true
-				end
-			end
-			if shouldUse then
-				Runtime.matLastUsed[name] = now
-				pcall(function()
-					Game.fireRemote("PlayerActivesCommand", { Name = name })
-				end)
-			end
-		end
-	end
-end
 
-function Actions.tickStarSaw(gen)
-	if not Config.autoStarSaw then
-		return
-	end
-	if not Actions.hasPassive("Star Saw") then
-		return
-	end
-	local active = Actions.isStarSawActive()
-	if active then
-		Runtime.starSawWasActive = true
-		return
-	end
-	if Runtime.starSawWasActive then
-		Runtime.starSawWasActive = false
-		Runtime.starSawEndedAt = os.clock()
-		return
-	end
-	local endedAt = Runtime.starSawEndedAt or 0
-	if os.clock() - endedAt < 32 then
-		return
-	end
-	local lastFire = Runtime.starSawLastFire or 0
-	if os.clock() - lastFire < 10 then
-		return
-	end
-	Runtime.starSawLastFire = os.clock()
-	for _ = 1, 3 do
-		if gen and not Mover.isValid(gen) then
-			break
-		end
-		pcall(function()
-			Game.fireRemote("PlayerActivesCommand", { Name = "Stinger" })
-		end)
-		task.wait(0.25)
-	end
-end
 
-function Actions.popStarBubbleRouteStep(fp, gen)
-	if not Config.farmPopStar or not Actions.hasPassive("Pop Star") or not Actions.isPopStarActive() then
-		return false
-	end
-	local particles = workspace:FindFirstChild("Particles")
-	local _, hum, root = Game.character()
-	if not particles or not hum or not root or not fp then
-		return false
-	end
-	local bubbles = {}
-	for _, obj in ipairs(particles:GetChildren()) do
-		local kind = Actions.classifyParticleTarget(obj)
-		if kind == "gold_bubble" or kind == "bubble" then
-			local p = Actions.particlePart(obj)
-			if p and p.Parent and inFieldBounds(fp, p.Position, 6, 24) then
-				table.insert(bubbles, { obj = obj, part = p, gold = (kind == "gold_bubble") })
-			end
-		end
-	end
-	if #bubbles == 0 then
-		return false
-	end
-	local curPos = root.Position
-	local popped = 0
-	while #bubbles > 0 and popped < 6 and Mover.isValid(gen) do
-		local bestIdx, bestScore = 1, math.huge
-		for i, b in ipairs(bubbles) do
-			if b.part and b.part.Parent then
-				local d = Vector3.new(b.part.Position.X - curPos.X, 0, b.part.Position.Z - curPos.Z).Magnitude
-				local neighbors = 0
-				for j, o in ipairs(bubbles) do
-					if i ~= j and o.part and o.part.Parent then
-						local nd = Vector3.new(o.part.Position.X - b.part.Position.X, 0, o.part.Position.Z - b.part.Position.Z).Magnitude
-						if nd <= 12 then
-							neighbors = neighbors + 1
-						end
-					end
-				end
-				local score = d - (b.gold and 10 or 0) - math.min(neighbors, 5) * 3.2
-				if score < bestScore then
-					bestScore = score
-					bestIdx = i
-				end
-			end
-		end
-		local pick = table.remove(bubbles, bestIdx)
-		if not pick or not pick.part or not pick.part.Parent then
-			break
-		end
-		local targetPos = pick.part.Position
-		local _, h, r = Game.character()
-		if not h or not r then
-			break
-		end
-		if Config.faceBubbles then
-			Actions.facePosition(targetPos)
-		end
-		local dist = Vector3.new(targetPos.X - r.Position.X, 0, targetPos.Z - r.Position.Z).Magnitude
-		Actions.dig()
-		h:MoveTo(Vector3.new(targetPos.X, r.Position.Y, targetPos.Z))
-		local dl = os.clock() + math.clamp(dist / 36, 0.08, 0.55)
-		while Mover.isValid(gen) and pick.part.Parent and os.clock() < dl do
-			local _, _, rr = Game.character()
-			if not rr then
-				break
-			end
-			if Vector3.new(pick.part.Position.X - rr.Position.X, 0, pick.part.Position.Z - rr.Position.Z).Magnitude <= 3.3 then
-				break
-			end
-			h:MoveTo(Vector3.new(pick.part.Position.X, rr.Position.Y, pick.part.Position.Z))
-			Services.RunService.Heartbeat:Wait()
-		end
-		curPos = targetPos
-		popped = popped + 1
-		if not Actions.isPopStarActive() then
-			break
-		end
-	end
-	return popped > 0
-end
 
-function Actions.scorchStarStep(fp, gen)
-	if not Config.farmScorchStar or not Actions.hasPassive("Scorch Star") then
-		return false
-	end
-	local _, hum, root = Game.character()
-	if not hum or not root or not fp then
-		return false
-	end
-	local scorchOn = Actions.isScorchStarActive()
-	local containers = {
-		workspace:FindFirstChild("PlayerFlames"),
-		workspace:FindFirstChild("Particles"),
-	}
-	if scorchOn then
-		Runtime.scorchRedTokens = 0
-		local bestDark, bestDarkD = nil, math.huge
-		local bestAny, bestAnyD = nil, math.huge
-		for _, c in ipairs(containers) do
-			if c then
-				for _, obj in ipairs(c:GetChildren()) do
-					local nl = obj.Name:lower()
-					if nl:find("flame", 1, true) then
-						local p = obj:IsA("BasePart") and obj or Actions.particlePart(obj)
-						if p and p.Parent and inFieldBounds(fp, p.Position, 6, 18) then
-							local d = Vector3.new(p.Position.X - root.Position.X, 0, p.Position.Z - root.Position.Z).Magnitude
-							local isDark = nl:find("dark", 1, true) ~= nil
-							if not isDark then
-								local ok, _, _, v = pcall(function() return p.Color:ToHSV() end)
-								if ok and v < 0.45 then
-									isDark = true
-								end
-							end
-							if isDark and d < bestDarkD then
-								bestDark = p
-								bestDarkD = d
-							end
-							if d < bestAnyD then
-								bestAny = p
-								bestAnyD = d
-							end
-						end
-					end
-				end
-			end
-		end
-		local target = bestDark or bestAny
-		if target then
-			local cols = workspace:FindFirstChild("Collectibles")
-			if cols then
-				local bestTok, bestTokD = nil, 14
-				local maxTrans = tokenMaxTrans()
-				for _, tok in ipairs(cols:GetChildren()) do
-					if tokenUsable(tok, maxTrans) then
-						if not (Config.ignoreTrashTokens and Actions.isTrashToken(tok)) then
-							local td = Vector3.new(tok.Position.X - target.Position.X, 0, tok.Position.Z - target.Position.Z).Magnitude
-							if td < bestTokD then
-								bestTok = tok
-								bestTokD = td
-							end
-						end
-					end
-				end
-				if bestTok then
-					walkOrMoveToPart(bestTok, gen, 34, false)
-					Stats.tokensCollected = Stats.tokensCollected + 1
-				end
-			end
-			walkOrMoveToPart(target, gen, 34, false)
-			return true
-		end
-		return false
-	end
-	local minT = math.clamp(tonumber(Config.scorchMinTokens) or 24, 15, 28)
-	if (Runtime.scorchRedTokens or 0) >= minT then
-		local xf = findNearestInContainers(fp, containers, function(obj)
-			local nl = obj.Name:lower()
-			return nl:find("xflame", 1, true) ~= nil or nl:find("x-flame", 1, true) ~= nil or nl:find("flame", 1, true) ~= nil
-		end, 6, 18)
-		if xf then
-			walkOrMoveToPart(xf, gen, 34, false)
-			return true
-		end
-	end
-	return false
-end
 
-local function findBestBalloonSpot(fp)
-	local bFolder = workspace:FindFirstChild("Balloons")
-	local fb = bFolder and (bFolder:FindFirstChild("FieldBalloons") or bFolder)
-	if not fb or not fp then
-		return nil
-	end
-	local pts = {}
-	for _, obj in ipairs(fb:GetChildren()) do
-		local p = obj:IsA("BasePart") and obj or Actions.particlePart(obj)
-		if p and p.Parent and inFieldBounds(fp, p.Position, 10, 80) then
-			table.insert(pts, p.Position)
-		end
-	end
-	if #pts == 0 then
-		return nil
-	end
-	local bestPos, bestScore = nil, -1
-	for _, pos in ipairs(pts) do
-		local count = 0
-		for _, o in ipairs(pts) do
-			local d = Vector3.new(o.X - pos.X, 0, o.Z - pos.Z).Magnitude
-			if d <= 18 then
-				count = count + 1
-			end
-		end
-		if count > bestScore then
-			bestScore = count
-			bestPos = pos
-		end
-	end
-	return bestPos
-end
 
-local function isCloudBuffMax()
-	local info = Actions.getBuffStart("Cloud")
-	if not info then
-		info = Actions.getBuffStart("Cloud Boost")
-	end
-	if type(info) == "table" then
-		local stacks = tonumber(info.Stacks or info.Count or info.Level) or 0
-		local maxS = tonumber(info.MaxStacks or info.Max) or 1
-		if maxS > 0 and stacks >= maxS then
-			return true
-		end
-		if tonumber(info.TimeLeft) and tonumber(info.TimeLeft) > 0 then
-			return true
-		end
-		return info.Active == true
-	elseif type(info) == "number" then
-		return info > 0
-	elseif info == true then
-		return true
-	end
-	return false
-end
 
-local function findNearestCloudInField(fp)
-	local clouds = workspace:FindFirstChild("Clouds")
-	local _, _, root = Game.character()
-	if not clouds or not root or not fp then
-		return nil
-	end
-	local best, bestD = nil, math.huge
-	for _, obj in ipairs(clouds:GetChildren()) do
-		local p = obj:IsA("BasePart") and obj or Actions.particlePart(obj)
-		if p and p.Parent and inFieldBounds(fp, p.Position, 10, 60) then
-			local d = Vector3.new(p.Position.X - root.Position.X, 0, p.Position.Z - root.Position.Z).Magnitude
-			if d < bestD then
-				bestD = d
-				best = p
-			end
-		end
-	end
-	return best
-end
 
-function Actions.farmUnderCloudStep(fp, gen)
-	if not Config.farmUnderCloud or not fp then
-		return false
-	end
-	local cloud = findNearestCloudInField(fp)
-	if not cloud then
-		return false
-	end
-	Runtime.waitingForCloudBuff = true
-	local _, hum, root = Game.character()
-	if not hum or not root then
-		return false
-	end
-	local target = Vector3.new(cloud.Position.X, root.Position.Y, cloud.Position.Z)
-	Actions.dig()
-	if (target - root.Position).Magnitude <= 9 then
-		local cols = workspace:FindFirstChild("Collectibles")
-		for _, tok in ipairs(cols and cols:GetChildren() or {}) do
-			if tokenUsable(tok, tokenMaxTrans()) and Actions.tokenAllowed(tok)
-				and not (Runtime.touchedTokens and Runtime.touchedTokens[tok])
-				and Vector3.new(tok.Position.X - cloud.Position.X, 0, tok.Position.Z - cloud.Position.Z).Magnitude <= 11 then
-				Runtime.touchedTokens = Runtime.touchedTokens or {}
-				Runtime.touchedTokens[tok] = os.clock()
-				walkOrMoveToPart(tok, gen, 34, false)
-				break
-			end
-		end
-	else
-		hum:MoveTo(target)
-		local dl = os.clock() + math.clamp((target - root.Position).Magnitude / math.max(16, hum.WalkSpeed) + 0.3, 0.4, 5)
-		while Mover.isValid(gen) and cloud.Parent and os.clock() < dl do
-			local _, _, r = Game.character()
-			if not r or Vector3.new(cloud.Position.X - r.Position.X, 0, cloud.Position.Z - r.Position.Z).Magnitude <= 4 then
-				break
-			end
-			hum:MoveTo(Vector3.new(cloud.Position.X, r.Position.Y, cloud.Position.Z))
-			Services.RunService.Heartbeat:Wait()
-		end
-	end
-	return true
-end
 
-function Actions.farmUnderBalloonsStep(fp, gen)
-	if not Config.farmUnderBalloons or not fp then
-		return false
-	end
-	local spot = findBestBalloonSpot(fp)
-	if not spot then
-		return false
-	end
-	local _, hum, root = Game.character()
-	if not hum or not root then
-		return false
-	end
-	local cols = workspace:FindFirstChild("Collectibles")
-	if cols then
-		local maxTrans = tokenMaxTrans()
-		local bestTok, bestD = nil, 26
-		for _, tok in ipairs(cols:GetChildren()) do
-			if tokenUsable(tok, maxTrans) and (not Runtime.touchedTokens or not Runtime.touchedTokens[tok]) then
-				if not (Config.ignoreTrashTokens and Actions.isTrashToken(tok)) then
-					local d = Vector3.new(tok.Position.X - spot.X, 0, tok.Position.Z - spot.Z).Magnitude
-					if d < bestD and inFieldBounds(fp, tok.Position, 4, 14) then
-						bestTok = tok
-						bestD = d
-					end
-				end
-			end
-		end
-		if bestTok then
-			return walkOrMoveToPart(bestTok, gen, 34, false)
-		end
-	end
-	if Config.balloonLeaveGoldBubbles or Config.balloonLeaveNormalBubbles then
-		local bObj, bPart, bKind = Actions.findParticleTarget(fp)
-		if bObj and bPart then
-			local allow = (bKind == "gold_bubble" and Config.balloonLeaveGoldBubbles)
-				or (bKind == "bubble" and Config.balloonLeaveNormalBubbles)
-			if allow then
-				return walkOrMoveToPart(bPart, gen, 34, false)
-			end
-		end
-	end
-	local stand = Vector3.new(spot.X, root.Position.Y, spot.Z)
-	Actions.dig()
-	if (stand - root.Position).Magnitude > 4 then
-		hum:MoveTo(stand)
-		local dl = os.clock() + 0.5
-		while Mover.isValid(gen) and os.clock() < dl do
-			local _, _, r = Game.character()
-			if not r or Vector3.new(spot.X - r.Position.X, 0, spot.Z - r.Position.Z).Magnitude <= 4 then
-				break
-			end
-			Services.RunService.Heartbeat:Wait()
-		end
-	end
-	return true
-end
 
-function Actions.nextFieldFarmPosition(fp, gen)
-	if not fp or not fp.Parent or not Mover.isValid(gen) then
-		return nil
-	end
-	local _, _, root = Game.character()
-	if not root then
-		return nil
-	end
-	Runtime.fieldSweep = Runtime.fieldSweep or {}
-	local sweep = Runtime.fieldSweep
-	if sweep.field ~= fp then
-		sweep.field = fp
-		sweep.index = math.random(1, 16)
-		sweep.direction = 1
-	end
-	local halfX = math.max(4, fp.Size.X * 0.5 - 7)
-	local halfZ = math.max(4, fp.Size.Z * 0.5 - 7)
-	local hazards = Actions.hazards(Actions.dodgeRadius())
-	local function candidateAt(index)
-		local row = math.floor((index - 1) / 4)
-		local col = (index - 1) % 4
-		if row % 2 == 1 then
-			col = 3 - col
-		end
-		local x = -halfX + (halfX * 2) * (col / 3)
-		local z = -halfZ + (halfZ * 2) * (row / 3)
-		x = x + math.random(-3, 3)
-		z = z + math.random(-3, 3)
-		local target = fp.CFrame:PointToWorldSpace(Vector3.new(x, 3, z))
-		if not Actions.safePosition(target, 0, hazards) then
-			return nil
-		end
-		if not Actions.fieldPathSafe(root.Position, target, hazards) then
-			return nil
-		end
-		return target
-	end
-	for offset = 0, 15 do
-		local index = ((sweep.index + offset - 1) % 16) + 1
-		local target = candidateAt(index)
-		if target then
-			sweep.index = (index % 16) + 1
-			return target
-		end
-	end
-	for _ = 1, 24 do
-		if not Mover.isValid(gen) then
-			return nil
-		end
-		local x = (math.random() * 2 - 1) * halfX
-		local z = (math.random() * 2 - 1) * halfZ
-		local target = fp.CFrame:PointToWorldSpace(Vector3.new(x, 3, z))
-		if Actions.safePosition(target, 0, hazards) and Actions.fieldPathSafe(root.Position, target, hazards) then
-			return target
-		end
-	end
-	return nil
-end
 
-function Actions.isTrashToken(tok)
-	if not tok then
-		return false
-	end
-	local icon = ""
-	local d = tok:FindFirstChildOfClass("Decal") or tok:FindFirstChildOfClass("Texture")
-	if d and type(d.Texture) == "string" then
-		icon = d.Texture:match("%d+") or ""
-	end
-	if icon == "1472135114" or icon == "2028574353" or icon == "1471882621" then
-		return true
-	end
-	return false
-end
 
-function Actions.collectFieldToken(fieldPart, gen)
-	local cols = workspace:FindFirstChild("Collectibles")
-	local _, hum, root = Game.character()
-	if not cols or not root or not hum or not fieldPart then
-		return false
-	end
-	if not Runtime.touchedTokens then
-		Runtime.touchedTokens = {}
-	end
-	local now = os.clock()
-	for k, t in pairs(Runtime.touchedTokens) do
-		if not k.Parent or now - t > 4 then
-			Runtime.touchedTokens[k] = nil
-		end
-	end
-	local frame = fieldPart.CFrame
-	local halfX, halfZ = fieldPart.Size.X * 0.5 + 14, fieldPart.Size.Z * 0.5 + 14
-	local best, bestScore = nil, math.huge
-	local linkTok, linkScore = nil, math.huge
-	local maxTrans = tokenMaxTrans()
-	for _, tok in ipairs(cols:GetChildren()) do
-		if tokenUsable(tok, maxTrans) and not Runtime.touchedTokens[tok] and Actions.tokenAllowed(tok) then
-			local localPt = frame:PointToObjectSpace(tok.Position)
-			if math.abs(localPt.X) <= halfX and math.abs(localPt.Z) <= halfZ and math.abs(localPt.Y) <= 26 then
-				local d = Vector3.new(tok.Position.X - root.Position.X, 0, tok.Position.Z - root.Position.Z).Magnitude
-				if Actions.tokenKind(tok) == "Token Link" then
-					if d < linkScore then
-						linkTok = tok
-						linkScore = d
-					end
-				else
-					local score = Actions.tokenPriorityScore(tok, root.Position, 1)
-					if score < bestScore then
-						best = tok
-						bestScore = score
-					end
-				end
-			end
-		end
-	end
-	local chosen = linkTok or best
-	if not chosen then
-		return false
-	end
-	local target = chosen.Position + Vector3.new(0, 1.5, 0)
-	Actions.dig()
-	local function interrupted()
-		return not chosen.Parent or not Actions.tokenAllowed(chosen)
-	end
-	local arrived = Mover.moveTo(target, gen, false, interrupted)
-	if chosen.Parent then Runtime.touchedTokens[chosen] = now end
-	local _, _, finalRoot = Game.character()
-	if not chosen.Parent then
-		return true
-	end
-	if finalRoot and (chosen.Position - finalRoot.Position).Magnitude <= 5 then
-		local deadline = os.clock() + 0.65
-		while Mover.isValid(gen) and chosen.Parent and os.clock() < deadline do
-			Actions.dig()
-			Services.RunService.Heartbeat:Wait()
-		end
-	end
-	if not chosen.Parent then
-		return true
-	end
-	return arrived
-end
 
-function Actions.position(instance)
-	if typeof(instance) == "Vector3" then
-		return instance
-	end
-	if not instance or typeof(instance) ~= "Instance" then
-		return nil
-	end
-	if instance:IsA("BasePart") then
-		return instance.Position
-	end
-	local root = instance:FindFirstChild("HumanoidRootPart")
-		or instance:FindFirstChild("Plane")
-		or instance:FindFirstChildWhichIsA("BasePart", true)
-	return root and root.Position
-end
 
-function Actions.dodgeRadius()
-	return math.clamp(tonumber(Config.dodgeMobRadius) or 18, 10, 40)
-end
 
-function Actions.hazards(radius, ignoredMonster)
-	local hazards = {}
-	local monsters = workspace:FindFirstChild("Monsters")
-	for _, monster in ipairs(monsters and monsters:GetChildren() or {}) do
-		if monster == ignoredMonster then
-			continue
-		end
-		local center = Actions.position(monster)
-		local humanoid = monster:FindFirstChildOfClass("Humanoid")
-		if center and humanoid and humanoid.Health > 0 then
-			local danger = monster.Name:find("Mondo", 1, true) and 35 or radius or Actions.dodgeRadius()
-			for _, name in ipairs(Config.dangermobs) do
-				if type(name) == "string" and monster.Name:find(name, 1, true) then
-					danger = math.max(danger, 40)
-				end
-			end
-			hazards[#hazards + 1] = { position = center, radius = danger }
-		end
-	end
-	return hazards
-end
 
-function Actions.safePosition(position, radius, hazards)
-	for _, hazard in ipairs(hazards or Actions.hazards(radius)) do
-		local center = hazard.position
-		if Vector3.new(center.X - position.X, 0, center.Z - position.Z).Magnitude < hazard.radius then
-			return false
-		end
-	end
-	return true
-end
 
-function Actions.bossFieldPoints(field)
-	local x, z = field.Size.X / 2 - 5, field.Size.Z / 2 - 5
-	local points = {}
-	for _, offset in ipairs({ { -x, -z }, { 0, -z }, { x, -z }, { x, 0 }, { x, z }, { 0, z }, { -x, z }, { -x, 0 } }) do
-		points[#points + 1] = field.CFrame:PointToWorldSpace(Vector3.new(offset[1], 3, offset[2]))
-	end
-	return points
-end
 
-function Actions.bossAlive(character, generation)
-	local current, humanoid, root = Game.character()
-	return Mover.isValid(generation) and current == character and humanoid ~= nil and root ~= nil
-end
 
-function Actions.cancelMovement()
-	Runtime.movementSerial = (Runtime.movementSerial or 0) + 1
-	Mover.cancel()
-	local _, humanoid, root = Game.character()
-	if root then
-		humanoid:MoveTo(root.Position)
-		root.AssemblyLinearVelocity = Vector3.zero
-	end
-end
 
-function Actions.walkBossPoint(position, generation, radius, character, interrupt, continuous, token)
-	character = character or select(1, Game.character())
-	if not Actions.bossAlive(character, generation) then
-		return false
-	end
-	if not continuous then
-		Actions.cancelMovement()
-	else
-		Runtime.movementSerial = (Runtime.movementSerial or 0) + 1
-	end
-	local serial = Runtime.movementSerial
-	local _, humanoid, root = Game.character()
-	local started, previous, stalled = os.clock(), root.Position, 0
-	local limit = math.max(8, (root.Position - position).Magnitude / math.max(16, humanoid.WalkSpeed) + 4)
-	local arrived, frame = false, 1 / 60
-	while Actions.bossAlive(character, generation) and Runtime.movementSerial == serial and os.clock() - started < limit do
-		if interrupt and interrupt() then
-			break
-		end
-		if token and not token.Parent then
-			arrived = true
-			break
-		end
-		local delta = Vector3.new(position.X - root.Position.X, 0, position.Z - root.Position.Z)
-		local distance = delta.Magnitude
-		if distance < (radius or 8) then
-			arrived = true
-			break
-		end
-		local direction = delta.Unit
-		if token then
-			local stride = humanoid.WalkSpeed * frame * 2
-			if stride > distance then
-				direction = Vector3.new(delta.X / stride, 0, delta.Z / stride)
-			end
-		end
-		humanoid:Move(direction, false)
-		local elapsed = Services.RunService.PreRender:Wait()
-		frame = math.clamp(tonumber(elapsed) or 1 / 60, 1 / 60, 0.15)
-		if os.clock() - started > 0.2 and (root.Position - previous).Magnitude < 0.1 then
-			stalled += tonumber(elapsed) or 1 / 60
-			if stalled > 0.1 then
-				break
-			end
-		else
-			previous, stalled = root.Position, 0
-		end
-	end
-	if Runtime.movementSerial == serial and (not continuous or not arrived) then
-		humanoid:Move(Vector3.zero, false)
-		local velocity = root.AssemblyLinearVelocity
-		root.AssemblyLinearVelocity = Vector3.new(0, velocity.Y, 0)
-	end
-	return arrived and Actions.bossAlive(character, generation)
-end
 
-function Actions.escapeFieldMobs(field, generation, character, hazards, refreshHazards, interrupt)
-	local _, _, root = Game.character()
-	if not root or Actions.safePosition(root.Position, nil, hazards) then
-		return false
-	end
-	local target, score
-	for _, point in ipairs(Actions.bossFieldPoints(field)) do
-		local clearance = math.huge
-		for _, hazard in ipairs(hazards) do
-			local d = Vector3.new(point.X - hazard.position.X, 0, point.Z - hazard.position.Z).Magnitude
-			clearance = math.min(clearance, d - hazard.radius)
-		end
-		local rank = clearance - (root.Position - point).Magnitude * 0.05
-		if not score or rank > score then
-			target, score = point, rank
-		end
-	end
-	if target and (target - root.Position).Magnitude > 3 then
-		Stats.currentTask = "Escaping Mobs"
-		Logger.task("[Escape] Moving to safe field spot")
-		local nextCheck = 0
-		Actions.walkBossPoint(target, generation, 3, character, function()
-			if interrupt and interrupt() then
-				return true
-			end
-			local now = os.clock()
-			if now < nextCheck then
-				return false
-			end
-			nextCheck = now + 0.15
-			local current = refreshHazards and refreshHazards() or Actions.hazards()
-			return Actions.safePosition(root.Position, nil, current)
-		end)
-	else
-		Actions.cancelMovement()
-	end
-	Services.RunService.Heartbeat:Wait()
-	return true
-end
-
-function Actions.dodgeMobs(gen, field)
-	if not Config.autoDodgeMobs then
-		return false
-	end
-	local character, humanoid, root = Game.character()
-	if not character or not humanoid or not root then
-		return false
-	end
-	field = field or Game.fieldPart(Game.activeFieldName())
-	if not field or not Game.inField(root.Position, field) then
-		return false
-	end
-	local hazards = Actions.hazards()
-	if Actions.safePosition(root.Position, nil, hazards) then
-		return false
-	end
-	return Actions.escapeFieldMobs(field, gen, character, hazards)
-end
 
 Actions.SproutLoot = {
 	["Gold Egg"] = { "1471849394" },
@@ -3668,9 +1431,6 @@ Actions.LOOT_TOP_RANK = 7
 Actions.SPROUT_GIVE_UP_SECONDS = 1200
 Actions.LOOT_TRIES = 3
 
-function Actions.lootKey(text)
-	return (text:lower():gsub("[^%w]", ""))
-end
 
 function Actions.tierOf(name)
 	for rank, names in ipairs(Actions.LootOrder) do
@@ -3685,150 +1445,8 @@ Actions.LOOT_MATERIAL_RANK, Actions.LOOT_FRUIT_RANK = Actions.tierOf("Glue"), Ac
 
 Actions.LOOT_MATERIAL_WORTH = 50
 
-function Actions.lootWorth(rank)
-	if rank <= Actions.LOOT_MATERIAL_RANK then
-		return Actions.LOOT_MATERIAL_WORTH * 0.85 ^ (rank - Actions.LOOT_MATERIAL_RANK)
-	end
-	return 0.85 ^ (rank - Actions.LOOT_FRUIT_RANK)
-end
 
-function Actions.lootTable(eggTypes)
-	local byName, loot = {}, {}
-	local function add(icon, rank)
-		if icon and loot[icon] == nil then
-			loot[icon] = { Actions.lootWorth(rank), rank }
-		end
-	end
-	for rank, names in ipairs(Actions.LootOrder) do
-		for _, name in ipairs(names) do
-			byName[Actions.lootKey(name)] = rank
-			for _, icon in ipairs(Actions.SproutLoot[name] or {}) do
-				add(icon, rank)
-			end
-		end
-	end
-	for _, icon in ipairs(Actions.LootIgnoredIcons) do
-		loot[icon] = { 0, math.huge }
-	end
-	local function rankOf(text)
-		if type(text) ~= "string" then
-			return nil
-		end
-		local key = Actions.lootKey(text)
-		return byName[key] or byName[key .. "egg"]
-	end
-	local last = #Actions.LootOrder + 1
-	local function unlistedRank(...)
-		for i = 1, select("#", ...) do
-			local text = select(i, ...)
-			if type(text) == "string" then
-				local key = Actions.lootKey(text)
-				if Actions.LootIgnoredNames[key] then
-					return nil
-				end
-				if key:sub(-3) == "egg" then
-					return 1
-				end
-			end
-		end
-		return last
-	end
-	local items = {}
-	for key, item in pairs(type(eggTypes) == "table" and eggTypes or {}) do
-		if type(item) == "table" then
-			local rank = rankOf(key) or rankOf(item.DisplayName) or rankOf(item.Name)
-			if rank then
-				for _, field in ipairs({ "Icon", "ProportionateIcon" }) do
-					add(type(item[field]) == "string" and item[field]:match("%d+") or nil, rank)
-				end
-			else
-				items[#items + 1] = { key, item }
-			end
-		end
-	end
-	for name, icons in pairs(Actions.SproutLoot) do
-		local rank = unlistedRank(name)
-		for _, icon in ipairs(rank and icons or {}) do
-			add(icon, rank)
-		end
-	end
-	for _, entry in ipairs(items) do
-		local key, item = entry[1], entry[2]
-		local rank = unlistedRank(key, item.DisplayName, item.Name)
-		if rank then
-			for _, field in ipairs({ "Icon", "ProportionateIcon" }) do
-				add(type(item[field]) == "string" and item[field]:match("%d+") or nil, rank)
-			end
-		end
-	end
-	return loot
-end
 
-function Actions.pickLoot(tokens, origin, speed, keep)
-	local cell, grid = Actions.LOOT_CLUSTER, {}
-	local function cellKey(x, z)
-		return (x + 4096) * 8192 + (z + 4096)
-	end
-	for _, entry in ipairs(tokens) do
-		entry.cx, entry.cz = math.floor(entry.position.X / cell), math.floor(entry.position.Z / cell)
-		local key = cellKey(entry.cx, entry.cz)
-		local bucket = grid[key]
-		if not bucket then
-			bucket = {}
-			grid[key] = bucket
-		end
-		bucket[#bucket + 1] = entry
-	end
-	speed = math.max(speed or 0, 1)
-	for _, entry in ipairs(tokens) do
-		local x, z = entry.position.X, entry.position.Z
-		local total, count = 0, 0
-		for dx = -1, 1 do
-			for dz = -1, 1 do
-				for _, other in ipairs(grid[cellKey(entry.cx + dx, entry.cz + dz)] or {}) do
-					local ox, oz = other.position.X - x, other.position.Z - z
-					if ox * ox + oz * oz <= cell * cell then
-						total += other.value
-						count += 1
-					end
-				end
-			end
-		end
-		local fx, fz = x - origin.X, z - origin.Z
-		entry.distance = math.sqrt(fx * fx + fz * fz)
-		if Actions.LOOT_MODE == "nearest" then
-			entry.score = 1 / (entry.distance / speed + Actions.LOOT_SWEEP)
-		else
-			entry.score = total / (entry.distance / speed + count * Actions.LOOT_SWEEP)
-		end
-		entry.top = (entry.rank or math.huge) <= Actions.LOOT_TOP_RANK
-	end
-	table.sort(tokens, function(a, b)
-		if a.top ~= b.top then
-			return a.top
-		end
-		if a.top then
-			if a.rank ~= b.rank then
-				return a.rank < b.rank
-			end
-			return a.distance < b.distance
-		end
-		return a.score > b.score
-	end)
-	if keep ~= nil and tokens[1] and not tokens[1].top then
-		for index = 2, #tokens do
-			local entry = tokens[index]
-			if entry.token == keep then
-				if entry.score * Actions.LOOT_SWITCH >= tokens[1].score then
-					table.remove(tokens, index)
-					table.insert(tokens, 1, entry)
-				end
-				break
-			end
-		end
-	end
-	return tokens
-end
 
 Actions.SproutRarities = { "Basic", "Rare", "Epic", "Legendary", "Supreme", "Gummy", "Moon", "Festive" }
 
@@ -3845,10 +1463,6 @@ Actions.SproutOptions = {
 	Unknown = "farmbasic",
 }
 
-function Actions.sproutAllowed(config, rarity)
-	local key = Actions.SproutOptions[rarity]
-	return key ~= nil and config[key] ~= false
-end
 
 Actions.SproutRank = {
 	Unknown = 0,
@@ -3863,233 +1477,17 @@ Actions.SproutRank = {
 	Festive = 8,
 }
 
-function Actions.lootSkipped(icon)
-	return icon == "1472135114" or icon == "2028574353"
-end
 
-function Actions.bossPathClear(from, to, center, radius)
-	local dx, dz = to.X - from.X, to.Z - from.Z
-	local length = dx * dx + dz * dz
-	local t = length > 0 and math.clamp(((center.X - from.X) * dx + (center.Z - from.Z) * dz) / length, 0, 1) or 0
-	local x, z = from.X + dx * t - center.X, from.Z + dz * t - center.Z
-	local distance = x * x + z * z
-	return distance >= radius * radius, distance
-end
 
-function Actions.fieldPathSafe(from, to, hazards)
-	for _, hazard in ipairs(hazards) do
-		if not Actions.bossPathClear(from, to, hazard.position, hazard.radius) then
-			return false
-		end
-	end
-	return true
-end
 
-function Actions.pickSproutLoot(candidates, rootPosition, character, hazards, frame)
-	if #candidates == 0 then
-		Runtime.lootTarget = nil
-		return nil
-	end
-	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	local speed = humanoid and humanoid.WalkSpeed or 0
-	for _, entry in ipairs(Actions.pickLoot(candidates, rootPosition, speed > 0 and speed or 30, Runtime.lootTarget)) do
-		if Actions.safePosition(entry.position, nil, hazards) then
-			local direct = Actions.fieldPathSafe(rootPosition, entry.position, hazards)
-			if direct or frame then
-				Runtime.lootTarget = entry.token
-				return { entry.token, entry.icon, not direct }
-			end
-		end
-	end
-	Runtime.lootTarget = nil
-	return nil
-end
 
-function Actions.sproutType(sprout)
-	if sprout.Name ~= "Sprout" or not sprout:IsA("BasePart") then
-		return nil
-	end
-	local colors = {
-		["Sage green"] = "Basic",
-		["Light grey metallic"] = "Rare",
-		["Medium blue"] = "Moon",
-		Alder = "Gummy",
-		["New Yeller"] = "Epic",
-		["Gold"] = "Epic",
-		["Pastel blue-green"] = "Legendary",
-		["Teal"] = "Legendary",
-		["Lime green"] = "Supreme",
-	}
-	local known = {
-		Basic = true,
-		Rare = true,
-		Epic = true,
-		Legendary = true,
-		Supreme = true,
-		Gummy = true,
-		Moon = true,
-		Festive = true,
-	}
-	for _, key in ipairs({ "Rarity", "SproutType", "Type" }) do
-		local value = sprout:GetAttribute(key)
-		if type(value) == "string" and known[value] then
-			return value
-		end
-	end
-	local named = colors[sprout.BrickColor.Name]
-	if named then
-		return named
-	end
-	local c = sprout.Color
-	if c then
-		if c.R > 0.55 and c.G > 0.4 and c.B < 0.3 then
-			return "Epic"
-		end
-		if c.G > 0.5 and c.B > 0.45 and c.R < c.G * 0.8 and c.R < c.B * 0.8 then
-			return "Legendary"
-		end
-		if c.G > 0.8 and c.R < 0.45 and c.B < 0.45 then
-			return "Supreme"
-		end
-	end
-	return "Unknown"
-end
 
-function Actions.tokenIcon(token)
-	local decal = token:FindFirstChild("FrontDecal") or token:FindFirstChildWhichIsA("Decal") or token:FindFirstChildWhichIsA("Texture")
-	if decal and type(decal.Texture) == "string" then
-		return decal.Texture:match("%d+") or ""
-	end
-	return ""
-end
 
-function Actions.lootGiveUp(pending, generation, label)
-	if Mover.isValid(generation) then
-		pending.tries = (pending.tries or 0) + 1
-	end
-	if (pending.tries or 0) < Actions.LOOT_TRIES then
-		return false
-	end
-	Logger.info("Gave up on unreachable " .. label .. " loot after " .. Actions.LOOT_TRIES .. " tries")
-	return true
-end
 
-function Actions.lootValues()
-	Runtime.sproutLootValues = Runtime.sproutLootValues or Actions.lootTable(nil)
-	return Runtime.sproutLootValues
-end
 
-function Actions.findSprout()
-	if not Config.farmSprouts then
-		return nil
-	end
-	local sprouts = workspace:FindFirstChild("Sprouts")
-	local rank = Actions.SproutRank
-	local best, bestType
-	for _, sprout in ipairs(sprouts and sprouts:GetChildren() or {}) do
-		local kind = Actions.sproutType(sprout)
-		if kind == "Unknown" and not Runtime.unknownSproutColours[sprout.BrickColor.Name] then
-			Runtime.unknownSproutColours[sprout.BrickColor.Name] = true
-			Logger.info("Sprout of unknown rarity, colour " .. sprout.BrickColor.Name .. " (farmed when Basic sprouts are on)")
-		end
-		if kind ~= nil and not Runtime.completedSprouts[sprout] and Actions.sproutAllowed(Config, kind) and (not best or rank[kind] > rank[bestType]) then
-			best, bestType = sprout, kind
-		end
-	end
-	return best, bestType
-end
 
-function Actions.walkToPosition(position, gen, stopDistance, timeout)
-	local character, humanoid, root = Game.character()
-	if not character or not humanoid or not root then
-		return false
-	end
-	stopDistance = tonumber(stopDistance) or 4
-	timeout = tonumber(timeout) or 12
-	local started = os.clock()
-	local lastCommand = 0
-	while Mover.isValid(gen) and os.clock() - started < timeout do
-		if not root.Parent or not humanoid.Parent then
-			return false
-		end
-		local distance = (root.Position - position).Magnitude
-		if distance <= stopDistance then
-			humanoid:Move(Vector3.zero, false)
-			return true
-		end
-		if os.clock() - lastCommand >= 0.45 then
-			humanoid:MoveTo(position)
-			lastCommand = os.clock()
-		end
-		Services.RunService.Heartbeat:Wait()
-	end
-	humanoid:Move(Vector3.zero, false)
-	return Mover.isValid(gen) and (root.Position - position).Magnitude <= stopDistance + 3
-end
 
-function Actions.scanSproutLoot(field)
-	local candidates = {}
-	local folder = workspace:FindFirstChild("Collectibles")
-	if not field or not folder then
-		return candidates
-	end
-	local values = Actions.lootValues()
-	for _, token in ipairs(folder:GetChildren()) do
-		if tokenUsable(token, 0.9) and Game.inField(token.Position, field) and Actions.tokenAllowed(token) then
-			local icon = Actions.tokenIcon(token)
-			local loot = values[icon]
-			if loot and loot[1] > 0 then
-				candidates[#candidates + 1] = { position = token.Position, value = loot[1], rank = loot[2], token = token, icon = icon }
-			end
-		end
-	end
-	return candidates
-end
 
-function Actions.finishSproutLoot(gen)
-	local pending = Runtime.pendingSproutLoot
-	if not pending then
-		return true
-	end
-	local character = Game.character()
-	if not character then
-		return false
-	end
-	local field = Game.fieldPart(Game.activeFieldName())
-	Stats.currentTask = "Sprouts"
-	local tokens, complete = 0, false
-	local deadline = os.clock() + 40
-	while Mover.isValid(gen) and os.clock() < deadline do
-		local _, _, root = Game.character()
-		if not root then
-			break
-		end
-		local hazards = Actions.hazards(tonumber(Config.dodgeMobRadius) or 13)
-		local best = Actions.pickSproutLoot(Actions.scanSproutLoot(field), root.Position, character, hazards, field and field.CFrame)
-		if not best then
-			complete = true
-			break
-		end
-		Mover.moveTo(best[1].Position + Vector3.new(0, 1.5, 0), gen, true)
-		if not best[1].Parent then
-			tokens = tokens + 1
-			Stats.tokensCollected = Stats.tokensCollected + 1
-		end
-		Services.RunService.Heartbeat:Wait()
-	end
-	pending.tokens = (pending.tokens or 0) + tokens
-	if not complete and not Actions.lootGiveUp(pending, gen, "sprout") then
-		return Mover.isValid(gen)
-	end
-	Runtime.completedSprouts[pending.object] = true
-	Stats.sproutsDone = Stats.sproutsDone + 1
-	Logger.task(("[Sprout] Destroyed %s sprout (%d drops)"):format(tostring(pending.kind), pending.tokens))
-	Runtime.pendingSproutLoot = nil
-	if Runtime.activeSprout and Runtime.activeSprout.object == pending.object then
-		Runtime.activeSprout = nil
-	end
-	return true
-end
 
 Actions.PlanterChoices = { preset = { "Blue", "Red", "White", "Custom" } }
 Actions.PlanterPresets = {
@@ -4140,89 +1538,9 @@ Actions.PlanterHours["Sticker Planter"], Actions.PlanterHours["Festive Planter"]
 Actions.PLANTER_BACKOFF_STEPS = { 15, 120, 600 }
 Actions.PLANTER_BACKOFF_FORGET = 3600
 
-function Actions.setPlanterOption(key, value)
-	if Config.pl[key] == value then
-		return true
-	end
-	if key == "preset" then
-		if not Actions.planterPreset(Config.pl, value) then
-			return false
-		end
-	else
-		Config.pl[key] = value
-		if key:match("p$") or key:match("min$") or Actions.NectarFields[key] then
-			Config.pl.preset = "Custom"
-		end
-	end
-	return true
-end
 
-function Actions.planterPreset(options, preset)
-	if preset ~= "Custom" and not Actions.PlanterPresets[preset] then
-		return false
-	end
-	local anyOn = false
-	for _, nectar in ipairs(Actions.PlanterPresets.Red) do
-		anyOn = anyOn or options[nectar] == true
-	end
-	for priority, nectar in ipairs(Actions.PlanterPresets[preset] or {}) do
-		if not anyOn then
-			options[nectar] = true
-		end
-		options[nectar .. "p"] = priority
-		options[nectar .. "min"] = priority <= 3 and 18 or priority == 4 and 15 or 10
-	end
-	options.preset = preset
-	return true
-end
 
-function Actions.normalizePlanters(options)
-	options = options or Config.pl
-	for key, default in pairs(DefaultConfig.pl) do
-		if type(default) == "boolean" and type(options[key]) ~= "boolean" then
-			options[key] = default
-		elseif type(default) == "table" and type(options[key]) ~= "table" then
-			options[key] = {}
-		end
-	end
-	options.harvestat = Utils.number(options.harvestat, 100, 1, 100)
-	options.timetoharvest = Utils.number(options.timetoharvest, 2, 1, 6)
-	if not table.find(Actions.PlanterChoices.preset, options.preset) then
-		options.preset = "Custom"
-	end
-	for nectar in pairs(Actions.NectarFields) do
-		options[nectar .. "p"] = Utils.number(options[nectar .. "p"], DefaultConfig.pl[nectar .. "p"], 1, 5)
-		options[nectar .. "min"] = Utils.number(options[nectar .. "min"], 16, 1, 24)
-	end
-	for name, selected in pairs(options.allowed) do
-		if selected ~= true then
-			options.allowed[name] = nil
-		end
-	end
-	for name, excluded in pairs(options.fieldsoff) do
-		if excluded ~= true then
-			options.fieldsoff[name] = nil
-		end
-	end
-end
 
-function Actions.planterReady()
-	local options = Config.pl
-	if next(options.allowed) == nil then
-		return false, "Pick at least one planter"
-	end
-	local selected = false
-	for nectar in pairs(Actions.NectarFields) do
-		selected = selected or options[nectar] == true
-	end
-	if not selected then
-		return false, "Pick at least one nectar"
-	end
-	if not options.harvestpct and not options.harvesttime then
-		return false, "Pick a harvest rule"
-	end
-	return true
-end
 
 function Actions.planterTypes()
 	if not Runtime.planterTypes then
@@ -4234,15 +1552,6 @@ function Actions.planterTypes()
 	return Runtime.planterTypes
 end
 
-function Actions.eggTypes()
-	if not Runtime.eggTypes then
-		local ok, types = pcall(function()
-			return require(Services.ReplicatedStorage.EggTypes).GetTypes()
-		end)
-		Runtime.eggTypes = ok and type(types) == "table" and types or {}
-	end
-	return Runtime.eggTypes
-end
 
 function Actions.localPlanterModule()
 	if not Runtime.localPlantersMod then
@@ -4389,138 +1698,15 @@ function Actions.ownedPlanters()
 	return owned, true
 end
 
-function Actions.planterInventory()
-	local ok, eggs = pcall(function()
-		return require(Services.ReplicatedStorage.ClientStatCache):Update("Eggs")
-	end)
-	if not ok or type(eggs) ~= "table" then
-		return nil
-	end
-	local result = {}
-	for eggKey, eggType in pairs(Actions.eggTypes()) do
-		if
-			type(eggType) == "table"
-			and type(eggType.DisplayName) == "string"
-			and eggType.DisplayName:find("Planter", 1, true)
-			and (tonumber(eggs[eggKey]) or 0) > 0
-		then
-			result[eggType.DisplayName] = { key = eggKey, count = eggs[eggKey] }
-		end
-	end
-	return result
-end
 
-function Actions.finishPlanterLoot(gen)
-	local pending = Actions.PendingPlanterLoot
-	if not pending then
-		return true
-	end
-	if not Mover.isValid(gen) then
-		return false
-	end
-	Stats.currentTask = "Planters"
-	Actions.lootPlanterDrops(pending.origin, pending.range, gen)
-	Stats.plantersHarvested = Stats.plantersHarvested + 1
-	Actions.PendingPlanterLoot = nil
-	Logger.task("[Planters] Harvested " .. pending.name)
-	return true
-end
 
-function Actions.planterDefinition(name)
-	for _, definition in pairs(Actions.planterTypes()) do
-		if definition.DisplayName == name then
-			return definition
-		end
-	end
-	return {}
-end
 
-function Actions.planterFieldPressure(name)
-	local record = Stats.planterFields and Stats.planterFields[name]
-	return type(record) == "table"
-			and math.max(
-				0,
-				(tonumber(record.pressure) or 0) - math.max(0, os.time() - (tonumber(record.at) or os.time()))
-			)
-		or 0
-end
 
-function Actions.observePlanterField(planter, field, harvested)
-	if not field then
-		return
-	end
-	Stats.planterFields = Stats.planterFields or {}
-	local pressure = Actions.planterFieldPressure(field.Name)
-	local measured = Utils.number(planter.FieldDeg, nil, 0, 1)
-	if measured then
-		pressure = measured * 48 * 3600
-	end
-	if harvested then
-		local definition = Actions.planterDefinition(Actions.planterName(planter))
-		pressure += 3600 + (tonumber(definition.MaxGrowth) or (Actions.PlanterHours[Actions.planterName(planter)] or 2) * 3600) * Utils.number(
-			planter.GrowthPercent,
-			0,
-			0,
-			1
-		)
-	end
-	Stats.planterFields[field.Name] = { at = os.time(), pressure = math.min(48 * 3600, pressure) }
-end
 
-function Actions.planterFieldScore(name, field, nectar)
-	local definition = Actions.planterDefinition(name)
-	local multipliers = definition.GrowthMultipliers or {}
-	local growth = (multipliers.Zones or {})[field.Name] or 1
-	local colors, total = 0, 0
-	for _, color in ipairs({ "Red", "Blue", "White" }) do
-		local value = field:FindFirstChild(color)
-		local amount = value and tonumber(value.Value) or 0
-		colors += amount * ((multipliers.Colors or {})[color] or 1)
-		total += amount
-	end
-	if total > 0 then
-		growth *= colors / total
-	end
-	local kind = nectar:sub(1, 1):upper() .. nectar:sub(2)
-	local bonus = (definition.NectarMultipliers or {})[kind] or 1
-	local duration = tonumber(definition.MaxGrowth) or (Actions.PlanterHours[name] or 2) * 3600
-	return bonus * growth * duration / (duration + Actions.planterFieldPressure(field.Name))
-end
 
-function Actions.backoffLeft(key)
-	local all = Stats.backoff
-	local entry = type(all) == "table" and all[key]
-	return type(entry) == "table" and math.max(0, Utils.number(entry.at, 0, 0) - os.time()) or 0
-end
 
-function Actions.backoffFail(key)
-	local now = os.time()
-	local all = type(Stats.backoff) == "table" and Stats.backoff or {}
-	for name, entry in pairs(all) do
-		if type(entry) ~= "table" or now - Utils.number(entry.at, 0, 0) > Actions.PLANTER_BACKOFF_FORGET then
-			all[name] = nil
-		end
-	end
-	local fails = Utils.number(type(all[key]) == "table" and all[key].n, 0, 0) + 1
-	local delay = Actions.PLANTER_BACKOFF_STEPS[math.min(fails, #Actions.PLANTER_BACKOFF_STEPS)]
-	all[key] = { n = fails, at = now + delay }
-	Stats.backoff = all
-	return fails, delay
-end
 
-function Actions.backoffClear(key)
-	if type(Stats.backoff) == "table" then
-		Stats.backoff[key] = nil
-	end
-end
 
-function Actions.planterProblem(reason)
-	if Actions.planterWarning ~= reason then
-		Actions.planterWarning = reason
-		Logger.warn("[Planters] " .. reason)
-	end
-	Actions.backoffFail("planters")
-end
 
 function Actions.planterField(position, nearest)
 	local zones = workspace:FindFirstChild("FlowerZones")
@@ -4542,2044 +1728,17 @@ function Actions.planterField(position, nearest)
 	return best
 end
 
-function Actions.fieldAllowed(field, excludedFields)
-	return field ~= nil and not (excludedFields and excludedFields[field.Name])
-end
 
-function Actions.goToField(field, gen, interrupt)
-	return Mover.moveTo(field.Position + Vector3.new(0, 3, 0), gen, false, interrupt)
-end
 
-function Actions.harvestReady(growth, name, smoking, options, baseHours)
-	if (name == "Ticket Planter" or name == "Sticker Planter" or name == "Festive Planter") and growth < 1 then
-		return false
-	end
-	local ready = growth >= 1
-		or (options.harvestpct == true and growth * 100 >= options.harvestat)
-		or (options.harvesttime == true and baseHours ~= nil and growth * baseHours >= options.timetoharvest)
-	return ready and not (options.ignoresmoking == true and smoking)
-end
 
-function Actions.nectarBefore(left, right, options)
-	local leftLow = left.hours < options[left.name .. "min"]
-	local rightLow = right.hours < options[right.name .. "min"]
-	if leftLow ~= rightLow then
-		return leftLow
-	end
-	if leftLow and left.priority ~= right.priority then
-		return left.priority < right.priority
-	end
-	if left.hours ~= right.hours then
-		return left.hours < right.hours
-	end
-	if left.priority ~= right.priority then
-		return left.priority < right.priority
-	end
-	return left.name < right.name
-end
 
-function Actions.harvestPlanters(owned, generation, interrupt)
-	local function yield()
-		return interrupt ~= nil and interrupt()
-	end
-	for _, planter in ipairs(owned) do
-		if not Mover.isValid(generation) then
-			return false
-		end
-		if yield() then
-			return true
-		end
-		Actions.observePlanterField(planter, Actions.planterField(planter.Pos, true))
-		local growth = Utils.number(planter.GrowthPercent, 0, 0, 1)
-		local name = Actions.planterName(planter)
-		if
-			(growth >= 1 or Config.planters)
-			and Actions.harvestReady(growth, name, Actions.planterSmoking(planter), Config.pl, Actions.PlanterHours[name])
-		then
-			local field = Actions.planterField(planter.Pos, true)
-			if not field then
-				Actions.planterProblem("Waiting for the field of a ready planter")
-				Actions.planterNextCheck = os.clock() + 5
-				return Mover.isValid(generation)
-			end
-			if growth >= 1 or Actions.fieldAllowed(field, Config.pl.fieldsoff) then
-				if
-					not Actions.goToField(field, generation, interrupt)
-					or not Mover.moveTo(planter.Pos + Vector3.new(0, 3, 0), generation, false, interrupt)
-				then
-					if yield() then
-						return Mover.isValid(generation)
-					end
-					Actions.planterProblem("Could not reach a ready planter")
-					return Mover.isValid(generation)
-				end
-				Stats.currentTask = "Planters"
-				for _ = 1, 2 do
-					if planter.Active == false or not planter.PotModel or not planter.PotModel.Parent then
-						break
-					end
-					Game.fireRemote("PlanterModelCollect", planter.ActorID)
-					local deadline = os.clock() + 2.5
-					repeat
-						task.wait(0.2)
-					until not Mover.isValid(generation)
-						or planter.Active == false
-						or not planter.PotModel
-						or not planter.PotModel.Parent
-						or os.clock() > deadline
-				end
-				if planter.Active == false or not planter.PotModel or not planter.PotModel.Parent then
-					Actions.observePlanterField(planter, field, true)
-					Actions.PendingPlanterLoot = {
-						name = name,
-						field = field,
-						origin = planter.Pos + Vector3.new(0, 3, 0),
-						range = math.sqrt(field.Size.X * field.Size.X + field.Size.Z * field.Size.Z),
-					}
-					if not Actions.finishPlanterLoot(generation) then
-						return false
-					end
-				else
-					Actions.planterProblem("Planter harvest was not confirmed")
-					return Mover.isValid(generation)
-				end
-			end
-		end
-	end
-	return nil
-end
 
-function Actions.plantPlanters(generation, interrupt)
-	local function yield()
-		return interrupt ~= nil and interrupt()
-	end
-	local ready, reason = Actions.planterReady()
-	if not ready then
-		Actions.planterProblem(reason)
-		return Mover.isValid(generation)
-	end
-	local owned = Actions.ownedPlanters()
-	if #owned >= 3 or not Mover.isValid(generation) then
-		return Mover.isValid(generation)
-	end
-	local occupiedFields, occupiedTypes = {}, {}
-	for _, planter in ipairs(owned) do
-		local field = Actions.planterField(planter.Pos, true)
-		if field then
-			occupiedFields[field.Name] = true
-		end
-		occupiedTypes[Actions.planterName(planter)] = true
-	end
-	local hours, priorities = Actions.nectarHours(), {}
-	for nectar in pairs(Actions.NectarFields) do
-		if Config.pl[nectar] == true then
-			table.insert(priorities, {
-				name = nectar,
-				hours = hours[nectar] or 0,
-				priority = Utils.number(Config.pl[nectar .. "p"], 1, 1, 5),
-			})
-		end
-	end
-	table.sort(priorities, function(left, right)
-		return Actions.nectarBefore(left, right, Config.pl)
-	end)
-	local inventory = Actions.planterInventory()
-	if not inventory then
-		inventory = {}
-		for name in pairs(Config.pl.allowed) do
-			inventory[name] = true
-		end
-	end
-	for _, nectar in ipairs(priorities) do
-		if #owned >= 3 or not Mover.isValid(generation) then
-			break
-		end
-		local selected, rank = nil, -1
-		for name in pairs(inventory) do
-			local allowed = Config.pl.allowed[name] == true
-			if allowed and not occupiedTypes[name] and (Actions.PlanterRank[name] or 0) > rank then
-				selected, rank = name, Actions.PlanterRank[name] or 0
-			end
-		end
-		if selected then
-			local candidates = {}
-			local zones = workspace:FindFirstChild("FlowerZones")
-			for _, fieldName in ipairs(Actions.NectarFields[nectar.name]) do
-				local field = zones and zones:FindFirstChild(fieldName)
-				if not occupiedFields[fieldName] and Actions.fieldAllowed(field, Config.pl.fieldsoff) then
-					candidates[#candidates + 1] =
-						{ field = field, score = Actions.planterFieldScore(selected, field, nectar.name) }
-				end
-			end
-			table.sort(candidates, function(a, b)
-				return a.score > b.score or (a.score == b.score and a.field.Name < b.field.Name)
-			end)
-			for _, candidate in ipairs(candidates) do
-				local field, fieldName = candidate.field, candidate.field.Name
-				do
-					if yield() then
-						return Mover.isValid(generation)
-					end
-					if Actions.goToField(field, generation, interrupt) then
-						Stats.currentTask = "Planters"
-						Logger.info("[Planters] Planting " .. selected .. " at " .. fieldName)
-						Game.fireRemote("PlayerActivesCommand", { Name = selected })
-						task.wait(1)
-						local updated = Actions.ownedPlanters()
-						if #updated > #owned then
-							owned = updated
-							occupiedFields[fieldName], occupiedTypes[selected] = true, true
-						else
-							Actions.planterProblem("Planter placement was not confirmed")
-							return Mover.isValid(generation)
-						end
-					elseif yield() then
-						return Mover.isValid(generation)
-					else
-						Actions.planterProblem("Could not reach a planter field")
-						return Mover.isValid(generation)
-					end
-					break
-				end
-			end
-		end
-	end
-	Actions.planterWarning = nil
-	Actions.backoffClear("planters")
-	return Mover.isValid(generation)
-end
 
-local function setupAntiAFK()
-	local conn = LocalPlayer.Idled:Connect(function()
-		if Config.antiAFK and Runtime.alive then
-			pcall(function()
-				Services.VirtualUser:CaptureController()
-				Services.VirtualUser:ClickButton2(Vector2.new())
-			end)
-			Logger.info("[Anti-AFK] Prevented idle kick")
-		end
-	end)
-	table.insert(Runtime.connections, conn)
-end
-setupAntiAFK()
 
-local NiroX = (function()
-local function getService(n) return cloneref and cloneref(game:GetService(n)) or game:GetService(n) end
-local RunService, ReplicatedStorage, TweenService = getService("RunService"), getService("ReplicatedStorage"), getService("TweenService")
-local Lighting, HttpService, VirtualInputManager = getService("Lighting"), getService("HttpService"), getService("VirtualInputManager")
-local TeleportService = getService("TeleportService")
-local localPlayer = getService("Players").LocalPlayer
-local ScreenGui = localPlayer:FindFirstChild("PlayerGui") and localPlayer.PlayerGui:FindFirstChild("ScreenGui")
-local function auto() return setmetatable({}, { __index = function(t, k) local v = auto() rawset(t, k, v) return v end }) end
-Config.niroXAntilag = type(Config.niroXAntilag) == "table" and Config.niroXAntilag or {}
-local old = type(Config.perf) == "table" and Config.perf or {}
-local migrate = { tokens = "hidetokens", particles = "hideeffects", bees = "hidebees", flowers = "hidescenery", balloons = "hideballoons", textures = "destroytextures", decorations = "destroydecor", norender = "hide3d", players = "hideactors", bssui = "hidegameui", main = "antialag" }
-for _, k in ipairs({ "tokens", "particles", "precise", "dupedtokens", "stations", "bees", "flowers", "balloons", "textures", "decorations", "norender", "players", "bssui", "main" }) do
-	if Config.niroXAntilag[k] == nil then Config.niroXAntilag[k] = migrate[k] ~= nil and old[migrate[k]] == true end
-end
-local cfg = { antilag = Config.niroXAntilag, detected = {}, webhook = { enabled = false, url = "", dashboard = false, key = "", console = false } }
-setmetatable(cfg, { __index = function(t, k) local v = auto() rawset(t, k, v) return v end })
-local state = setmetatable({ rares = {} }, { __index = function() return nil end })
-local tokenFilter, tracked
-local threads, threadCount = { list = {} }, 0
-local connections = { list = {} }
-function connections:Add(name, c) if self.list[name] then self.list[name]:Disconnect() end self.list[name] = c return c end
-function connections:Get(name) return self.list[name] end
-function connections:Remove(name) if self.list[name] then self.list[name]:Disconnect() self.list[name] = nil end end
-local function secureCall(fn, _, ...) if type(fn) ~= "function" then return nil end local ok, v = pcall(fn, ...) if ok then return v end end
-local discord = { stats = auto(), Send = function() end }
-local gameApi = { Quests = { Get = function() return nil end }, Cache = function() return nil end, Event = function() end }
-local questData, buffs, cache, pathLinks = auto(), {}, auto(), {}
-local removelinks, pathNodes = {}, {}
-local function stopMovement() end
-local function saveCfg() saveConfig() end
-local logger = { log = function(t) Logger.info("[Detect] " .. tostring(t)) end }
-local ui = { Notify = function(a, b) Logger.warn("[" .. tostring(a) .. "] " .. tostring(b)) end }
-local function getRootPart() local c = localPlayer.Character return c and c:FindFirstChild("HumanoidRootPart") end
-local function distanceTo(p) local r = getRootPart() return r and (r.Position - p).Magnitude or math.huge end
-local availableFields, currentField = {}, nil
-local zones = workspace:FindFirstChild("FlowerZones")
-for _, z in ipairs(zones and zones:GetChildren() or {}) do availableFields[z.Name] = true end
-local function getFieldAt(point)
-	local params = RaycastParams.new()
-	params.FilterDescendantsInstances = { workspace.FlowerZones }
-	params.FilterType = Enum.RaycastFilterType.Include
-	local hit = workspace:Raycast(point - Vector3.new(0, 35, 0), Vector3.new(0, 50, 0), params)
-	if hit and hit.Instance.Parent.Name == "FlowerZones" then return hit.Instance end
-end
-local findMeteor
-local function findMatch(list, text, byKey)
-	if not byKey then
-		for _, item in ipairs(list) do
-			if not string.find(text, item, 1, true) then
-				continue
-			end
-			return item
-		end
-	else
-		for k in pairs(list) do
-			if not string.find(text, k, 1, true) then
-				continue
-			end
-			return k
-		end
-	end
-end
-tokenFilter = {
-		ignored = {
-			AquaWave = true,
-			BeamShot = true,
-			BeesmasLightsFallingStar = true,
-			Bubble = true,
-			BubbleBloatCollect = true,
-			CCRocket = true,
-			CCRocketCrosshairs = true,
-			CCRocketCrosshairsOld = true,
-			DiamondDrain = true,
-			EggShield = true,
-			FallingCoal = true,
-			FallingCoconut = true,
-			FallingSnowflake = true,
-			FallingStar = true,
-			FieldRectPulses = true,
-			FieldStar = true,
-			GoldenRake = true,
-			GummyStar = true,
-			Gummyball = true,
-			HoneyHammer = true,
-			InspireStar = true,
-			JellyBeanToss = true,
-			KickableCoconut = true,
-			KickedComboCoconut = true,
-			LocalFlames = true,
-			MechsquitoShot = true,
-			MythicMeteor = true,
-			OrbExplode = true,
-			PartyPopper = true,
-			PetalShuriken = true,
-			PluckedPetal = true,
-			PopStar = true,
-			PorcelainDipperAbility = true,
-			PuffshroomSporeThrow = true,
-			RectPulse = true,
-			RingPulse = true,
-			ScorchingStar = true,
-			SnowballThrow = true,
-			SnowflakeBreeze = true,
-			SpotlightBeam = true,
-			StarSaw = true,
-			StarShowerGuide = true,
-			StickerTokenBeam = true,
-			SweepArch = true,
-			Triangulate = true,
-			WaterRipple = true,
-		},
-		dupedmap = {
-			["rbxassetid://1472425802"] = "dupedbear",
-			["rbxassetid://1472580249"] = "dupedbear",
-			["rbxassetid://1472532912"] = "dupedbear",
-			["rbxassetid://2032949183"] = "dupedbear",
-			["rbxassetid://1472491940"] = "dupedbear",
-			["rbxassetid://1489734171"] = "dupedbear",
-			["rbxassetid://1837410537"] = "dupedbear",
-			["http://www.roblox.com/asset/?id=5877939956"] = "dupedsmiley",
-		},
-		list = {},
-		LocalFX = function(owner, effectName, effectData)
-			if effectName ~= "LocalTargetPracticeBeam" or effectData.Action ~= "Make" or effectData.Player ~= localPlayer then
-				if effectName ~= "LocalTargetPracticeBeam" or effectData.Action ~= "Touch" then
-					if not ((effectName ~= "LocalTargetPracticeBeam" or effectData.Action ~= "TurnPurple") and (effectName ~= "PrecisionPopUp" or effectData.Player ~= localPlayer) or cfg.antilag.precise) then
-						return true
-					end
-
-					if effectName == "CogSawProjectile" then
-						local sawEntry = { Start = effectData.Pos1, End = effectData.Pos2 }
-						threadCount += 1
-						tracked.cogsaws[sawEntry] = true
-
-						threads.list[threadCount] = NiroTrack.delay(effectData.EndTime - workspace.ServerTime.Value, function()
-							if tracked then
-								tracked.cogsaws[sawEntry] = nil
-							end
-						end)
-
-						return true
-					end
-
-					if not (effectName == "LocalTargetPracticeBeam" or effectName == "Precise Shot" or effectName == "PrecisionPopUp") then
-						if not cfg.antilag.particles then
-							return true
-						end
-
-						if not (effectName ~= "Bubble" or effectData.Action ~= "Spawn") then
-							local bubbleEntry = { Name = true, ID = effectData.ID, Position = effectData.Pos, Gold = effectData.Gold }
-							threadCount += 1
-							tracked.bubbles[effectData.ID] = bubbleEntry
-
-							threads.list[threadCount] = NiroTrack.delay(effectData.Dur, function()
-								if tracked then
-									tracked.bubbles[effectData.ID] = nil
-								end
-							end)
-						elseif not (effectName ~= "Bubble" or effectData.Action ~= "Pop") then
-							tracked.bubbles[effectData.ID] = nil
-						elseif effectName ~= "FallingCoconut" or effectData.Target ~= localPlayer and not effectData.Combo then
-							if (effectName == "FallingStar" or effectName == "BeesmasLightsFallingStar") and effectData.Target == localPlayer then
-								local showerEntry = { Name = true, Position = effectData.Pos, Start = os.time() }
-								threadCount += 1
-								tracked.showers[showerEntry] = true
-
-								threads.list[threadCount] = NiroTrack.delay(2, function()
-									if tracked then
-										tracked.showers[showerEntry] = nil
-									end
-								end)
-							elseif not (effectName ~= "LocalFlames" or effectData.A ~= "N" or effectData.PID ~= localPlayer.UserId) then
-								local flameEntry = tracked.flames[effectData.P]
-
-								if not flameEntry then
-									local flameData = {
-										Name = true,
-										Position = effectData.P,
-										Size = 1.4 + 0.35 * (math.min(effectData.T, 6) - 1) / 5,
-										T = math.min(effectData.T, 6),
-										Dark = effectData.D,
-									}
-
-									tracked.flames[effectData.P] = flameData
-									threadCount += 1
-
-									threads.list[threadCount] = NiroTrack.delay(flameData.T, function()
-										if not (not tracked or flameData.Dark) then
-											tracked.flames[effectData.P] = nil
-										end
-									end)
-
-									threadCount += 1
-
-									threads:Add(threadCount, function()
-										while not (not task.wait(1) or not tracked) do
-											if not tracked.flames[effectData.P] then
-												break
-											end
-											flameData.T = flameData.T - 1
-											flameData.Size = 1.4 + 0.35 * (flameData.T - 1) / 5
-										end
-									end)
-								else
-									threadCount += 1
-									flameEntry.Dark = effectData.D
-									flameEntry.T = math.min(effectData.T, 6)
-
-									threads.list[threadCount] = NiroTrack.delay(flameEntry.T, function()
-										if tracked then
-											tracked.flames[effectData.P] = nil
-										end
-									end)
-								end
-							elseif effectName == "MythicMeteor" then
-								local meteorEntry = { Name = true, Position = effectData.Pos, Size = Vector2.new(effectData.Radius, 0) }
-								threadCount += 1
-								tracked.meteors[meteorEntry] = true
-
-								threads.list[threadCount] = NiroTrack.delay(effectData.FallDuration, function()
-									if tracked then
-										tracked.meteors[meteorEntry] = nil
-									end
-								end)
-							elseif not (effectName ~= "FieldStar" or not ((effectData.Action == "Make" or effectData.Action == "Destroy") and effectData.Type == "Guiding Star")) then
-								tracked.guiding[effectData.Zone] = effectData.Action == "Make" and 1 or nil
-							elseif effectName ~= "PluckedPetal" then
-								if not owner.ignored[effectName] then
-									return true
-								end
-							else
-								local petalEntry = { Name = true, ZoneName = effectData.ZoneName, Position = effectData.GoalPos }
-								threadCount += 1
-								tracked.petals[petalEntry] = true
-
-								threads.list[threadCount] = NiroTrack.delay(effectData.Duration, function()
-									if tracked then
-										tracked.petals[petalEntry] = nil
-									end
-								end)
-							end
-						elseif effectData.Radius == 20 then
-							local trackedEntry = { Name = true, Position = effectData.Pos }
-
-							if state.coconuts then
-								state.coconuts = state.coconuts + 1
-							end
-
-							threadCount += 1
-							tracked.crabcoconuts[trackedEntry] = os.time()
-
-							threads.list[threadCount] = NiroTrack.delay(2.6, function()
-								if tracked then
-									tracked.crabcoconuts[trackedEntry] = nil
-								end
-							end)
-						elseif effectData.Radius ~= 13 or not effectData.Friendly or not effectData.Combo or not cfg.autofarm.farmcombococonuts then
-							if not (effectData.Radius ~= 13 or not effectData.Friendly) then
-								local coconutEntry = { Name = true, Position = effectData.Pos, Start = os.time() }
-								threadCount += 1
-								tracked.coconuts[coconutEntry] = true
-
-								threads.list[threadCount] = NiroTrack.delay(effectData.Dur, function()
-									if tracked then
-										tracked.coconuts[coconutEntry] = nil
-									end
-								end)
-							end
-						else
-							local comboCoconutEntry = { Name = true, Position = effectData.Pos, Points = effectData.Points }
-							threadCount += 1
-							tracked.combococonuts[comboCoconutEntry] = true
-
-							threads.list[threadCount] = NiroTrack.delay(effectData.Dur, function()
-								if tracked then
-									tracked.combococonuts[comboCoconutEntry] = nil
-								end
-							end)
-						end
-					end
-				else
-					local preciseEntry = tracked.precise2[effectData.ID]
-
-					if preciseEntry then
-						preciseEntry.Touched = true
-					end
-
-					if not cfg.antilag.precise then
-						return true
-					end
-				end
-			else
-				tracked.precise2[effectData.ID] = { Name = true, ID = effectData.ID, Position = effectData.Pos, Mark = effectData.Mark }
-				tracked.precisegroup[effectData.ID] = effectData.FEID
-				threadCount += 1
-
-				threads.list[threadCount] = NiroTrack.delay(2.5, function()
-					if tracked then
-						tracked.precise2[effectData.ID] = nil
-						tracked.precisegroup[effectData.ID] = nil
-					end
-				end)
-
-				if not cfg.antilag.precise then
-					return true
-				end
-			end
-		end,
-		ClientCall = function(callName, callArg)
-			if callName == "CompleteQuest" or callName == "CompleteQuestFromPool" then
-				setthreadidentity(8)
-				local stats = discord.stats
-				stats["Quests Done"] = stats["Quests Done"] + 1
-				local questInfo = callName == "CompleteQuest" and secureCall(gameApi.Quests.Get, nil, callArg)
-				local displayName = callName == "CompleteQuest" and questInfo and questInfo.DisplayName or callArg
-				local npc = callName == "CompleteQuest" and questInfo and questInfo.NPC or callArg
-				local v122 = callName == "CompleteQuestFromPool" and gameApi:Cache({ "Totals", "QuestPoolCounts", npc }) or npc == "Black Bear" and table.find(questData.blackbear, displayName) or npc == "Mother Bear" and table.find(questData.motherbear, displayName) or npc == "Panda Bear" and table.find(questData.pandabear, displayName) or npc == "Science Bear" and table.find(questData.sciencebear, displayName) or npc == "Dapper Bear" and table.find(questData.dapperbear, displayName) or npc == "Spirit Bear" and table.find(questData.spiritbear, displayName) or 0
-
-				if callName == "CompleteQuestFromPool" then
-					local lastQuestName = gameApi:Cache({ "Quests", "PoolLastQuests", npc })
-					local lastQuest = secureCall(gameApi.Quests.Get, nil, lastQuestName)
-					displayName = lastQuest.DisplayName or lastQuest.Name
-				end
-
-				discord.Send(string.gsub(string.gsub(displayName, npc .. ": ", ""), "Bear 2", "Bear"), (npc == "Polar Bear" and "Polar Power: " .. string.gsub(buffs.PolarBear.Text, "x", "") .. " <:PolarPower:1290695100439072798>" or "Total " .. string.gsub(npc, "Bear 2", "Bear") .. " Quests: " .. v122) .. "\nTimestamp: <t:" .. os.time() .. ":R>")
-			end
-		end,
-		StationSpawn = function(stationData)
-			tracked.marks[stationData.Id] = { Position = stationData.Model.Base.Position, Size = Vector2.new(stationData.Radius, 0) }
-			local now = os.clock()
-
-			while not stationData.Model:FindFirstChild("Sign") and os.clock() - now < 1 do
-				RunService.Heartbeat:Wait()
-			end
-
-			if not (not tracked or stationData.Model.Sign.FrontDecal.Texture ~= "http://www.roblox.com/asset/?id=8173559749") then
-				tracked.precisemark[stationData.Id] = true
-			end
-		end,
-		TokenSpawn = function(tokenData)
-			if not cfg.detected.fastraretween or not (not state.stop and not state.fasttween and not state.stopfasttween and not (not state.rares[string.match(tokenData.Icon, "%d+")] and (not state.rares.Sticker or not tokenData.Rainbow))) then
-				if tokenData.Icon ~= "rbxassetid://1629547638" then
-					local tokenEntry = { Name = true, Position = tokenData.Pos, Rainbow = tokenData.Rainbow, Icon = tokenData.Icon }
-					threadCount += 1
-					tracked.tokens[tokenEntry] = true
-
-					threads.list[threadCount] = NiroTrack.delay(tokenData.Dur, function()
-						if tracked then
-							tracked.tokens[tokenEntry] = nil
-						end
-					end)
-				else
-					local tokenEntry = { Name = true, Position = tokenData.Pos, Rainbow = tokenData.Rainbow, Icon = tokenData.Icon }
-					threadCount += 1
-					tracked.tokenlink[tokenEntry] = true
-
-					threads.list[threadCount] = NiroTrack.delay(tokenData.Dur, function()
-						if tracked then
-							tracked.tokenlink[tokenEntry] = nil
-						end
-					end)
-				end
-			else
-				local distance = distanceTo(tokenData.Pos)
-				local tween = TweenService:Create(getRootPart(), TweenInfo.new(distance / 200, Enum.EasingStyle.Linear, Enum.EasingDirection.Out), { CFrame = CFrame.new(tokenData.Pos) })
-				stopMovement()
-				state.fasttween = true
-				tween:Play()
-				threadCount += 1
-
-				threads:Add(threadCount, function()
-					tween.Completed:Wait()
-					task.wait(distance > 200 and 0.3 or 0.1)
-					state.fasttween = nil
-				end)
-			end
-		end,
-		DupedTokenSpawn = function(owner, tokenData)
-			local tokenEntry = { Name = true, ID = tokenData.ID, Position = tokenData.Pos, Icon = tokenData.Icon, Start = os.clock() }
-			local listName = owner.dupedmap[tokenData.Icon] or "dupedtokens"
-			tracked[listName][tokenData.ID] = tokenEntry
-			threadCount += 1
-
-			threads.list[threadCount] = NiroTrack.delay(tokenData.EndTime - workspace.ServerTime.Value, function()
-				if tracked then
-					tracked[listName][tokenData.ID] = nil
-				end
-			end)
-		end,
-		DupedTokenDestroy = function(tokenId)
-			tracked.dupedbear[tokenId] = nil
-			tracked.dupedsmiley[tokenId] = nil
-			tracked.dupedtokens[tokenId] = nil
-		end,
-		DupedTokenCharge = function(tokenId)
-			local tokenEntry = tracked.dupedbear[tokenId] or tracked.dupedsmiley[tokenId] or tracked.dupedtokens[tokenId]
-
-			if tokenEntry then
-				tokenEntry.ChargeStart = os.clock()
-			end
-		end,
-		DupedTokenUncharge = function(tokenId)
-			local tokenEntry = tracked.dupedbear[tokenId] or tracked.dupedsmiley[tokenId] or tracked.dupedtokens[tokenId]
-
-			if tokenEntry then
-				tokenEntry.ChargeStart = nil
-			end
-		end,
-	}
-local function startTracking()
-	tracked = {
-		antfire = {},
-		aphids = {},
-		avoid = {},
-		balloons = {},
-		blooms = {},
-		bubbles = {},
-		clouds = {},
-		cococrab = {},
-		coconuts = {},
-		combococonuts = {},
-		commando = {},
-		crabcoconuts = {},
-		dupedbear = {},
-		dupedsmiley = {},
-		dupedtokens = {},
-		fireflies = {},
-		flames = {},
-		fuzzbombs = {},
-		guiding = {},
-		grenades = {},
-		kingbeetle = {},
-		leaves = {},
-		marks = {},
-		meteors = {},
-		mobs = {},
-		petals = {},
-		planters = {},
-		precise = {},
-		precise2 = {},
-		precisegroup = {},
-		precisemark = {},
-		puffshrooms = {},
-		puppyball = {},
-		showers = {},
-		slots = {},
-		snowbear = {},
-		sprinklers = {},
-		sprouts = {},
-		stickers = {},
-		stumpsnail = {},
-		triangulate = {},
-		tunnelbear = {},
-		totems = {},
-		tokenlink = {},
-		tokens = {},
-		stickbug = {},
-		stickbugtext = {},
-		giftedvicious = {},
-		vicious = {},
-		windy = {},
-		windymob = {},
-		cogs = {},
-		mech = {},
-		cogturrets = {},
-		cogsaws = {},
-		goldcogs = {},
-		megamech = {},
-		partycog = {},
-		partymech = {},
-		partycogturret = {},
-		partymegamech = {},
-	}
-
-	if workspace:FindFirstChild("Collectibles") then
-		local function v69(target)
-			local distance = distanceTo(target)
-			local tween = TweenService:Create(getRootPart(), TweenInfo.new(distance / 200, Enum.EasingStyle.Linear, Enum.EasingDirection.Out), { CFrame = CFrame.new(target) })
-			stopMovement()
-			logger.log("Collecting rare item")
-			state.fasttween = true
-			tween:Play()
-			tween.Completed:Wait()
-			task.wait(distance > 200 and 0.3 or 0.1)
-			state.fasttween = nil
-		end
-
-		connections:Add("collectibles", workspace.Collectibles.ChildAdded:Connect(function(n)
-			local u = n.FrontDecal.Texture
-
-			if cfg.detected.fastraretween and not state.stop and not state.fasttween and not state.stopfasttween and (state.rares[string.match(u, "%d+")] or state.rares.Sticker and n:FindFirstChild("Spots")) then
-				v69(n.Position)
-			elseif u == "rbxassetid://1629547638" then
-				tracked.tokenlink[n] = true
-			else
-				tracked.tokens[n] = true
-			end
-		end))
-
-		connections:Add("collectibles2", workspace.Collectibles.ChildRemoved:Connect(function(n)
-			tracked.tokenlink[n] = nil
-			tracked.tokens[n] = nil
-		end))
-	end
-
-	local slotIcons = {
-		["rbxassetid://3690982763"] = "sprinkler",
-		["rbxassetid://3012679515"] = "coconut",
-		["rbxassetid://2863122826"] = "microconverter",
-		["rbxassetid://2863468407"] = "fielddice",
-		["rbxassetid://1838129169"] = "gumdrops",
-		["rbxassetid://2314214749"] = "stinger",
-	}
-
-	for _, child in ipairs(localPlayer.PlayerGui.ScreenGui.PlayerActivesGui:GetChildren()) do
-		threadCount += 1
-
-		connections:Add(threadCount, child.ChildAdded:Connect(function(n)
-			if n.Name == "ProtoTile" then
-				local H = slotIcons[n.Stage.IconLabel.Image]
-
-				if H then
-					tracked.slots[H] = child
-				end
-			end
-		end))
-
-		threadCount += 1
-
-		connections:Add(threadCount, child.ChildRemoved:Connect(function(n)
-			if n.Name == "ProtoTile" then
-				local l = slotIcons[n.Stage.IconLabel.Image]
-
-				if l then
-					tracked.slots[l] = nil
-				end
-			end
-		end))
-
-		local ProtoTile = child:FindFirstChild("ProtoTile")
-
-		if ProtoTile then
-			local slotName = slotIcons[ProtoTile.Stage.IconLabel.Image]
-
-			if slotName then
-				tracked.slots[slotName] = child
-			end
-		end
-	end
-
-	connections:Add("planters", workspace.Planters.ChildAdded:Connect(function(child)
-		if child.Name == "PlanterBulb" then
-			if child:FindFirstChild("Gui Attach") then
-				local textLabel = child["Gui Attach"]["Planter Gui"].Bar.TextLabel
-
-				table.insert(tracked.planters, {
-					field = getFieldAt(child.Position).Name,
-					position = child.Position,
-					name = string.match(textLabel.Text, "(.+)%s%("),
-					puffshrooms = child.PuffshroomSpores,
-					percent = child.GrowthPercent,
-					textLabel = textLabel,
-				})
-			end
-		end
-	end))
-
-	connections:Add("planters2", workspace.Planters.ChildRemoved:Connect(function(child)
-		if child.Name == "PlanterBulb" then
-			if child:FindFirstChild("Gui Attach") then
-				local planterName = string.match(child["Gui Attach"]["Planter Gui"].Bar.TextLabel.Text, "(.+)%s%(")
-
-				for i, planter in ipairs(tracked.planters) do
-					if planter.name == planterName then
-						table.remove(tracked.planters, i)
-						break
-					end
-				end
-			end
-		end
-	end))
-
-	for _, child in ipairs(workspace.Planters:GetChildren()) do
-		if not (child.Name ~= "PlanterBulb" or not child:FindFirstChild("Gui Attach")) then
-			local textLabel = child["Gui Attach"]["Planter Gui"].Bar.TextLabel
-			local field = getFieldAt(child.Position)
-
-			if field then
-				table.insert(tracked.planters, {
-					field = field.Name,
-					position = child.Position,
-					name = string.match(textLabel.Text, "(.+)%s%("),
-					puffshrooms = child.PuffshroomSpores,
-					percent = child.GrowthPercent,
-					textLabel = textLabel,
-				})
-			end
-		end
-	end
-
-	do
-		local bossMobKeys = {
-			["Coconut Crab (Lvl 12)"] = "cococrab",
-			["King Beetle (Lvl 7)"] = "kingbeetle",
-			["Stump Snail (Lvl 6)"] = "stumpsnail",
-			["Tunnel Bear (Lvl 9)"] = "tunnelbear",
-		}
-
-		local mobTrackers = {
-			Aphid = tracked.aphids,
-			Stick = tracked.stickbug,
-			Snowbear = tracked.snowbear,
-			["Windy Bee"] = tracked.windymob,
-			["Commando Chick"] = tracked.commando,
-			["Gifted Vicious"] = tracked.giftedvicious,
-			Vicious = tracked.vicious,
-		}
-
-		connections:Add("monsters", workspace.Monsters.ChildAdded:Connect(function(child)
-			local name = child.Name
-			local bossKey = bossMobKeys[name]
-
-			if not bossKey then
-				if name ~= "Mondo Chick (Lvl 8)" then
-					for k, mobTable in pairs(mobTrackers) do
-						if not string.find(name, k, 1, true) then
-							continue
-						end
-						mobTable[child] = true
-						return
-					end
-
-					tracked.mobs[child] = true
-				else
-					tracked.mondo = child
-				end
-			else
-				tracked[bossKey][child] = true
-			end
-		end))
-
-		connections:Add("monsters2", workspace.Monsters.ChildRemoved:Connect(function(child)
-			local name = child.Name
-			local bossKey = bossMobKeys[name]
-
-			if not bossKey then
-				if name ~= "Mondo Chick (Lvl 8)" then
-					for k, mobTable in pairs(mobTrackers) do
-						if not string.find(name, k, 1, true) then
-							continue
-						end
-						mobTable[child] = nil
-						return
-					end
-
-					tracked.mobs[child] = nil
-				else
-					tracked.mondo = nil
-				end
-			else
-				tracked[bossKey][child] = nil
-			end
-		end))
-
-		for _, child in ipairs(workspace.Monsters:GetChildren()) do
-			local name = child.Name
-			local bossKey = bossMobKeys[name]
-
-			if not bossKey then
-				if name ~= "Mondo Chick (Lvl 8)" then
-					local matched = nil
-
-					for k, mobTable in pairs(mobTrackers) do
-						UIPadding2 = k
-
-						if string.find(name, UIPadding2, 1, true) then
-							mobTable[child] = true
-							matched = true
-							break
-						end
-					end
-
-					if not matched then
-						tracked.mobs[child] = true
-					end
-				else
-					tracked.mondo = child
-				end
-			else
-				tracked[bossKey][child] = true
-			end
-		end
-	end
-
-	connections:Add("particles", workspace.Particles.ChildAdded:Connect(function(n)
-		local L = n.Name
-
-		if L == "WarningDisk" then
-			if cfg.autofarm.farmmeteorshowers and RunService.Heartbeat:Wait() and n.BrickColor.Name == "Royal purple" then
-				tracked.meteors[n] = true
-			end
-
-			if n.Size.X < 10 and cfg.autofarm.farmshowers then
-				tracked.showers[n] = os.time()
-			elseif n.Size.X > 38 then
-				tracked.crabcoconuts[n] = os.time()
-
-				if state.coconuts then
-					state.coconuts += 1
-				end
-			elseif n.Size.X > 20 and n.Size.X < 40 and (cfg.autofarm.farmcoconuts or cfg.autofarm.farmcombococonuts or cfg.convert.coconut) then
-				if n:FindFirstChild("GuiAttach") then
-					tracked.combococonuts[n] = true
-				else
-					tracked.coconuts[n] = os.time()
-					local P
-
-					P = n.ChildAdded:Connect(function(l)
-						if l.Name == "GuiAttach" then
-							tracked.coconuts[n] = nil
-							tracked.combococonuts[n] = true
-							P:Disconnect()
-						end
-					end)
-
-					task.wait(0.25)
-
-					if P then
-						P:Disconnect()
-					end
-				end
-			elseif n.Size.X == 10 and cfg.combat.killvicious then
-				tracked.avoid[n] = 8
-			end
-		elseif L == "AreaRing" and cfg.autofarm.farmmarks then
-			tracked.marks[n] = true
-		elseif L == "Bubble" and (cfg.autofarm.farmbubbles or cfg.autofarm.autopopstar or cfg.face.bubbles or cfg.face.gbubbles) then
-			tracked.bubbles[n] = true
-		elseif L == "Crosshair" and not state.precise and (cfg.autofarm.farmprecise or cfg.autofarm.farmprecisemark or cfg.convert.standInPrecise) then
-			tracked.precise[n] = true
-		elseif L == "DustBunnyInstance" and cfg.autofarm.farmfuzzbombs then
-			tracked.fuzzbombs[n] = true
-		elseif L == "Guiding Star" and cfg.autofarm.autoguidingstar then
-			tracked.guiding[n] = true
-		elseif L == "Grenade" and (cfg.combat.killcommando or cfg.combat.commandohelp) then
-			tracked.grenades[n] = true
-		elseif L == "Triangle" and cfg.autofarm.farmtriangulate then
-			tracked.triangulate[n] = true
-		elseif L == "Spinner" and cfg.stickbug.enabled then
-			if n:FindFirstChild("Part") then
-				tracked.avoid[n.Part] = 20
-			else
-				local P
-
-				P = n.ChildAdded:Connect(function(l)
-					if l.Name == "Part" then
-						tracked.avoid[n.Part] = 20
-						P:Disconnect()
-					end
-				end)
-
-				task.wait(0.25)
-
-				if P then
-					P:Disconnect()
-				end
-			end
-		elseif L == "StickBugTotem" and cfg.stickbug.enabled then
-			tracked.totems[n] = true
-		elseif L == "PollenHealthBar" and cfg.stickbug.enabled then
-			tracked.stickbugtext[n] = true
-		elseif (L == "Gust" or L == "TornadoInstance") and cfg.combat.killwindy then
-			tracked.avoid[n] = 22
-		elseif L == "PetalPart" and (cfg.autofarm.farmpetals or cfg.autoquest.blooms) then
-			tracked.petals[n] = true
-		end
-	end))
-
-	connections:Add("particles2", workspace.Particles.ChildRemoved:Connect(function(n)
-		local H = n.Name
-
-		if H == "WarningDisk" then
-			if n.BrickColor.Name == "Royal purple" then
-				tracked.meteors[n] = nil
-			end
-
-			if n.Size.X < 10 then
-				tracked.showers[n] = nil
-			elseif n.Size.X > 38 then
-				tracked.crabcoconuts[n] = nil
-			elseif n.Size.X > 20 and n.Size.X < 40 then
-				tracked.combococonuts[n] = nil
-				tracked.coconuts[n] = nil
-			elseif n.Size.X == 10 then
-				task.wait(2)
-
-				if tracked then
-					tracked.avoid[n] = nil
-				end
-			end
-		elseif H == "AreaRing" then
-			tracked.marks[n] = nil
-		elseif H == "Bubble" then
-			tracked.bubbles[n] = nil
-		elseif H == "Crosshair" and not state.precise then
-			tracked.precise[n] = nil
-		elseif H == "DustBunnyInstance" then
-			tracked.fuzzbombs[n] = nil
-		elseif H == "Guiding Star" then
-			tracked.guiding[n] = nil
-		elseif H == "Grenade" then
-			tracked.grenades[n] = nil
-		elseif H == "Triangle" then
-			tracked.triangulate[n] = nil
-		elseif H == "Spinner" then
-			tracked.avoid[n.Part] = nil
-		elseif H == "StickBugTotem" then
-			tracked.totems[n] = nil
-		elseif H == "PollenHealthBar" then
-			tracked.stickbugtext[n] = nil
-		elseif H == "Gust" or H == "TornadoInstance" then
-			tracked.avoid[n] = nil
-		elseif H == "PetalPart" then
-			tracked.petals[n] = nil
-		end
-	end))
-
-	watchBalloons = function(enable)
-		if not enable or connections:Get("balloons") then
-			if not enable and not cfg.autofarm.farmballoons2 and not cfg.face.balloons and not cfg.face.gballoons then
-				connections:Cancel("balloons")
-				connections:Cancel("balloons2")
-			end
-		else
-			local FieldBalloons = workspace.Balloons:FindFirstChild("FieldBalloons")
-			if not FieldBalloons then
-				return
-			end
-
-			connections:Add("balloons", FieldBalloons.ChildAdded:Connect(function(child)
-				tracked.balloons[child] = true
-			end))
-
-			connections:Add("balloons2", FieldBalloons.ChildRemoved:Connect(function(child)
-				tracked.balloons[child] = nil
-			end))
-
-			for _, child in ipairs(FieldBalloons:GetChildren()) do
-				tracked.balloons[child] = true
-			end
-		end
-	end
-
-	watchClouds = function(enable)
-		if not enable or connections:Get("clouds") then
-			if not enable and not cfg.combat.killwindy and not cfg.autofarm.farmclouds then
-				connections:Cancel("clouds")
-				connections:Cancel("clouds2")
-			end
-		else
-			connections:Add("clouds", workspace.Clouds.ChildAdded:Connect(function(child)
-				tracked.clouds[child] = true
-			end))
-
-			connections:Add("clouds2", workspace.Clouds.ChildRemoved:Connect(function(child)
-				tracked.clouds[child] = nil
-			end))
-
-			for _, child in ipairs(workspace.Clouds:GetChildren()) do
-				tracked.clouds[child] = true
-			end
-		end
-	end
-
-	watchDupedTokens = function(enable)
-		if not enable or connections:Get("dupedtokens") then
-			if not enable and not cfg.autoquest.dupedtokens and not cfg.autofarm.farmdupedtokens then
-				connections:Cancel("dupedtokens")
-				connections:Cancel("dupedtokens2")
-			end
-		else
-			local DupedTokens = workspace.Camera:FindFirstChild("DupedTokens")
-			if not DupedTokens then
-				return
-			end
-
-			connections:Add("dupedtokens", DupedTokens.ChildAdded:Connect(function(child)
-				local FrontDecal = child:FindFirstChild("FrontDecal")
-
-				if not FrontDecal or not (FrontDecal.Texture == "rbxassetid://1472425802" or FrontDecal.Texture == "rbxassetid://1472580249" or FrontDecal.Texture == "rbxassetid://1472532912" or FrontDecal.Texture == "rbxassetid://2032949183" or FrontDecal.Texture == "rbxassetid://1472491940" or FrontDecal.Texture == "rbxassetid://1489734171" or FrontDecal.Texture == "rbxassetid://1837410537") then
-					if not FrontDecal or FrontDecal.Texture ~= "http://www.roblox.com/asset/?id=5877939956" then
-						tracked.dupedtokens[child] = { decal = FrontDecal, time = os.clock() }
-					else
-						tracked.dupedsmiley[child] = os.clock()
-					end
-				else
-					tracked.dupedbear[child] = os.clock()
-				end
-			end))
-
-			connections:Add("dupedtokens2", DupedTokens.ChildRemoved:Connect(function(child)
-				tracked.dupedbear[child] = nil
-				tracked.dupedsmiley[child] = nil
-				tracked.dupedtokens[child] = nil
-			end))
-		end
-	end
-
-	watchStations = function(enable)
-		if not enable or connections:Get("stations") then
-			if not enable and not cfg.autofarm.farmprecise and not cfg.autofarm.farmprecisemark and not cfg.convert.standInPrecise then
-				connections:Cancel("stations")
-				connections:Cancel("stations2")
-			end
-		else
-			local Stations = workspace:FindFirstChild("Stations")
-			if not Stations then
-				return
-			end
-
-			connections:Add("stations", Stations.ChildAdded:Connect(function(child)
-				local Sign = child:FindFirstChild("Sign")
-
-				if not Sign then
-					local connection = nil
-
-					connection = child.ChildAdded:Connect(function(child2)
-						if child2.Name == "Sign" then
-							local FrontDecal = child2:FindFirstChild("FrontDecal")
-
-							if not FrontDecal or FrontDecal.Texture ~= "http://www.roblox.com/asset/?id=8173559749" then
-								local connection2 = nil
-
-								connection2 = child2.ChildAdded:Connect(function(child3)
-									if child3.Name == "FrontDecal" then
-										if child3.Texture == "http://www.roblox.com/asset/?id=8173559749" then
-											tracked.precisemark[child] = true
-										end
-
-										connection2:Disconnect()
-									end
-								end)
-							else
-								tracked.precisemark[child] = true
-							end
-
-							connection:Disconnect()
-						end
-					end)
-				else
-					local FrontDecal = Sign:FindFirstChild("FrontDecal")
-
-					if not (not FrontDecal or FrontDecal.Texture ~= "http://www.roblox.com/asset/?id=8173559749") then
-						tracked.precisemark[child] = true
-					end
-				end
-			end))
-
-			connections:Add("stations2", Stations.ChildRemoved:Connect(function(child)
-				tracked.precisemark[child] = nil
-			end))
-		end
-	end
-
-	watchAlerts = function(enable)
-		if not (not enable or connections:Get("alert")) then
-			connections:Add("flames", workspace.PlayerFlames.ChildAdded:Connect(function(child)
-				tracked.flames[child] = os.clock()
-			end))
-
-			connections:Add("flames2", workspace.PlayerFlames.ChildRemoved:Connect(function(child)
-				tracked.flames[child] = nil
-			end))
-		end
-	end
-
-	watchFlowers = function(enable)
-		if not enable or connections:Get("flowers") then
-			if not enable and not cfg.autofarm.farmleaves and not cfg.autoquest.ants then
-				connections:Cancel("flowers")
-				connections:Cancel("flowers2")
-			end
-		else
-			local Flowers = workspace:FindFirstChild("Flowers")
-			if not Flowers then
-				return
-			end
-
-			connections:Add("flowers", Flowers.DescendantAdded:Connect(function(descendant)
-				if descendant.Name == "LeafBurst" or descendant.Name == "Sparkles" then
-					tracked.leaves[descendant.Parent] = true
-				elseif descendant.Name == "FireParticles" then
-					tracked.antfire[descendant.Parent] = true
-				end
-			end))
-
-			connections:Add("flowers2", Flowers.DescendantRemoving:Connect(function(descendant)
-				if descendant.Name == "LeafBurst" or descendant.Name == "Sparkles" then
-					tracked.leaves[descendant.Parent] = nil
-				elseif descendant.Name == "FireParticles" then
-					tracked.antfire[descendant.Parent] = nil
-				end
-			end))
-		end
-	end
-
-	watchBlooms = function(enable)
-		if not enable or connections:Get("blooms") then
-			if not enable and not cfg.autofarm.farmblooms and not cfg.face.blooms then
-				connections:Cancel("blooms")
-				connections:Cancel("blooms2")
-			end
-		else
-			connections:Add("blooms", workspace.Happenings.PoppablePlants.ChildAdded:Connect(function(child)
-				tracked.blooms[child] = true
-			end))
-
-			connections:Add("blooms2", workspace.Happenings.PoppablePlants.ChildRemoved:Connect(function(child)
-				tracked.blooms[child] = nil
-			end))
-		end
-	end
-
-	watchNpcBees = function(enable)
-		if not enable or connections:Get("npcbees") then
-			if not enable and not cfg.combat.killwindy and not cfg.autofarm.farmfireflies then
-				connections:Cancel("npcbees")
-				connections:Cancel("npcbees2")
-			end
-		else
-			connections:Add("npcbees", workspace.NPCBees.ChildAdded:Connect(function(child)
-				if child.Name ~= "Windy" or not cfg.combat.killwindy then
-					if not (child.Name ~= "Firefly" or not cfg.autofarm.farmfireflies) then
-						tracked.fireflies[child] = true
-					end
-				else
-					tracked.windy[child] = true
-				end
-			end))
-
-			connections:Add("npcbees2", workspace.NPCBees.ChildRemoved:Connect(function(child)
-				if child.Name ~= "Windy" or not cfg.combat.killwindy then
-					if not (child.Name ~= "Firefly" or not cfg.autofarm.farmfireflies) then
-						tracked.fireflies[child] = nil
-					end
-				else
-					tracked.windy[child] = nil
-				end
-			end))
-
-			for _, child in ipairs(workspace.NPCBees:GetChildren()) do
-				if child.Name ~= "Windy" or not cfg.combat.killwindy then
-					if not (child.Name ~= "Firefly" or not cfg.autofarm.farmfireflies) then
-						tracked.fireflies[child] = true
-					end
-				else
-					tracked.windy[child] = true
-				end
-			end
-		end
-	end
-
-	watchRbcMobs = function(enable)
-		if not enable or connections:Get("rbcmobs") then
-			if not enable and not cfg.rbc.enabled and not cfg.beesmas.roboparty then
-				connections:Cancel("rbcmobs")
-				connections:Cancel("rbcmobs2")
-			end
-		else
-			local mobKeys = {
-				["Gold Cogmower"] = "goldcogs",
-				Cogturret = "cogturrets",
-				["Party Mechsquito"] = "partymech",
-				["Party Cogmower"] = "partycog",
-				["Party Cogturret"] = "partycogturret",
-				["Party Mega Mechsquito"] = "partymegamech",
-				["Mega Mechsquito"] = "megamech",
-				Mechsquito = "mech",
-				Cogmower = "cogs",
-			}
-
-			connections:Add("rbcmobs", workspace.ChildAdded:Connect(function(n)
-				local l = mobKeys[n.Name]
-
-				if l then
-					tracked[l][n] = true
-				end
-			end))
-
-			connections:Add("rbcmobs2", workspace.ChildRemoved:Connect(function(n)
-				local l = mobKeys[n.Name]
-
-				if l then
-					tracked[l][n] = nil
-				end
-			end))
-
-			for _, child in ipairs(workspace:GetChildren()) do
-				local mobKey = mobKeys[child.Name]
-
-				if mobKey then
-					tracked[mobKey][child] = true
-				end
-			end
-		end
-	end
-end
-
-local switches, order = {}, {}
-local antiLagFolder = {}
-function antiLagFolder.AddSwitch(label, fn, _, key)
-	key = key or "main"
-	switches[key] = fn
-	order[#order + 1] = { key = key, label = label }
-	return { Set = function(v) fn(v) end }
-end
-local function installSwitches()
-				antiLagFolder.AddSwitch("Hide Tokens", function(n)
-					if n then
-						local n, p = pcall(function()
-							local u = require(ReplicatedStorage.CollectiblesAnimator)
-
-							if not isfunctionhooked(u.Spawn) then
-								local P
-
-								P = hookfunction(u.Spawn, function(...)
-									if not ... or not tracked then
-										return P(...)
-									else
-										tokenFilter.TokenSpawn(...)
-									end
-								end)
-
-								hookfunction(u.AnimateCollect, function()
-								end)
-
-								hookfunction(u.Destroy, function()
-								end)
-
-								hookfunction(u.Update, function()
-								end)
-
-								tokenFilter.list[u.AnimateCollect] = true
-								tokenFilter.list[u.Destroy] = true
-								tokenFilter.list[u.Update] = true
-								tokenFilter.list[u.Spawn] = true
-								local P = workspace:FindFirstChild("Collectibles")
-
-								if P then
-									P:Destroy()
-									tracked.tokenlink = {}
-									tracked.tokens = {}
-								end
-							end
-						end)
-
-						if not n then
-							ui.Notify("Hide Tokens", "Failed to hook function:\n" .. tostring(p))
-						end
-					end
-				end, "antilag", "tokens", { Hook = true })
-
-				antiLagFolder.AddSwitch("Hide Particles", function(n)
-					if n then
-						local n, p = pcall(function()
-							local o = require(ReplicatedStorage.LocalAmulets).CreatePlayerAmulets
-
-							if not isfunctionhooked(o) then
-								hookfunction(o, function()
-								end)
-
-								tokenFilter.list[o] = true
-							end
-
-							local o = require(ReplicatedStorage.LocalFX).ClientRun
-
-							if not isfunctionhooked(o) then
-								local l
-
-								l = hookfunction(o, function(...)
-									local G = { ... }
-									local u, y = G[1], G[2]
-									if not u or not y or not tracked or tokenFilter:LocalFX(u, y) then
-										return l(...)
-									end
-								end)
-
-								tokenFilter.list[o] = true
-								state.precise = true
-							end
-						end)
-
-						if not n then
-							ui.Notify("Hide Particles", "Failed to hook function:\n" .. tostring(p))
-						end
-					end
-				end, "antilag", "particles", { Hook = true })
-
-				antiLagFolder.AddSwitch("Hide Precise Targets", function(n)
-					if n then
-						local n, p = pcall(function()
-							local O = require(ReplicatedStorage.LocalFX).ClientRun
-
-							if not isfunctionhooked(O) then
-								local P
-
-								P = hookfunction(O, function(...)
-									local H = { ... }
-									local G, L = H[1], H[2]
-									if not G or not L or not tracked or tokenFilter:LocalFX(G, L) then
-										return P(...)
-									end
-								end)
-
-								tokenFilter.list[O] = true
-								state.precise = true
-							end
-						end)
-
-						if not n then
-							ui.Notify("Hide Precise Targets", "Failed to hook function:\n" .. tostring(p))
-						end
-					end
-				end, "antilag", "precise", { Hook = true })
-
-				antiLagFolder.AddSwitch("Hide Duped Tokens", function(n)
-					if n then
-						local n, p = pcall(function()
-							local y = require(ReplicatedStorage.DupedTokensAnimator)
-
-							if not isfunctionhooked(y.Spawn) then
-								local P
-
-								P = hookfunction(y.Spawn, function(H)
-									if not H or not tracked then
-										return P(H)
-									else
-										tokenFilter:DupedTokenSpawn(H)
-									end
-								end)
-
-								tokenFilter.list[y.Spawn] = true
-								local P
-
-								P = hookfunction(y.Destroy, function(H, Z)
-									if not H or not tracked then
-										return P(H, Z)
-									else
-										tokenFilter.DupedTokenDestroy(H)
-									end
-								end)
-
-								tokenFilter.list[y.Destroy] = true
-								local P
-
-								P = hookfunction(y.Charge, function(H)
-									if not H or not tracked then
-										return P(H)
-									else
-										tokenFilter.DupedTokenCharge(H)
-									end
-								end)
-
-								tokenFilter.list[y.Charge] = true
-								local P
-
-								P = hookfunction(y.Uncharge, function(O)
-									if not O or not tracked then
-										return P(O)
-									else
-										tokenFilter.DupedTokenUncharge(O)
-									end
-								end)
-
-								tokenFilter.list[y.Uncharge] = true
-								local P = workspace.Camera:FindFirstChild("DupedTokens")
-
-								if P then
-									P:Destroy()
-									tracked.dupedbear = {}
-									tracked.dupedsmiley = {}
-									tracked.dupedtokens = {}
-								end
-							end
-						end)
-
-						if not n then
-							ui.Notify("Hide Duped Tokens", "Failed to hook function:\n" .. tostring(p))
-						end
-					end
-				end, "antilag", "dupedtokens", { Hook = true })
-
-				antiLagFolder.AddSwitch("Hide Marks", function(n)
-					if n then
-						local n, p = pcall(function()
-							local L = require(ReplicatedStorage.ClientScripts.Listeners.StationsListener).Actions
-
-							if not isfunctionhooked(L.Spawn) then
-								local l
-
-								l = hookfunction(L.Spawn, function(u)
-									if tracked then
-										tokenFilter.StationSpawn(u)
-									else
-										return l(l)
-									end
-								end)
-
-								local l
-
-								l = hookfunction(L.AnimDestroy, function(u)
-									if tracked then
-										tracked.precisemark[u.Id] = nil
-										tracked.marks[u.Id] = nil
-									else
-										return l(l)
-									end
-								end)
-
-								tokenFilter.list[L.AnimDestroy] = true
-								tokenFilter.list[L.Spawn] = true
-								local l = workspace:FindFirstChild("Stations")
-
-								if l then
-									l:Destroy()
-									tracked.precisemark = {}
-									tracked.marks = {}
-								end
-							end
-						end)
-
-						if not n then
-							ui.Notify("Hide Marks", "Failed to hook function:\n" .. tostring(p))
-						end
-					end
-				end, "antilag", "stations", { Hook = true })
-
-				antiLagFolder.AddSwitch("Hide Bees", function(n)
-					if n and not connections:Get("bees") then
-						for n, n in ipairs(workspace.Bees:GetChildren()) do
-							n:Destroy()
-						end
-
-						connections:Add("bees", workspace.Bees.ChildAdded:Connect(function(n)
-							RunService.Heartbeat:Wait()
-							n:Destroy()
-						end))
-					end
-				end, "antilag", "bees")
-
-				antiLagFolder.AddSwitch("Hide Flowers", function(n)
-					if n then
-						local n = workspace:FindFirstChild("Flowers")
-
-						if n then
-							n:Destroy()
-						end
-					end
-				end, "antilag", "flowers")
-
-				antiLagFolder.AddSwitch("Destroy Balloons", function(n)
-					if n then
-						local n = workspace.Balloons:FindFirstChild("FieldBalloons")
-
-						if n then
-							n:Destroy()
-						end
-
-						tracked.balloons = {}
-					end
-				end, "antilag", "balloons")
-
-				local destroyTexturesSwitch = antiLagFolder.AddSwitch("Destroy Textures", function(n)
-					if not n then
-						cfg.antilag.textures = n
-						saveConfig()
-					else
-						local L = workspace.Toys["Sticker Printer"].StickerPrinterModel
-						local y = workspace.Toys["Sticker Stack"].StackModel
-						local o = workspace:FindFirstChild("Collectibles")
-						local Z = workspace.Particles
-
-						for p, p in ipairs(workspace:GetDescendants()) do
-							local P = p.ClassName
-
-							if P == "BasePart" or P == "Part" or P == "WedgePart" or P == "TrussPart" or P == "UnionOperation" or P == "SpawnLocation" then
-								if p.CollisionGroup == "BoostBallBarrier" then
-									p:Destroy()
-								else
-									p.Material = Enum.Material.Plastic
-									p.Reflectance = 0
-								end
-							elseif (P == "Decal" or P == "Texture") and p.Texture ~= "rbxassetid://3581259086" and not p:IsDescendantOf(L) and not p:IsDescendantOf(y) and (not state.hive or not p:IsDescendantOf(state.hive)) and (not o or not p:IsDescendantOf(o)) and not p:IsDescendantOf(Z) then
-								p:Destroy()
-							elseif P == "ParticleEmitter" and p.Name ~= "PuffshroomSpores" and not p:IsDescendantOf(Z) then
-								p:Destroy()
-							end
-						end
-
-						cfg.antilag.textures = n
-						saveConfig()
-					end
-				end)
-
-				antiLagFolder.AddSwitch("Destroy Decorations", function(n)
-					if n then
-						local n = workspace:FindFirstChild("Amulets")
-
-						if n then
-							n:Destroy()
-						end
-
-						local n = workspace:FindFirstChild("Shell Amulets")
-
-						if n then
-							n:Destroy()
-						end
-
-						local n = workspace:FindFirstChild("Stickbug Amulets")
-
-						if n then
-							n:Destroy()
-						end
-
-						local n = workspace:FindFirstChild("BallArrowFolder")
-
-						if n then
-							n:Destroy()
-						end
-
-						local n = workspace:FindFirstChild("BoostBalls")
-
-						if n then
-							n:Destroy()
-						end
-
-						local n = workspace:FindFirstChild("Campsite")
-
-						if n then
-							n:Destroy()
-						end
-
-						local n = workspace:FindFirstChild("ClassicMinigame")
-
-						if n then
-							n:Destroy()
-						end
-
-						local n = workspace:FindFirstChild("Cubs")
-
-						if n then
-							n:Destroy()
-						end
-
-						local n = workspace:FindFirstChild("Faces")
-
-						if n then
-							n:Destroy()
-						end
-
-						local n = workspace:FindFirstChild("FieldDecos")
-
-						if n then
-							n:Destroy()
-						end
-
-						local n = workspace:FindFirstChild("Frame")
-
-						if n then
-							n:Destroy()
-						end
-
-						local n = workspace:FindFirstChild("Frogs")
-
-						if n then
-							n:Destroy()
-						end
-
-						local n = workspace:FindFirstChild("Goo")
-
-						if n then
-							n:Destroy()
-						end
-
-						local n = workspace:FindFirstChild("Paths")
-
-						if n then
-							n:Destroy()
-						end
-
-						local n = workspace:FindFirstChild("Invisible Walls")
-
-						if n then
-							n:Destroy()
-						end
-
-						local n = workspace:FindFirstChild("Leaderboards")
-
-						if n then
-							n:Destroy()
-						end
-
-						local n = workspace:FindFirstChild("Territories")
-
-						if n then
-							n:Destroy()
-						end
-
-						local n = workspace:FindFirstChild("TheGamesEvent")
-
-						if n then
-							n:Destroy()
-						end
-
-						local n = workspace:FindFirstChild("TheGames_WideBanners")
-
-						if n then
-							n:Destroy()
-						end
-
-						local n = workspace:FindFirstChild("Bee Bear Hive")
-
-						if n then
-							n:Destroy()
-						end
-
-						local n = workspace:FindFirstChild("Noob Bear")
-
-						if n then
-							n:Destroy()
-						end
-
-						local n = workspace:FindFirstChild("OnettNPC")
-
-						if n then
-							n:Destroy()
-						end
-
-						local n = workspace:FindFirstChild("Pro Bear")
-
-						if n then
-							n:Destroy()
-						end
-
-						local n = workspace:FindFirstChild("Top Bear")
-
-						if n then
-							n:Destroy()
-						end
-
-						local n = workspace:FindFirstChild("BuckoAtHQ")
-
-						if n then
-							n:Destroy()
-						end
-
-						local n = workspace:FindFirstChild("RileyAtHQ")
-
-						if n then
-							n:Destroy()
-						end
-
-						local n = workspace:FindFirstChild("Honey")
-
-						if n then
-							n:Destroy()
-						end
-
-						local n = workspace:FindFirstChild("Lion")
-
-						if n then
-							n:Destroy()
-						end
-
-						local n = workspace:FindFirstChild("Map")
-
-						if n then
-							local L = n:FindFirstChild("Fences")
-
-							if L then
-								n.Fences:Destroy()
-							end
-						end
-
-						local n = workspace:FindFirstChild("HiveDeco")
-
-						if n then
-							local L = n:FindFirstChild("HiveModels")
-
-							if L then
-								L:Destroy()
-							end
-
-							local L = n:FindFirstChild("StickerCanvases")
-
-							if L then
-								L:Destroy()
-							end
-						end
-
-						local n = workspace:FindFirstChild("HivePlatforms")
-
-						if n then
-							for L, L in ipairs(n:GetChildren()) do
-								for n, n in ipairs(L:GetChildren()) do
-									if n.Name == "Platform" then
-										n.CanCollide = false
-									elseif n.Name ~= "Hive" and n.Name ~= "PlayerRef" then
-										n:Destroy()
-									end
-								end
-							end
-						end
-
-						local n = workspace:FindFirstChild("Decorations")
-
-						if n then
-							local L = n:FindFirstChild("Misc")
-
-							if L then
-								for y, y in ipairs(L:GetChildren()) do
-									if string.find(y.Name, "Blue Flower") or y.Name == "Bamboo" or y.Name == "Bush" or y.Name == "Mushroom" then
-										y:Destroy()
-									end
-								end
-							end
-
-							local L = n:FindFirstChild("35ZoneCave")
-
-							if L then
-								L:Destroy()
-							end
-
-							local L = n:FindFirstChild("BubbleWandChimney")
-
-							if L then
-								L:Destroy()
-							end
-
-							local L = n:FindFirstChild("TreatBooth")
-
-							if L then
-								L:Destroy()
-							end
-
-							local L = n:FindFirstChild("Coconut Field")
-
-							if L then
-								L:Destroy()
-							end
-
-							local L = n:FindFirstChild("Pepper Patch")
-
-							if L then
-								L:Destroy()
-							end
-
-							local L = n:FindFirstChild("Pine Tree")
-
-							if L then
-								L:Destroy()
-							end
-
-							local L = n:FindFirstChild("SpiderCave")
-
-							if L then
-								L:Destroy()
-							end
-
-							local L = n:FindFirstChild("Petal Shop")
-
-							if L then
-								L:Destroy()
-							end
-
-							local L = n:FindFirstChild("JumpGames")
-
-							if L then
-								L:Destroy()
-							end
-
-							local L = n:FindFirstChild("PEggMaze")
-
-							if L then
-								L:Destroy()
-							end
-
-							for L, L in ipairs(n:GetChildren()) do
-								if string.find(L.Name, "Dandelion") or string.find(L.Name, "Clover") or string.find(L.Name, "Rose") or string.find(L.Name, "Sign") or string.find(L.Name, "Glider") or L.Name == "ShopWord" then
-									L:Destroy()
-								end
-							end
-						end
-
-						for n, n in ipairs(workspace:GetChildren()) do
-							if n.ClassName == "Part" and n.CollisionGroup == "BoostBallBarrier" then
-								n:Destroy()
-							end
-						end
-
-						for n, n in ipairs(removelinks) do
-							pathNodes[n] = nil
-							pathLinks[n] = nil
-
-							for O, O in pairs(pathLinks) do
-								O[n] = nil
-							end
-						end
-					end
-				end, "antilag", "decorations")
-
-				destroyTexturesSwitch.Set(cfg.antilag.textures)
-
-				antiLagFolder.AddSwitch("Disable 3D Rendering", function(n)
-					RunService:Set3dRenderingEnabled(not n)
-
-					if n then
-						local n = Instance.new("Frame")
-						n.Size = UDim2.new(1, 0, 1, 0)
-						n.BackgroundColor3 = Color3.new(0, 0, 0)
-						n.BorderSizePixel = 0
-						n.ZIndex = 0
-						n.Parent = ScreenGui
-					else
-						local n = ScreenGui:FindFirstChild("Frame")
-
-						if n then
-							n:Destroy()
-						end
-					end
-				end, "antilag", "norender")
-
-				antiLagFolder.AddSwitch("Hide Other Players", function(n)
-					if n and not connections:Get("antilagplayers") then
-						for n, n in game.Players:GetPlayers() do
-							if n ~= localPlayer then
-								n.Character:Destroy()
-							end
-						end
-
-						connections:Add("antilagplayers", game.Players.PlayerAdded:Connect(function(n)
-							if n ~= localPlayer then
-								threadCount += 1
-
-								connections:Add(threadCount, n.CharacterAdded:Connect(function(n)
-									n:Destroy()
-								end))
-							end
-						end))
-					end
-				end, "antilag", "players")
-
-				antiLagFolder.AddSwitch("Hide BSS UI", function(n)
-					localPlayer.PlayerGui.ScreenGui.Enabled = not n
-				end, "antilag", "bssui")
-
-				antiLagFolder.AddSwitch("Anti Lag", function(enabled)
-					if not (not enabled or connections:Get("antilag")) then
-						settings().Rendering.QualityLevel = "Level01"
-						workspace.Terrain.WaterWaveSize = 0
-						workspace.Terrain.WaterWaveSpeed = 0
-						workspace.Terrain.WaterReflectance = 0
-						workspace.Terrain.WaterTransparency = 0
-						Lighting.GlobalShadows = false
-						Lighting.FogEnd = math.huge
-						Lighting.FogStart = math.huge
-						Lighting.Brightness = 0
-
-						connections:Add("antilag", Lighting.Changed:Connect(function()
-							Lighting.GlobalShadows = false
-							Lighting.FogEnd = math.huge
-							Lighting.FogStart = math.huge
-							Lighting.Brightness = 0
-						end))
-
-						gameApi:Event("PlayerSettingsEvent", "PollenPopUps", false)
-					end
-				end, "antilag", "main")
-end
-local api = { switches = order }
-local legacy = { hidetokens = "tokens", hideeffects = "particles", hidebees = "bees", hidescenery = "flowers", hideballoons = "balloons", destroytextures = "textures", destroydecor = "decorations", hide3d = "norender", hideactors = "players", hidegameui = "bssui", antialag = "main" }
-api.legacy = legacy
-function api.get(key) return Config.niroXAntilag[key] == true end
-function api.set(key, v)
-	key = legacy[key] or key
-	Config.niroXAntilag[key] = v == true
-	Config.perf = type(Config.perf) == "table" and Config.perf or {}
-	for oldName, newName in pairs(legacy) do
-		if newName == key then Config.perf[oldName] = v == true end
-	end
-	saveConfig()
-	local fn = switches[key]
-	if fn then
-		local ok, err = pcall(fn, v == true)
-		if not ok then Logger.warn("[Performance] " .. tostring(key) .. ": " .. tostring(err)) end
-	end
-end
-function api.tracked() return tracked end
-function api.start()
-	installSwitches()
-	local ok, err = pcall(startTracking)
-	if not ok then Logger.warn("[Detect] " .. tostring(err)) end
-	for _, s in ipairs(order) do
-		if Config.niroXAntilag[s.key] then api.set(s.key, true) end
-	end
-end
-function api.stop()
-	for name in pairs(connections.list) do connections:Remove(name) end
-	pcall(function() RunService:Set3dRenderingEnabled(true) end)
-	tracked = nil
-end
-return api
-end)()
 
 NiroTrack.spawn(function()
 	task.wait(2.5)
-	if Runtime.alive then NiroX.start() end
+	if Runtime.alive then local e = getNiroXEngine(); if e then pcall(e.start) end end
 end)
 
 Game.tokenIcons = {}
@@ -7794,9 +2953,27 @@ function UI.updatePing()
 	UI.FWPingAvg.Text = "Avg " .. tostring(math.floor(sum / #UI.pingSamples + 0.5)) .. "ms"
 end
 
-local function getNiroXEngine()
+getNiroXEngine = function()
 	local hub = env and env["__niro-x"]
 	return hub and hub.niroXEngine or nil
+end
+antiLagGet = function(key)
+	local e = getNiroXEngine()
+	if not e or type(e.get) ~= "function" then return nil end
+	return e.get("antilag." .. key)
+end
+engineGetPath = function(path)
+	local e = getNiroXEngine()
+	if e and type(e.get) == "function" then return e.get(path) end
+	return nil
+end
+engineSetPath = function(path, value)
+	local e = getNiroXEngine()
+	if e and type(e.set) == "function" then pcall(e.set, path, value) end
+end
+antiLagSet = function(key, v)
+	local e = getNiroXEngine()
+	if e and type(e.set) == "function" then pcall(e.set, "antilag." .. key, v) end
 end
 
 function setRunning(v)
@@ -7825,7 +3002,6 @@ function setRunning(v)
 		Logger.warn("[NIRO-X] Engine is still initializing; farming will start when it is ready")
 	end
 	if not v then
-		Mover.cancel()
 		Runtime.generation = Runtime.generation + 1
 		local oldPlat = workspace:FindFirstChild("niro-x_AvoidPlatform")
 		if oldPlat then pcall(function() oldPlat:Destroy() end) end
@@ -7977,7 +3153,7 @@ function Actions.itemCounts()
 	return out
 end
 
-local AMULET_TIERS = { "Silver", "Gold", "Diamond", "Supreme" }
+local AMULET_TIERS = { "Bronze", "Silver", "Gold", "Diamond", "Supreme" }
 
 local function amuletTier(typeText)
 	for _, tier in ipairs(AMULET_TIERS) do
@@ -7985,7 +3161,7 @@ local function amuletTier(typeText)
 			return tier
 		end
 	end
-	return "Bronze"
+	return nil
 end
 
 local function amuletKind(key)
@@ -8342,7 +3518,7 @@ local function remoteSetPath(path, value)
 		end
 		for i, v in ipairs(value) do old[i] = v end
 	elseif path[1] == "perf" and #path == 2 then
-		NiroX.set(leaf, value)
+		antiLagSet(leaf, value)
 	else
 		node[leaf] = value
 		if path[1] == "niroXSettings" and #path > 1 then
@@ -8655,20 +3831,6 @@ local function fetchGraphPng()
 	return body
 end
 
-local function buildMultipart(boundary, payloadJson, pngBytes)
-	local parts = {
-		"--" .. boundary .. "\r\n",
-		'Content-Disposition: form-data; name="payload_json"\r\n',
-		"Content-Type: application/json\r\n\r\n",
-		payloadJson,
-		"\r\n--" .. boundary .. "\r\n",
-		'Content-Disposition: form-data; name="files[0]"; filename="niro-x-graphs.png"\r\n',
-		"Content-Type: image/png\r\n\r\n",
-		pngBytes,
-		"\r\n--" .. boundary .. "--\r\n",
-	}
-	return table.concat(parts)
-end
 
 local function webhookField(fields, name, value, inline)
 	value = tostring(value or "-")
@@ -9509,8 +4671,8 @@ function UI.reg(holder, label, opts, def)
 	UI.remote.byId[def.id] = def
 end
 
-local NIROX_TOGGLE_VALUES = {}
-local NIROX_TOGGLE_PATHS = {
+NIROX_TOGGLE_VALUES = {}
+NIROX_TOGGLE_PATHS = {
 	-- Autofarm
 	["Auto Farm"] = "autofarm.enabled",
 	["Farm Bubbles"] = "autofarm.farmbubbles",
@@ -9588,7 +4750,7 @@ local NIROX_TOGGLE_PATHS = {
 	["Duped Tokens In Field"] = "autofarm.dupedtokens",
 }
 
-local function syncNiroToggleToNiroX(label, value)
+syncNiroToggleToNiroX = function(label, value)
 	if label == nil then return end
 	NIROX_TOGGLE_VALUES[label] = value
 	local sproutBuckets = { ["Farm Basic Sprouts"] = "Basic", ["Farm Rare Sprouts"] = "Rare", ["Farm Moon Sprouts"] = "Moon", ["Farm Gummy Sprouts"] = "Gummy", ["Farm Epic Sprouts"] = "Epic+", ["Farm Legendary Sprouts"] = "Epic+", ["Farm Supreme Sprouts"] = "Epic+", ["Farm Festive Sprouts"] = "Epic+" }
@@ -10010,22 +5172,9 @@ end
 local function openDigitalSmileyDrawer()
 	openDrawer("Digital Smiley Settings", function(b)
 		local ds = Config.digitalSmiley
-		addToggle(b, "Bear Bee Morph", function() return ds.bearBeeMorph end, function(v) ds.bearBeeMorph = v end)
 		addToggle(b, "Baby Love", function() return ds.babyLove end, function(v) ds.babyLove = v end)
-		addToggle(b, "Scorching Star Aura", function() return ds.scorchingAura end, function(v) ds.scorchingAura = v end)
-		addSlider(b, "Min Scorching Stacks", 0, 100, function() return ds.minScorching end, function(v) ds.minScorching = v end, "", { sub = true })
-		addToggle(b, "Inspire", function() return ds.inspire end, function(v) ds.inspire = v end)
-		addSlider(b, "Min Inspire", 0, 10, function() return ds.minInspire end, function(v) ds.minInspire = v end, "", { sub = true })
-		addToggle(b, "Focus", function() return ds.focus end, function(v) ds.focus = v end)
-		addSlider(b, "Min Focus", 0, 10, function() return ds.minFocus end, function(v) ds.minFocus = v end, "", { sub = true })
-		addToggle(b, "Red Boost", function() return ds.redBoost end, function(v) ds.redBoost = v end)
-		addSlider(b, "Min Red Boost", 0, 10, function() return ds.minRedBoost end, function(v) ds.minRedBoost = v end, "", { sub = true })
-		addToggle(b, "Blue Boost", function() return ds.blueBoost end, function(v) ds.blueBoost = v end)
-		addSlider(b, "Min Blue Boost", 0, 10, function() return ds.minBlueBoost end, function(v) ds.minBlueBoost = v end, "", { sub = true })
 		addToggle(b, "Duped Tokens In Field", function() return ds.dupedTokens end, function(v) ds.dupedTokens = v end)
-		addSlider(b, "Min Duped Tokens", 0, 10, function() return ds.minDuped end, function(v) ds.minDuped = v end, "", { sub = true })
 		addToggle(b, "Amount Marks On Field", function() return ds.marksOnField end, function(v) ds.marksOnField = v end)
-		addSlider(b, "Min Marks", 0, 10, function() return ds.minMarks end, function(v) ds.minMarks = v end, "", { sub = true })
 	end)
 end
 
@@ -10388,82 +5537,11 @@ end)
 
 end)
 
-local function addMultiChipSection(parent, title, items, isSelectedFn, setSelectedFn, defaultOpen)
-	local hdr = Utils.new("TextButton", {
-		Size = UDim2.new(1, 0, 0, 28),
-		BackgroundTransparency = 0.45,
-		Text = "",
-		AutoButtonColor = false,
-	}, parent)
-	bindTheme(hdr, "BackgroundColor3", "c2")
-	Utils.corner(hdr, 7)
-	local function countSel()
-		local c = 0
-		for _, it in ipairs(items) do if isSelectedFn(it) then c = c + 1 end end
-		return c
-	end
-	local lbl = Utils.new("TextLabel", {
-		Position = UDim2.fromOffset(10, 0),
-		Size = UDim2.new(1, -56, 1, 0),
-		BackgroundTransparency = 1,
-		Font = Enum.Font.GothamMedium,
-		TextSize = 11,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		Text = title,
-	}, hdr)
-	bindTheme(lbl, "TextColor3", "tx")
-	local badge = Utils.new("TextLabel", {
-		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, -10, 0.5, 0),
-		Size = UDim2.fromOffset(44, 18),
-		BackgroundTransparency = 1,
-		Font = Enum.Font.Code,
-		TextSize = 10,
-		TextXAlignment = Enum.TextXAlignment.Right,
-		Text = tostring(countSel()) .. "/" .. tostring(#items),
-	}, hdr)
-	bindTheme(badge, "TextColor3", "mu")
-	UI.reg(parent, title, nil, { type = "multi", items = items, isOn = isSelectedFn, setOn = setSelectedFn, refresh = function() badge.Text = tostring(countSel()) .. "/" .. tostring(#items) end })
-	local box = Utils.new("Frame", {
-		Size = UDim2.new(1, 0, 0, 0),
-		AutomaticSize = Enum.AutomaticSize.Y,
-		BackgroundTransparency = 1,
-		ClipsDescendants = true,
-		Visible = defaultOpen == true,
-	}, parent)
-	Utils.new("UIGridLayout", { CellSize = UDim2.new(0.5, -3, 0, 24), CellPadding = UDim.fromOffset(6, 4), SortOrder = Enum.SortOrder.LayoutOrder }, box)
-	for idx, item in ipairs(items) do
-		local on = isSelectedFn(item)
-		local chip = Utils.new("TextButton", {
-			Text = item:gsub(" Planter$", ""):gsub(" Field$", ""):gsub(" Patch$", ""):gsub(" Forest$", ""),
-			Font = Enum.Font.Gotham,
-			TextSize = 10,
-			TextTruncate = Enum.TextTruncate.AtEnd,
-			AutoButtonColor = false,
-			BackgroundTransparency = on and 0.12 or 0.55,
-			LayoutOrder = idx,
-		}, box)
-		Utils.corner(chip, 6)
-		bindTheme(chip, "BackgroundColor3", on and "am" or "c1")
-		chip.TextColor3 = on and Color3.fromRGB(16, 16, 26) or Utils.hex(UI.theme.tx)
-		chip.MouseButton1Click:Connect(function()
-			local nv = not isSelectedFn(item)
-			setSelectedFn(item, nv)
-			chip.BackgroundColor3 = nv and accentColor() or Utils.hex(UI.theme.c1)
-			chip.BackgroundTransparency = nv and 0.12 or 0.55
-			chip.TextColor3 = nv and Color3.fromRGB(16, 16, 26) or Utils.hex(UI.theme.tx)
-			badge.Text = tostring(countSel()) .. "/" .. tostring(#items)
-			saveConfig()
-		end)
-	end
-	hdr.MouseButton1Click:Connect(function()
-		box.Visible = not box.Visible
-	end)
-end
 
 runTab("farm", function()
 local farmPage = makePage("farm", "Farming")
 local farmL, farmR = makeTwoCols(farmPage, 2)
+ATLAS_COLUMNS.farm = farmR
 local fMain = select(2, makeCard(farmL, "Farming & Field", true, 1))
 addToggle(fMain, "Follow boosted field", function() return Config.followBoostedField end, function(v) Config.followBoostedField = v end, { pageId = "farm", cardTitle = "Farming" })
 addDropdown(fMain, "Movement", { "Walk", "Tween" }, function() return Config.movementMode end, function(v) Config.movementMode = v; cfg.vars.movement = v end, { pageId = "farm", cardTitle = "Farming" })
@@ -10480,8 +5558,6 @@ addToggle(fConv, "Stand In Precise Crosshair", function() return Config.standCro
 addSlider(fConv, "Stand In Crosshair At", 50, 100, function() return Config.standCrosshairAt end, function(v) Config.standCrosshairAt = v end, "%", { sub = true, pageId = "farm", cardTitle = "Convert Settings" })
 addToggle(fConv, "Farm Precise Crosshairs", function() return Config.farmPreciseCrosshairs end, function(v) Config.farmPreciseCrosshairs = v end, { pageId = "farm", cardTitle = "Convert Settings" })
 addToggle(fConv, "Convert Hive Balloon", function() return Config.convertHiveBalloon end, function(v) Config.convertHiveBalloon = v end, { pageId = "farm", cardTitle = "Convert Settings" })
-addSlider(fConv, "Max Balloon Pollen", 1, 1000, function() return Config.balloonMaxPollenB end, function(v) Config.balloonMaxPollenB = v end, " B", { sub = true, pageId = "farm", cardTitle = "Convert Settings" })
-addSlider(fConv, "Convert At Blessing Left", 5, 55, function() return Config.balloonConvertMins end, function(v) Config.balloonConvertMins = v end, " min", { sub = true, pageId = "farm", cardTitle = "Convert Settings" })
 addToggle(fConv, "Equip Honey Mask for Balloon", function() return Config.honeyMaskBalloon end, function(v) Config.honeyMaskBalloon = v end, { sub = true, pageId = "farm", cardTitle = "Convert Settings" })
 addDropdown(fConv, "Default Mask", MaskOptions, function() return Config.defaultMask end, function(v) Config.defaultMask = v end, { sub = true, pageId = "farm", cardTitle = "Convert Settings" })
 
@@ -10502,14 +5578,11 @@ addToggle(fBlm, "Collect Bloom Petals", function() return Config.farmPetalDrops 
 addToggle(fBlm, "Walk Through Flames", function() return Config.walkFlames end, function(v) Config.walkFlames = v end, { pageId = "farm", cardTitle = "Blooms & Field Extras" })
 addToggle(fBlm, "Play Puppy Ball", function() return Config.playPuppyBall end, function(v) Config.playPuppyBall = v end, { pageId = "farm", cardTitle = "Blooms & Field Extras" })
 addToggle(fBlm, "Farm Under Balloons", function() return Config.farmUnderBalloons end, function(v) Config.farmUnderBalloons = v end, { pageId = "farm", cardTitle = "Blooms & Field Extras" })
-addToggle(fBlm, "Leave For Gold Bubbles", function() return Config.balloonLeaveGoldBubbles end, function(v) Config.balloonLeaveGoldBubbles = v end, { sub = true, pageId = "farm", cardTitle = "Blooms & Field Extras" })
-addToggle(fBlm, "Leave For Normal Bubbles", function() return Config.balloonLeaveNormalBubbles end, function(v) Config.balloonLeaveNormalBubbles = v end, { sub = true, pageId = "farm", cardTitle = "Blooms & Field Extras" })
 addToggle(fBlm, "Farm Under Cloud", function() return Config.farmUnderCloud end, function(v) Config.farmUnderCloud = v end, { pageId = "farm", cardTitle = "Blooms & Field Extras" })
 
 local fPass = select(2, makeCard(farmL, "SSA Passives", true, 6))
 addToggle(fPass, "Pop Star", function() return Config.farmPopStar end, function(v) Config.farmPopStar = v end, { pageId = "farm", cardTitle = "SSA Passives" })
 addToggle(fPass, "Scorch Star", function() return Config.farmScorchStar end, function(v) Config.farmScorchStar = v end, { pageId = "farm", cardTitle = "SSA Passives" })
-addSlider(fPass, "Min tokens before X-Flame", 15, 28, function() return Config.scorchMinTokens end, function(v) Config.scorchMinTokens = v end, "", { sub = true, pageId = "farm", cardTitle = "SSA Passives" })
 addToggle(fPass, "Star Saw", function() return Config.autoStarSaw end, function(v) Config.autoStarSaw = v end, { warn = true, pageId = "farm", cardTitle = "SSA Passives" })
 
 local fMat = select(2, makeCard(farmR, "Buff Materials", true, 4))
@@ -10520,7 +5593,6 @@ local fTok = select(2, makeCard(farmR, "Tokens & Ability Tokens", true, 1))
 addToggle(fTok, "Farm Digital Smiley", function() return Config.farmDigitalSmiley end, function(v) Config.farmDigitalSmiley = v end, { gear = openDigitalSmileyDrawer, pageId = "farm", cardTitle = "Tokens" })
 addToggle(fTok, "Farm Digital Duped Tokens", function() return Config.farmDigitalDuped end, function(v) Config.farmDigitalDuped = v end, { gear = openDigitalSmileyDrawer, pageId = "farm", cardTitle = "Tokens" })
 addToggle(fTok, "Fast tween to rare items", function() return Config.fastrare end, function(v) Config.fastrare = v end, { pageId = "farm", cardTitle = "Tokens" })
-addToggle(fTok, "Ignore ghost tokens (<80%)", function() return Config.ignoreGhostTokens end, function(v) Config.ignoreGhostTokens = v end, { pageId = "farm", cardTitle = "Tokens" })
 addToggle(fTok, "Ignore trash tokens (Honey/RJ/Treat)", function() return Config.ignoreTrashTokens end, function(v) Config.ignoreTrashTokens = v end, { pageId = "farm", cardTitle = "Tokens" })
 do
 	local rareItems = Actions.LootItems()
@@ -10650,7 +5722,6 @@ addToggle(fSpr, "Farm Supreme Sprouts", function() return Config.farmsupreme end
 addToggle(fSpr, "Farm Gummy Sprouts", function() return Config.farmgummy end, function(v) Config.farmgummy = v end, { sub = true, pageId = "farm", cardTitle = "Sprout Settings" })
 addToggle(fSpr, "Farm Festive Sprouts", function() return Config.farmfestive end, function(v) Config.farmfestive = v end, { sub = true, pageId = "farm", cardTitle = "Sprout Settings" })
 addToggle(fSpr, "Auto Plant Sprouts", function() return Config.autoPlantSprouts end, function(v) Config.autoPlantSprouts = v end, { pageId = "farm", cardTitle = "Sprout Settings" })
-addToggle(fSpr, "Spends Magic Beans", function() return Config.spendMagicBeans end, function(v) Config.spendMagicBeans = v end, { warn = true, pageId = "farm", cardTitle = "Sprout Settings" })
 addToggle(fSpr, "Plant During Day Only", function() return Config.plantDayOnly end, function(v) Config.plantDayOnly = v end, { sub = true, pageId = "farm", cardTitle = "Sprout Settings" })
 addToggle(fSpr, "Plant During Night Only", function() return Config.plantNightOnly end, function(v) Config.plantNightOnly = v end, { sub = true, pageId = "farm", cardTitle = "Sprout Settings" })
 
@@ -10667,9 +5738,6 @@ addToggle(fCoco, "Collect Coconuts", function() return Config.collectCoconuts en
 addToggle(fCoco, "Farm Combo Coconuts", function() return Config.farmComboCoconuts end, function(v) Config.farmComboCoconuts = v end, { pageId = "farm", cardTitle = "Coconuts & Showers" })
 addToggle(fCoco, "Run Without Autofarm", function() return Config.cocoWithoutAutofarm end, function(v) Config.cocoWithoutAutofarm = v end, { sub = true, pageId = "farm", cardTitle = "Coconuts & Showers" })
 addSlider(fCoco, "Max combo", 1, 30, function() return Config.maxCombo end, function(v) Config.maxCombo = v end, "", { sub = true, pageId = "farm", cardTitle = "Coconuts & Showers" })
-addToggle(fCoco, "Only Extend Coconut Buff", function() return Config.onlyExtendCocoBuff end, function(v) Config.onlyExtendCocoBuff = v end, { sub = true, pageId = "farm", cardTitle = "Coconuts & Showers" })
-addSlider(fCoco, "Extend Below", 1, 30, function() return Config.extendBelow end, function(v) Config.extendBelow = v end, " s", { sub = true, pageId = "farm", cardTitle = "Coconuts & Showers" })
-addToggle(fCoco, "Own Combo Only", function() return Config.ownComboOnly end, function(v) Config.ownComboOnly = v end, { sub = true, pageId = "farm", cardTitle = "Coconuts & Showers" })
 addToggle(fCoco, "Collect Showers", function() return Config.collectShowers end, function(v) Config.collectShowers = v end, { pageId = "farm", cardTitle = "Coconuts & Showers" })
 addToggle(fCoco, "Tween To Shower", function() return Config.tweenToShower end, function(v) Config.tweenToShower = v end, { sub = true, warn = true, pageId = "farm", cardTitle = "Coconuts & Showers" })
 addToggle(fCoco, "Farm Meteor Showers", function() return Config.farmMeteorShowers end, function(v) Config.farmMeteorShowers = v end, { pageId = "farm", cardTitle = "Coconuts & Showers" })
@@ -10682,7 +5750,6 @@ local combL, combR = makeTwoCols(combatPage, 1)
 local cSB = select(2, makeCard(combL, "Stick Bug Challenge", true, 1))
 addToggle(cSB, "Auto Stick Bug", function() return Config.autoStickBug end, function(v) Config.autoStickBug = v end, { pageId = "combat", cardTitle = "Stick Bug Challenge" })
 addSlider(cSB, "Max Level", 1, 20, function() return Config.stickBugMaxLevel end, function(v) Config.stickBugMaxLevel = v end, "", { sub = true, pageId = "combat", cardTitle = "Stick Bug Challenge" })
-addToggle(cSB, "Use Gumdrops", function() return Config.stickBugGumdrops end, function(v) Config.stickBugGumdrops = v end, { sub = true, pageId = "combat", cardTitle = "Stick Bug Challenge" })
 
 local cMob = select(2, makeCard(combL, "Mobs", true, 2))
 addToggle(cMob, "Farm Ladybugs", function() return Config.farmLadybugs end, function(v) Config.farmLadybugs = v end, { pageId = "combat", cardTitle = "Mobs" })
@@ -10690,7 +5757,6 @@ addToggle(cMob, "Farm Rhino Beetles", function() return Config.farmRhinoBeetles 
 addToggle(cMob, "Farm Spiders", function() return Config.farmSpiders end, function(v) Config.farmSpiders = v end, { pageId = "combat", cardTitle = "Mobs" })
 addToggle(cMob, "Farm Werewolf", function() return Config.farmWerewolf end, function(v) Config.farmWerewolf = v end, { pageId = "combat", cardTitle = "Mobs" })
 addToggle(cMob, "Auto Dodge Mobs", function() return Config.autoDodgeMobs end, function(v) Config.autoDodgeMobs = v end, { pageId = "combat", cardTitle = "Mobs" })
-addSlider(cMob, "Dodge Radius", 10, 40, function() return Config.dodgeMobRadius end, function(v) Config.dodgeMobRadius = v end, " st", { sub = true, pageId = "combat", cardTitle = "Mobs" })
 
 local cAnt = select(2, makeCard(combR, "Ant Challenge", true, 1))
 addToggle(cAnt, "Auto Ant Challenge", function() return Config.autoAntChallenge end, function(v) Config.autoAntChallenge = v end, { pageId = "combat", cardTitle = "Ant Challenge" })
@@ -10701,22 +5767,17 @@ addToggle(cBoss, "Tunnel Bear", function() return Config.bossTunnelBear end, fun
 addToggle(cBoss, "King Beetle", function() return Config.bossKingBeetle end, function(v) Config.bossKingBeetle = v end, { pageId = "combat", cardTitle = "Bosses" })
 addToggle(cBoss, "Commando Chick", function() return Config.bossCommandoChick end, function(v) Config.bossCommandoChick = v end, { pageId = "combat", cardTitle = "Bosses" })
 addToggle(cBoss, "Coconut Crab (BubbleHop Walk)", function() return Config.bossCoconutCrab == true end, function(v) Config.bossCoconutCrab = v end, { pageId = "combat", cardTitle = "Bosses" })
-addSlider(cBoss, "Min Honey Stock", 0, 100, function() return Config.bossMinHoneyStock end, function(v) Config.bossMinHoneyStock = v end, "T", { sub = true, pageId = "combat", cardTitle = "Bosses" })
 
 end)
 
 runTab("quest", function()
 local questPage = makePage("quest", "Quests")
 local qL, qR = makeTwoCols(questPage, 1)
+ATLAS_COLUMNS.quest = qR
 local qSet = select(2, makeCard(qL, "Quest Settings", true, 1))
 addToggle(qSet, "Enable Auto Quests", function() return Config.autoAcceptQuests end, function(v) Config.autoAcceptQuests = v end, { pageId = "quest", cardTitle = "Quest Settings" })
 addToggle(qSet, "Auto Claim Completed", function() return Config.questAutoClaim ~= false end, function(v) Config.questAutoClaim = v end, { sub = true, pageId = "quest", cardTitle = "Quest Settings" })
-addToggle(qSet, "Auto Accept New", function() return Config.questAutoAccept ~= false end, function(v) Config.questAutoAccept = v end, { sub = true, pageId = "quest", cardTitle = "Quest Settings" })
 addToggle(qSet, "Use Gumdrops for goo quests", function() return Config.questUseGumdrops ~= false end, function(v) Config.questUseGumdrops = v end, { pageId = "quest", cardTitle = "Quest Settings" })
-addToggle(qSet, "Pause when bag full", function() return Config.questPauseOnBagFull ~= false end, function(v) Config.questPauseOnBagFull = v end, { pageId = "quest", cardTitle = "Quest Settings" })
-addToggle(qSet, "Skip goo quests", function() return Config.questSkipGoo == true end, function(v) Config.questSkipGoo = v end, { pageId = "quest", cardTitle = "Quest Settings" })
-addToggle(qSet, "Skip combat quests", function() return Config.questSkipCombat == true end, function(v) Config.questSkipCombat = v end, { pageId = "quest", cardTitle = "Quest Settings" })
-addSlider(qSet, "Field time limit", 5, 60, function() return tonumber(Config.questFieldLimitSec) or 15 end, function(v) Config.questFieldLimitSec = v end, " s", { pageId = "quest", cardTitle = "Quest Settings" })
 addSlider(qSet, "Sync interval", 30, 300, function() return tonumber(Config.questSyncInterval) or 90 end, function(v) Config.questSyncInterval = v end, " s", { pageId = "quest", cardTitle = "Quest Settings" })
 addButton(qSet, "Sync all quest givers now", "Sync", function()
 	Runtime.questSyncRequested = true
@@ -10777,33 +5838,87 @@ runTab("plant", function()
 if type(Config.pl) ~= "table" then
 	Config.pl = Utils.copy(DefaultConfig.pl)
 end
-Actions.normalizePlanters(Config.pl)
 local plantPage = makePage("plant", "Planters")
-local card = select(2, makeCard(plantPage, "Planters (BubbleHop)", false, 1))
-local pctWrap
-local nectarToggles = {}
-local nectarRefreshers = {}
 
-local function syncPreset(preset)
-	if Actions.planterPreset(Config.pl, preset) then
-		for kind, fn in pairs(nectarToggles) do
-			pcall(fn, Config.pl[kind] == true)
-		end
-		for _, fn in ipairs(nectarRefreshers) do
-			pcall(fn)
-		end
-		showToast("Preset applied: " .. tostring(preset))
-	end
-	saveConfig()
+
+
+
+local ATLAS_PLANTER_NAMES = {
+	"Paper Planter", "Ticket Planter", "Sticker Planter", "Festive Planter", "Plastic Planter", "Candy Planter",
+	"Red Clay Planter", "Blue Clay Planter", "Tacky Planter", "Pesticide Planter", "Petal Planter",
+	"Heat-Treated Planter", "Hydroponic Planter", "The Planter Of Plenty",
+}
+local function enginePlanterGet(path)
+	local e = getNiroXEngine()
+	if e and type(e.get) == "function" then return e.get(path) end
+	return nil
+end
+local function enginePlanterSet(path, value)
+	local e = getNiroXEngine()
+	if e and type(e.set) == "function" then pcall(e.set, path, value) end
+end
+local atlasPlanterCard = select(2, makeCard(plantPage, "Atlas Planters", false, 2))
+local atlasPlanterOpts = { pageId = "plant", cardTitle = "Atlas Planters" }
+addDropdown(atlasPlanterCard, "Method", { "Manual", "Nectar", "Cycles" }, function()
+	return enginePlanterGet("planters.method") or "Manual"
+end, function(v) enginePlanterSet("planters.method", v) end, atlasPlanterOpts)
+addDropdown(atlasPlanterCard, "Nectar Preset", { "Blue", "Red", "White", "Custom" }, function()
+	return enginePlanterGet("planters.nectar.preset") or "Custom"
+end, function(v) enginePlanterSet("planters.nectar.preset", v) end, atlasPlanterOpts)
+for i = 1, 3 do
+	local base = "planters.manual.planter" .. i
+	addDropdown(atlasPlanterCard, "Planter " .. i, ATLAS_PLANTER_NAMES, function()
+		return enginePlanterGet(base .. ".planter") or "None"
+	end, function(v) enginePlanterSet(base .. ".planter", v) end, atlasPlanterOpts)
+	addDropdown(atlasPlanterCard, "Field " .. i, FieldsList, function()
+		return enginePlanterGet(base .. ".field" .. (i == 1 and "1" or tostring(i))) or "None"
+	end, function(v) enginePlanterSet(base .. ".field" .. (i == 1 and "1" or tostring(i)), v) end, atlasPlanterOpts)
+	addDropdown(atlasPlanterCard, "Harvest " .. i .. " At", { "Never", "Percentage", "Time" }, function()
+		if enginePlanterGet(base .. ".harvestatpercentage") then return "Percentage" end
+		if enginePlanterGet(base .. ".harvestaftertime") then return "Time" end
+		return "Never"
+	end, function(v)
+		enginePlanterSet(base .. ".harvestatpercentage", v == "Percentage")
+		enginePlanterSet(base .. ".harvestaftertime", v == "Time")
+	end, atlasPlanterOpts)
 end
 
-addToggle(card, "Auto planters", function() return Config.planters == true end, function(v)
-	Config.planters = v
-end, { pageId = "plant", cardTitle = "Planters (BubbleHop)" })
-
-addDropdown(card, "Preset", { "Blue", "Red", "White", "Custom" }, function()
-	return Config.pl.preset or "Custom"
-end, syncPreset, { pageId = "plant", cardTitle = "Planters (BubbleHop)" })
+local function atlasEngineGet(path)
+	local e = getNiroXEngine()
+	if e and type(e.get) == "function" then return e.get(path) end
+	return nil
+end
+local function atlasEngineSet(path, value)
+	local e = getNiroXEngine()
+	if e and type(e.set) == "function" then pcall(e.set, path, value) end
+end
+local function atlasDropdown(cb, label, options, path, cardTitle)
+	addDropdown(cb, label, options, function()
+		return atlasEngineGet(path) or options[1]
+	end, function(v)
+		atlasEngineSet(path, v)
+	end, { pageId = "farm", cardTitle = cardTitle })
+end
+local atlasFieldOptions = { "None" }
+for _, fieldName in ipairs(FieldsList) do table.insert(atlasFieldOptions, fieldName) end
+local atlasOptsCard = select(2, makeCard(ATLAS_COLUMNS.farm, "Atlas Farming Options", false, 9))
+atlasDropdown(atlasOptsCard, "Field Position", { "Left", "Right", "Center" }, "autofarm.farmposition", "Atlas Farming Options")
+atlasDropdown(atlasOptsCard, "Pattern", { "CornerXSnake", "Tideshift", "Diamond", "Square", "E_lol" }, "autofarm.pattern", "Atlas Farming Options")
+atlasDropdown(atlasOptsCard, "Pattern Start", { "Top Left", "Top Right", "Center", "Bottom Left", "Bottom Right" }, "autofarm.patternstart", "Atlas Farming Options")
+atlasDropdown(atlasOptsCard, "Face Method", { "Shift Lock", "BodyGyro" }, "face.method", "Atlas Farming Options")
+atlasDropdown(atlasOptsCard, "Shift Lock Direction", { "North", "East", "South", "West" }, "face.sldirection", "Atlas Farming Options")
+atlasDropdown(atlasOptsCard, "Minimum Rarity", { "Common", "Rare", "Epic" }, "puffshrooms.rarity", "Atlas Farming Options")
+atlasDropdown(atlasOptsCard, "Priority", { "Highest Level", "Lowest Level", "Lowest Pollen Needed" }, "autofarm.badgep", "Atlas Farming Options")
+atlasDropdown(atlasOptsCard, "Stack Method", { "Tickets", "Stickers" }, "toys.stackmethod", "Atlas Farming Options")
+atlasDropdown(atlasOptsCard, "Kill Method", { "Walk", "Tween" }, "combat.crabmethod", "Atlas Farming Options")
+atlasDropdown(atlasOptsCard, "Feed Type", { "Bitterberry", "Royal Jelly" }, "hive.feedtype", "Atlas Farming Options")
+atlasDropdown(atlasOptsCard, "Field 2", atlasFieldOptions, "autofarm.field2", "Atlas Farming Options")
+atlasDropdown(atlasOptsCard, "Field 3", atlasFieldOptions, "autofarm.field3", "Atlas Farming Options")
+local atlasQuestCard = select(2, makeCard(ATLAS_COLUMNS.quest, "Atlas Quest Options", false, 9))
+atlasDropdown(atlasQuestCard, "Goo Method", { "Passive", "Gumdrops" }, "autoquest.goomethod", "Atlas Quest Options")
+atlasDropdown(atlasQuestCard, "Best Blue Field", atlasFieldOptions, "autoquest.bestbluefield", "Atlas Quest Options")
+atlasDropdown(atlasQuestCard, "Best Red Field", atlasFieldOptions, "autoquest.bestredfield", "Atlas Quest Options")
+atlasDropdown(atlasQuestCard, "Best White Field", atlasFieldOptions, "autoquest.bestwhitefield", "Atlas Quest Options")
 
 local function makePlanterMultiDD(parent, title, items, isOnFn, setOnFn)
 	local hdr = Utils.new("TextButton", {
@@ -10895,89 +6010,72 @@ local function makePlanterMultiDD(parent, title, items, isOnFn, setOnFn)
 	UI.reg(parent, title, nil, { type = "multi", items = items, isOn = isOnFn, setOn = setOnFn, refresh = refreshDD })
 end
 
-makePlanterMultiDD(card, "Allowed planters", Actions.PLANTERS, function(v)
-	return type(Config.pl.allowed) == "table" and Config.pl.allowed[v] == true
-end, function(v, on)
-	if type(Config.pl.allowed) ~= "table" then Config.pl.allowed = {} end
-	Config.pl.allowed[v] = on and true or nil
-end)
 
-makePlanterMultiDD(card, "Allowed fields", Actions.FIELDS, function(v)
-	return not (type(Config.pl.fieldsoff) == "table" and Config.pl.fieldsoff[v])
-end, function(v, on)
-	if type(Config.pl.fieldsoff) ~= "table" then Config.pl.fieldsoff = {} end
-	Config.pl.fieldsoff[v] = (not on) and true or nil
-end)
 
-addToggle(card, "Harvest at percentage", function() return Config.pl.harvestpct == true end, function(v)
-	Config.pl.harvestpct = v
-	if pctWrap then pctWrap.Visible = v end
-end, { pageId = "plant", cardTitle = "Planters (BubbleHop)" })
-
-pctWrap = Utils.new("Frame", {
-	Size = UDim2.new(1, 0, 0, 0),
-	AutomaticSize = Enum.AutomaticSize.Y,
-	BackgroundTransparency = 1,
-	ClipsDescendants = true,
-	Visible = Config.pl.harvestpct == true,
-}, card)
-Utils.new("UIListLayout", { Padding = UDim.new(0, 4) }, pctWrap)
-addSlider(pctWrap, "Harvest at", 1, 100, function() return tonumber(Config.pl.harvestat) or 100 end, function(v)
-	Config.pl.harvestat = v
-end, "%", { sub = true, pageId = "plant", cardTitle = "Planters (BubbleHop)" })
-
-addToggle(card, "Harvest after time", function() return Config.pl.harvesttime ~= false end, function(v)
-	Config.pl.harvesttime = v
-end, { pageId = "plant", cardTitle = "Planters (BubbleHop)" })
-
-addSlider(card, "Time to harvest", 1, 6, function() return tonumber(Config.pl.timetoharvest) or 2 end, function(v)
-	Config.pl.timetoharvest = v
-end, "h", { sub = true, pageId = "plant", cardTitle = "Planters (BubbleHop)" })
-
-addToggle(card, "Don't harvest smoking", function() return Config.pl.ignoresmoking == true end, function(v)
-	Config.pl.ignoresmoking = v
-end, { pageId = "plant", cardTitle = "Planters (BubbleHop)" })
-
-for _, kind in ipairs({ "comforting", "motivating", "satisfying", "refreshing", "invigorating" }) do
-	local cap = kind:sub(1, 1):upper() .. kind:sub(2)
-	local grp = Utils.new("Frame", {
-		Size = UDim2.new(1, 0, 0, 0),
-		AutomaticSize = Enum.AutomaticSize.Y,
-		BackgroundTransparency = 0.65,
-		ClipsDescendants = true,
-	}, card)
-	bindTheme(grp, "BackgroundColor3", "c2")
-	Utils.corner(grp, 8)
-	Utils.pad(grp, 6, 6, 6, 6)
-	Utils.new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, grp)
-	local tRow = addToggle(grp, "Farm " .. cap .. " nectar", function()
-		return Config.pl[kind] == true
-	end, function(v)
-		Actions.setPlanterOption(kind, v)
-	end, { pageId = "plant", cardTitle = "Planters (BubbleHop)" })
-	nectarToggles[kind] = function(val)
-		if tRow and type(tRow) == "Instance" then
-			local sw = tRow:FindFirstChildWhichIsA("TextButton")
-			if sw then
-				sw.BackgroundColor3 = val and accentColor() or Utils.hex(UI.theme.c4)
-				local kn = sw:FindFirstChildWhichIsA("Frame")
-				if kn then
-					kn.Position = val and UDim2.new(1, -16, 0.5, -7) or UDim2.new(0, 2, 0.5, -7)
-				end
-			end
-		end
-	end
-	addSlider(grp, "Priority", 1, 5, function()
-		return tonumber(Config.pl[kind .. "p"]) or 3
-	end, function(v)
-		Actions.setPlanterOption(kind .. "p", v)
-	end, "", { sub = true, pageId = "plant", cardTitle = "Planters (BubbleHop)", refreshers = nectarRefreshers })
-	addSlider(grp, "Minimum", 1, 24, function()
-		return tonumber(Config.pl[kind .. "min"]) or 16
-	end, function(v)
-		Actions.setPlanterOption(kind .. "min", v)
-	end, "h", { sub = true, pageId = "plant", cardTitle = "Planters (BubbleHop)", refreshers = nectarRefreshers })
+local atlasMultiCard = select(2, makeCard(ATLAS_COLUMNS.farm, "Atlas Multi Options", false, 10))
+local function atlasMulti(parent, title, items, path)
+	makePlanterMultiDD(parent, title, items, function(item)
+		local set = atlasEngineGet(path)
+		return type(set) == "table" and set[item] == true
+	end, function(item, on)
+		local set = atlasEngineGet(path)
+		if type(set) ~= "table" then set = {} end
+		set[item] = on and true or nil
+		atlasEngineSet(path, set)
+	end)
 end
+local atlasRarityOpts = { "Any Common", "Any Rare", "Any Epic", "Any Legendary", "Any Mythic" }
+local atlasDriveOpts = { "Blue", "Red", "White", "Glitched" }
+atlasMulti(atlasMultiCard, "Allowed Fields (Sprouts)", FieldsList, "sprouts.fieldsblacklist")
+atlasMulti(atlasMultiCard, "Allowed Fields (Pattern)", FieldsList, "autofarm.patternblacklist")
+atlasMulti(atlasMultiCard, "Allowed Fields (Puffshrooms)", FieldsList, "puffshrooms.blacklistedfields")
+atlasMulti(atlasMultiCard, "Priority Fields (Puffshrooms)", FieldsList, "puffshrooms.priorityfields")
+atlasMulti(atlasMultiCard, "Nectars", { "Comforting", "Motivating", "Satisfying", "Refreshing", "Invigorating" }, "toys.nectars")
+atlasMulti(atlasMultiCard, "Gather Interrupt Whitelist", { "Combat", "Planters", "Toys" }, "toys.intwhitelist")
+atlasMulti(atlasMultiCard, "Stop On Bee Rarity", atlasRarityOpts, "hive.rjrarity")
+atlasMulti(atlasMultiCard, "Drives To Buy", atlasDriveOpts, "rbc.buydrives")
+atlasMulti(atlasMultiCard, "Drives To Use", atlasDriveOpts, "rbc.usedrives")
+atlasMulti(atlasMultiCard, "Allowed Planters (Quests)", ATLAS_PLANTER_NAMES, "autoquest.allowedplanters")
+atlasMulti(atlasMultiCard, "Allowed Boosters", { "Field Booster", "Blue Field Booster", "Red Field Booster", "Loaded Dice", "Field Dice", "Glitter" }, "boosters.allowed")
+atlasMulti(atlasMultiCard, "Demon Mask Whitelist", { "Ant Challenge", "Coconut Crab", "Commando Chick", "King Beetle", "Mondo Chick", "Robo Party", "Snowbear", "Stick Bug", "Stump Snail", "Tunnel Bear" }, "combat.dmwhitelist")
+atlasMulti(atlasMultiCard, "Stingers Whitelist", { "Ant Challenge", "Coconut Crab", "Commando Chick", "Mondo Chick", "Robo Party", "Snowbear", "Stick Bug", "Stump Snail" }, "combat.wlstingers")
+atlasMulti(atlasMultiCard, "Star Saw Whitelist", { "Ant Challenge", "Coconut Crab", "Commando Chick", "Mondo Chick", "Robo Party", "Snowbear", "Stick Bug", "Stump Snail" }, "combat.wlstarsaw")
+atlasMulti(atlasMultiCard, "Egg Types", { "Basic Egg", "Silver Egg", "Gold Egg", "Diamond Egg", "Mythic Egg", "Star Egg", "Gifted Silver Egg", "Gifted Gold Egg", "Gifted Diamond Egg", "Gifted Mythic Egg" }, "toys.printereggs")
+atlasMulti(atlasMultiCard, "Bee Types", { "Basic", "Bomber", "Brave", "Bumble", "Cool", "Hasty", "Looker", "Rad", "Rascal", "Stubborn", "Bubble", "Bucko", "Commander", "Demo", "Exhausted", "Fire", "Frosty", "Honey", "Rage", "Riley", "Shocked", "Baby", "Carpenter", "Demon", "Diamond", "Lion", "Music", "Ninja", "Shy", "Buoyant", "Fuzzy", "Precise", "Spicy", "Tadpole", "Vector" }, "hive.rjbeetypes")
+atlasMulti(atlasMultiCard, "Auto Claim Quests", { "Bee Bear", "Black Bear", "Brown Bear", "Bucko Bee", "Dapper Bear", "Honey Bee", "Mother Bear", "Onett", "Panda Bear", "Polar Bear", "Riley Bee", "Science Bear", "Spirit Bear" }, "autoquest.claim2")
+atlasMulti(atlasMultiCard, "Allowed Badges", FieldsList, "autofarm.badgebl")
+
+local function atlasMultiMapped(parent, title, names, idOf, path)
+	makePlanterMultiDD(parent, title, names, function(item)
+		local set = atlasEngineGet(path)
+		return type(set) == "table" and set[idOf[item]] == true
+	end, function(item, on)
+		local set = atlasEngineGet(path)
+		if type(set) ~= "table" then set = {} end
+		set[idOf[item]] = on and true or nil
+		atlasEngineSet(path, set)
+	end)
+end
+local ATLAS_BUFF_NAMES = { "Blue Boost", "Red Boost", "Haste", "Focus", "Baby Love", "Melody", "Inflate Balloon", "Surprise Party", "Fuzz Bombs", "Pollen Haze", "Target Practice", "Inferno", "Flame Fuel", "Summon Frog", "Triangulate", "Pollen Mark", "Honey Mark", "Mark Surge", "Festive Gift", "Tornado" }
+local ATLAS_TOKEN_NAMES = { "Blue Boost", "Red Boost", "Haste", "Focus", "Baby Love", "Melody", "Inflate Balloon", "Surprise Party", "Fuzz Bombs", "Pollen Haze", "Target Practice", "Inferno", "Flame Fuel", "Summon Frog", "Triangulate", "Pollen Mark", "Honey Mark", "Mark Surge", "Festive Gift", "Tornado", "Snowflake", "Gingerbread Bear", "Sunflower Seed", "Strawberry", "Pineapple", "Blueberry", "Coconut", "Neonberry", "Bitterberry", "Honey" }
+local ATLAS_DONATE_IDS = { ["Treat"] = "2028574353", ["Sunflower Seed"] = "1952682401", ["Strawberry"] = "1952740625", ["Pineapple"] = "1952796032", ["Blueberry"] = "2028453802", ["Coconut"] = "3012679515", ["Gumdrops"] = "1838129169", ["Field Dice"] = "2863468407", ["Jelly Beans"] = "3080740120", ["Moon Charm"] = "2306224708", ["Royal Jelly"] = "1471882621" }
+local ATLAS_EGG_IDS = { ["Sticker"] = "Sticker", ["Gold Egg"] = "1471849394", ["Diamond Egg"] = "1471850677", ["Mythic Egg"] = "4520739302", ["Gifted Gold Egg"] = "1987255318", ["Gifted Diamond Egg"] = "1987257040", ["Gifted Mythic Egg"] = "6134473023", ["Star Egg"] = "2007771339", ["Gingerbread Bear"] = "6077173317", ["Tropical Drink"] = "3835877932", ["Marshmallow Bee"] = "3027672238", ["Super Smoothie"] = "5144657109", ["Purple Potion"] = "4935580111", ["Loaded Dice"] = "8055428094", ["Caustic Wax"] = "8277781666", ["Swirled Wax"] = "8277783113", ["Turpentine"] = "8310376128", ["Neonberry"] = "4483267595", ["Cloud Vial"] = "3030569073", ["Blue Extract"] = "2495936060", ["Red Extract"] = "2495935291", ["Star Treat"] = "2028603146", ["Star Jelly"] = "2319943273", ["Magic Bean"] = "2529092020", ["Enzymes"] = "2584584968", ["Glitter"] = "2542899798", ["Glue"] = "2504978518", ["Oil"] = "2545746569" }
+atlasMulti(atlasMultiCard, "Priority Tokens", ATLAS_TOKEN_NAMES, "autofarm.prioritytokens")
+atlasMulti(atlasMultiCard, "Allowed Duped Tokens", ATLAS_BUFF_NAMES, "autofarm.dupedtokens")
+atlasMulti(atlasMultiCard, "Allowed Bees To RJ", { "BasicBee", "BomberBee", "BraveBee", "BumbleBee", "CoolBee", "HastyBee", "LookerBee", "RadBee", "RascalBee", "StubbornBee" }, "autoquest.rjbl")
+atlasMultiMapped(atlasMultiCard, "Blacklisted Items", { "Treat", "Sunflower Seed", "Strawberry", "Pineapple", "Blueberry", "Coconut", "Gumdrops", "Field Dice", "Jelly Beans", "Moon Charm", "Royal Jelly" }, ATLAS_DONATE_IDS, "memorymatch.blacklist")
+makePlanterMultiDD(atlasMultiCard, "Rares List", { "Sticker", "Gold Egg", "Diamond Egg", "Mythic Egg", "Gifted Gold Egg", "Gifted Diamond Egg", "Gifted Mythic Egg", "Star Egg", "Gingerbread Bear", "Tropical Drink", "Marshmallow Bee", "Super Smoothie", "Purple Potion", "Loaded Dice", "Caustic Wax", "Swirled Wax", "Turpentine", "Neonberry", "Cloud Vial", "Blue Extract", "Red Extract", "Star Treat", "Star Jelly", "Magic Bean", "Enzymes", "Glitter", "Glue", "Oil" }, function(name)
+	local e = getNiroXEngine()
+	return e and e.state and type(e.state.rares) == "table" and e.state.rares[ATLAS_EGG_IDS[name]] == true
+end, function(name, on)
+	local e = getNiroXEngine()
+	if e and e.state then
+		if type(e.state.rares) ~= "table" then e.state.rares = {} end
+		e.state.rares[ATLAS_EGG_IDS[name]] = on and true or nil
+	end
+end)
+
+
 end)
 runTab("config", function()
 local cfgPage = makePage("config", "Config")
@@ -11355,27 +6453,19 @@ aiBox.FocusLost:Connect(function()
 end)
 
 local cfgMove = select(2, makeCard(cfgL, "Movement", false, 2))
-addToggle(cfgMove, "Fixed walk speed", function() return Config.walkspeedon end, function(v)
-	Config.walkspeedon = v
-	if v then Config.walkdynamic = false end
-	local _, hum = Game.character()
-	pcall(Actions.applyWalkSpeed, hum)
+addToggle(cfgMove, "Fixed walk speed", function() return engineGetPath("vars.walkspeedenabled") == true end, function(v)
+	engineSetPath("vars.walkspeedenabled", v)
+	if v then engineSetPath("vars.walkdynamic", false) end
 end, { pageId = "config", cardTitle = "Movement" })
-addSlider(cfgMove, "Walk speed", 25, 90, function() return Config.walkspeed end, function(v)
-	Config.walkspeed = v
-	local _, hum = Game.character()
-	pcall(Actions.applyWalkSpeed, hum)
+addSlider(cfgMove, "Walk speed", 25, 90, function() return tonumber(engineGetPath("vars.walkspeed")) or 45 end, function(v)
+	engineSetPath("vars.walkspeed", v)
 end, "", { sub = true, pageId = "config", cardTitle = "Movement" })
-addToggle(cfgMove, "Dynamic walk speed", function() return Config.walkdynamic end, function(v)
-	Config.walkdynamic = v
-	if v then Config.walkspeedon = false end
-	local _, hum = Game.character()
-	pcall(Actions.applyWalkSpeed, hum)
+addToggle(cfgMove, "Dynamic walk speed", function() return engineGetPath("vars.walkdynamic") == true end, function(v)
+	engineSetPath("vars.walkdynamic", v)
+	if v then engineSetPath("vars.walkspeedenabled", false) end
 end, { pageId = "config", cardTitle = "Movement" })
-addSlider(cfgMove, "Walk speed multiplier", 1, 3, function() return Config.walkmult end, function(v)
-	Config.walkmult = v
-	local _, hum = Game.character()
-	pcall(Actions.applyWalkSpeed, hum)
+addSlider(cfgMove, "Walk speed multiplier", 1, 3, function() return tonumber(engineGetPath("vars.walkspeed2")) or 1.5 end, function(v)
+	engineSetPath("vars.walkspeed2", v)
 end, "x", { sub = true, step = 0.1, pageId = "config", cardTitle = "Movement" })
 addSlider(cfgMove, "Tween speed", 1, 12, function() return Config.tweenSpeed end, function(v)
 	Config.tweenSpeed = v
@@ -11656,24 +6746,23 @@ for i = 1, 40 do
 end
 
 local dFps = select(2, makeCard(dbgL, "Performance", false, 2))
-addToggle(dFps, "Hide Tokens", function() return NiroX.get("tokens") end, function(v) NiroX.set("tokens", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Hide Particles", function() return NiroX.get("particles") end, function(v) NiroX.set("particles", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Hide Precise Targets", function() return NiroX.get("precise") end, function(v) NiroX.set("precise", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Hide Duped Tokens", function() return NiroX.get("dupedtokens") end, function(v) NiroX.set("dupedtokens", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Hide Marks", function() return NiroX.get("stations") end, function(v) NiroX.set("stations", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Hide Bees", function() return NiroX.get("bees") end, function(v) NiroX.set("bees", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Hide Flowers", function() return NiroX.get("flowers") end, function(v) NiroX.set("flowers", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Destroy Balloons", function() return NiroX.get("balloons") end, function(v) NiroX.set("balloons", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Destroy Textures", function() return NiroX.get("textures") end, function(v) NiroX.set("textures", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Destroy Decorations", function() return NiroX.get("decorations") end, function(v) NiroX.set("decorations", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Disable 3D Rendering", function() return NiroX.get("norender") end, function(v) NiroX.set("norender", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Hide Other Players", function() return NiroX.get("players") end, function(v) NiroX.set("players", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Hide BSS UI", function() return NiroX.get("bssui") end, function(v) NiroX.set("bssui", v) end, { pageId = "debug", cardTitle = "Performance" })
-addToggle(dFps, "Anti Lag", function() return NiroX.get("main") end, function(v) NiroX.set("main", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Hide Tokens", function() return antiLagGet("tokens") end, function(v) antiLagSet("tokens", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Hide Particles", function() return antiLagGet("particles") end, function(v) antiLagSet("particles", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Hide Precise Targets", function() return antiLagGet("precise") end, function(v) antiLagSet("precise", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Hide Duped Tokens", function() return antiLagGet("dupedtokens") end, function(v) antiLagSet("dupedtokens", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Hide Marks", function() return antiLagGet("stations") end, function(v) antiLagSet("stations", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Hide Bees", function() return antiLagGet("bees") end, function(v) antiLagSet("bees", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Hide Flowers", function() return antiLagGet("flowers") end, function(v) antiLagSet("flowers", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Destroy Balloons", function() return antiLagGet("balloons") end, function(v) antiLagSet("balloons", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Destroy Textures", function() return antiLagGet("textures") end, function(v) antiLagSet("textures", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Destroy Decorations", function() return antiLagGet("decorations") end, function(v) antiLagSet("decorations", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Disable 3D Rendering", function() return antiLagGet("norender") end, function(v) antiLagSet("norender", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Hide Other Players", function() return antiLagGet("players") end, function(v) antiLagSet("players", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Hide BSS UI", function() return antiLagGet("bssui") end, function(v) antiLagSet("bssui", v) end, { pageId = "debug", cardTitle = "Performance" })
+addToggle(dFps, "Anti Lag", function() return antiLagGet("main") end, function(v) antiLagSet("main", v) end, { pageId = "debug", cardTitle = "Performance" })
 
 local dTools = select(2, makeCard(dbgR, "Tools", false, 1))
 addToggle(dTools, "Verbose logging", function() return Config.verboseLogging end, function(v) Config.verboseLogging = v end, { pageId = "debug", cardTitle = "Tools" })
-addToggle(dTools, "Draw path overlay", function() return Config.drawPathOverlay end, function(v) Config.drawPathOverlay = v; if not v then Mover.updatePathVisual(Vector3.zero, Vector3.zero) end end, { pageId = "debug", cardTitle = "Tools" })
 addToggle(dTools, "Anti-AFK", function() return Config.antiAFK end, function(v) Config.antiAFK = v end, { pageId = "debug", cardTitle = "Tools" })
 addButton(dTools, "Dump live state to console", "Dump", function()
 	Logger.info(string.format("[State] task=%s field=%s honey=%s/h fps=%d", Stats.currentTask, Stats.currentField, Utils.fmtHoney(Stats.honeyPerHour), Stats.fps))
@@ -11877,7 +6966,7 @@ local function runSearch()
 	for _, ch in ipairs(SearchResults:GetChildren()) do
 		if ch:IsA("TextButton") then ch:Destroy() end
 	end
-	local q = string.lower(tostring(SearchInput.Text):gsub("^%s+", ""):gsub("%s+$", ""))
+	local q = string.lower((tostring(SearchInput.Text):gsub("^%s+", ""):gsub("%s+$", "")))
 	if q == "" then
 		SearchResults.Visible = false
 		return
@@ -12179,14 +7268,12 @@ local function shutdown()
 	Config.running = false
 	local engine = getNiroXEngine()
 	if engine then pcall(engine.stop) end
-	pcall(NiroX.stop)
+	local stopEngine = getNiroXEngine()
+	if stopEngine then pcall(stopEngine.stop) end
 	if ConfigSaver.dirty then pcall(ConfigSaver.flush) end
-	Mover.cancel()
 	if Runtime.walkConn then pcall(function() Runtime.walkConn:Disconnect() end) Runtime.walkConn = nil end
 	local _, shHum = Game.character()
-	if shHum then pcall(Actions.applyWalkSpeed, shHum) end
-	Actions.restoreWalkMass()
-	if Runtime.pathPart then
+		if Runtime.pathPart then
 		pcall(function() Runtime.pathPart:Destroy() end)
 		Runtime.pathPart = nil
 	end
@@ -80097,6 +75184,7 @@ end
 return
 
 ]=]
+
 		local compiler = loadstring or load
 		if type(compiler) ~= "function" then error("NIRO-X engine requires a Lua compiler", 2) end
 		local chunk, compileError = compiler(niroXSource, "@NIRO-X-Embedded")
@@ -80207,7 +75295,7 @@ Runtime.walkConn = NiroTrack.conn(Services.RunService.Heartbeat:Connect(function
 	lastWalkTick = nowT
 	local _, hum = Game.character()
 	if hum then
-		pcall(Actions.applyWalkSpeed, hum)
+		
 	end
 end))
 NiroTrack.spawn(function()
@@ -80228,6 +75316,147 @@ end)
 pcall(function()
 	table.insert(Runtime.connections, LocalPlayer.OnTeleport:Connect(function() pcall(ConfigSaver.flush) end))
 end)
+local function atlasBindSwitch(card, label, path)
+	addToggle(card, label, function() return atlasEngineGet(path) == true end, function(v) atlasEngineSet(path, v) end)
+end
+do
+	local atlasCard_autofarm = select(2, makeCard(ATLAS_COLUMNS.farm, "Atlas Autofarm", true, 11))
+	atlasBindSwitch(atlasCard_autofarm, "Auto Line Up X-Flame", "autofarm.autoxflame")
+	atlasBindSwitch(atlasCard_autofarm, "Auto Gummy Star", "autofarm.autogummystar")
+	atlasBindSwitch(atlasCard_autofarm, "Change Field During Combo (Alt)", "autofarm.combofield")
+	atlasBindSwitch(atlasCard_autofarm, "Farm Triangulate", "autofarm.farmtriangulate")
+	atlasBindSwitch(atlasCard_autofarm, "Farm Near Position", "autofarm.farmposenabled")
+	atlasBindSwitch(atlasCard_autofarm, "Auto Guiding Star", "autofarm.autoguidingstar")
+	atlasBindSwitch(atlasCard_autofarm, "Collect Tokens", "sprouts.collect")
+	atlasBindSwitch(atlasCard_autofarm, "Use Pattern", "autofarm.patternenabled")
+	atlasBindSwitch(atlasCard_autofarm, "Refresh Flames", "face.refresh")
+	atlasBindSwitch(atlasCard_autofarm, "Farm With Shift Lock", "face.shiftlock")
+	atlasBindSwitch(atlasCard_autofarm, "Maintain 100x Blessing", "puffshrooms.maintain")
+	atlasBindSwitch(atlasCard_autofarm, "Farm Badges", "autofarm.farmbadges")
+	atlasBindSwitch(atlasCard_autofarm, "Auto Claim Badges", "autofarm.badgesclaim")
+end
+do
+	local atlasCard_convert_and_beesmas = select(2, makeCard(ATLAS_COLUMNS.farm, "Atlas Convert And Beesmas", true, 12))
+	atlasBindSwitch(atlasCard_convert_and_beesmas, "Wait Before Converting", "convert.waitBeforeConverting")
+	atlasBindSwitch(atlasCard_convert_and_beesmas, "Use Coconut To Convert", "convert.coconut")
+	atlasBindSwitch(atlasCard_convert_and_beesmas, "Use Snowflake To Convert", "beesmas.snowflake")
+	atlasBindSwitch(atlasCard_convert_and_beesmas, "Instant Convert", "convert.instantToggle")
+	atlasBindSwitch(atlasCard_convert_and_beesmas, "Auto Honey Mask For Honey Wreath", "beesmas.honeymaskforwreath")
+	atlasBindSwitch(atlasCard_convert_and_beesmas, "Collect Festive Blessing", "convert.festivegift")
+	atlasBindSwitch(atlasCard_convert_and_beesmas, "Convert Only When In Field", "convert.convertField")
+	atlasBindSwitch(atlasCard_convert_and_beesmas, "Convert Balloon When Bag Full", "convert.alwaysConvertBalloon")
+	atlasBindSwitch(atlasCard_convert_and_beesmas, "Convert Balloon When Bag Full + 6x Bubble Bloat", "convert.convert6xBubbleBloat")
+	atlasBindSwitch(atlasCard_convert_and_beesmas, "Maintain Cool Breeze When Converting", "beesmas.coolbreeze")
+	atlasBindSwitch(atlasCard_convert_and_beesmas, "Use Enzymes For Converting Balloon", "convert.useEnzymesBalloon")
+	atlasBindSwitch(atlasCard_convert_and_beesmas, "Reset When Converting", "convert.resetWhenConverting")
+	atlasBindSwitch(atlasCard_convert_and_beesmas, "Auto Snowbear", "beesmas.snowbear")
+	atlasBindSwitch(atlasCard_convert_and_beesmas, "Auto Spawn Robo Party", "beesmas.partyspawn")
+	atlasBindSwitch(atlasCard_convert_and_beesmas, "Auto Activate", "beesmas.gummybeacon2")
+	atlasBindSwitch(atlasCard_convert_and_beesmas, "Auto Winter Memory Match", "beesmas.wintermm")
+end
+do
+	local atlasCard_combat = select(2, makeCard(ATLAS_COLUMNS.farm, "Atlas Combat", true, 13))
+	atlasBindSwitch(atlasCard_combat, "Auto Demon Mask", "combat.demonmask")
+	atlasBindSwitch(atlasCard_combat, "Auto Stingers", "combat.stingers")
+	atlasBindSwitch(atlasCard_combat, "Auto Kill Aphid", "combat.killAphid")
+	atlasBindSwitch(atlasCard_combat, "Auto Kill Mantis", "combat.killMantis")
+	atlasBindSwitch(atlasCard_combat, "Auto Kill Scorpion", "combat.killScorpion")
+	atlasBindSwitch(atlasCard_combat, "Auto Kill Vicious Bee", "combat.killvicious")
+	atlasBindSwitch(atlasCard_combat, "Gifted Vicious Only", "combat.giftedvicious")
+	atlasBindSwitch(atlasCard_combat, "Auto Donate Cloud Vials", "combat.donatevials")
+	atlasBindSwitch(atlasCard_combat, "Auto Oil", "combat.craboil")
+	atlasBindSwitch(atlasCard_combat, "Auto Kill Mondo Chick", "combat.killmondochick")
+	atlasBindSwitch(atlasCard_combat, "Collect Mondo Chick Loot", "combat.lootmondo")
+	atlasBindSwitch(atlasCard_combat, "Prepare To Kill Mondo Chick", "combat.mondoprep")
+	atlasBindSwitch(atlasCard_combat, "Auto Buy Ant Pass", "ant.antpass")
+	atlasBindSwitch(atlasCard_combat, "Respawn When Shell", "combat.commandoshell")
+	atlasBindSwitch(atlasCard_combat, "Help Alt", "combat.commandohelp")
+	atlasBindSwitch(atlasCard_combat, "Train Stump Snail", "combat.snail")
+	atlasBindSwitch(atlasCard_combat, "Tween In Circle", "stickbug.circle")
+	atlasBindSwitch(atlasCard_combat, "Destroy Totems", "stickbug.totem")
+	atlasBindSwitch(atlasCard_combat, "Collect Loot", "stickbug.loot")
+	atlasBindSwitch(atlasCard_combat, "Auto Spawn", "stickbug.spawn")
+	atlasBindSwitch(atlasCard_combat, "Use Tickets", "stickbug.tickets")
+	atlasBindSwitch(atlasCard_combat, "Maintain Nymph Blessing", "stickbug.maintain")
+	atlasBindSwitch(atlasCard_combat, "Do Xmas Quests", "autoquest.xmas")
+	atlasBindSwitch(atlasCard_combat, "Farm Pollen", "autoquest.pollen")
+	atlasBindSwitch(atlasCard_combat, "Farm Goo", "autoquest.goo")
+	atlasBindSwitch(atlasCard_combat, "Farm Mobs", "autoquest.mobs")
+	atlasBindSwitch(atlasCard_combat, "Farm Rage Tokens", "autoquest.ragetokens")
+	atlasBindSwitch(atlasCard_combat, "Do Wind Shrine", "autoquest.windshrine")
+	atlasBindSwitch(atlasCard_combat, "Do Memory Match", "autoquest.memorymatch")
+	atlasBindSwitch(atlasCard_combat, "Share Jelly Beans", "autoquest.sharebeans")
+	atlasBindSwitch(atlasCard_combat, "Craft Items", "autoquest.craft")
+	atlasBindSwitch(atlasCard_combat, "Use Toys", "autoquest.toys")
+	atlasBindSwitch(atlasCard_combat, "Use Tools", "autoquest.tools")
+	atlasBindSwitch(atlasCard_combat, "Plant Planters", "autoquest.planters")
+	atlasBindSwitch(atlasCard_combat, "Auto Bee Bear", "autoquest.beebear")
+	atlasBindSwitch(atlasCard_combat, "Auto Gummy Bear", "autoquest.gummybear")
+	atlasBindSwitch(atlasCard_combat, "Feed Bees", "autoquest.feedbees")
+	atlasBindSwitch(atlasCard_combat, "Level Up Bees", "autoquest.levelbees")
+	atlasBindSwitch(atlasCard_combat, "Purchase Treats To Level Up", "autoquest.treats")
+	atlasBindSwitch(atlasCard_combat, "Use Royal Jelly", "autoquest.rj")
+	atlasBindSwitch(atlasCard_combat, "Auto Toys", "toys.enabled")
+	atlasBindSwitch(atlasCard_combat, "Require Field Booster", "boosters.required")
+	atlasBindSwitch(atlasCard_combat, "Auto Blueberry Dispenser", "dispensers.blueberry")
+	atlasBindSwitch(atlasCard_combat, "Auto Honey Dispenser", "dispensers.honey")
+	atlasBindSwitch(atlasCard_combat, "Auto Strawberry Dispenser", "dispensers.strawberry")
+	atlasBindSwitch(atlasCard_combat, "Auto Treat Dispenser", "dispensers.treat")
+	atlasBindSwitch(atlasCard_combat, "Auto Coconut Dispenser", "dispensers.coconut")
+	atlasBindSwitch(atlasCard_combat, "Auto Ant Pass Dispenser", "dispensers.antpass")
+	atlasBindSwitch(atlasCard_combat, "Auto Robo Pass Dispenser", "dispensers.robopass")
+	atlasBindSwitch(atlasCard_combat, "Auto Royal Jelly Dispenser", "dispensers.royaljelly")
+	atlasBindSwitch(atlasCard_combat, "Auto Glue Dispenser", "dispensers.glue")
+	atlasBindSwitch(atlasCard_combat, "Auto Memory Match", "memorymatch.basic")
+	atlasBindSwitch(atlasCard_combat, "Auto Mega Memory Match", "memorymatch.mega")
+	atlasBindSwitch(atlasCard_combat, "Auto Night Memory Match", "memorymatch.night")
+	atlasBindSwitch(atlasCard_combat, "Auto Extreme Memory Match", "memorymatch.extreme")
+	atlasBindSwitch(atlasCard_combat, "Auto Wind Shrine", "toys.windshrine")
+	atlasBindSwitch(atlasCard_combat, "Farm Winds", "toys.farmwinds")
+	atlasBindSwitch(atlasCard_combat, "Auto Sticker Stacker", "toys.stickerstacker")
+	atlasBindSwitch(atlasCard_combat, "Auto Delete Stickers", "toys.discardstickers")
+	atlasBindSwitch(atlasCard_combat, "Auto Sticker Printer", "toys.stickerprinter")
+	atlasBindSwitch(atlasCard_combat, "Auto Progression", "toys.prog")
+	atlasBindSwitch(atlasCard_combat, "Show Blender Messages", "toys.progblender")
+	atlasBindSwitch(atlasCard_combat, "Auto Buy Beequips", "misc.bqbuy")
+	atlasBindSwitch(atlasCard_combat, "Auto Delete Beequips", "misc.bqdel2")
+	atlasBindSwitch(atlasCard_combat, "Auto Nectar Condenser", "toys.nectarcondenser")
+	atlasBindSwitch(atlasCard_combat, "Roll Double Passive", "misc.rolldouble")
+	atlasBindSwitch(atlasCard_combat, "Stop On Any Gifted", "hive.stoprjgifted")
+	atlasBindSwitch(atlasCard_combat, "Feed Neonberry", "hive.neonberry")
+	atlasBindSwitch(atlasCard_combat, "Quit After Round", "rbc.stoproundend")
+	atlasBindSwitch(atlasCard_combat, "Disable RBC After Round", "rbc.disableroundend")
+	atlasBindSwitch(atlasCard_combat, "Auto Buy Robo Pass", "rbc.buypass")
+	atlasBindSwitch(atlasCard_combat, "Maintain 10x Precision", "rbc.precise")
+	atlasBindSwitch(atlasCard_combat, "Reroll Bees For Digital", "rbc.rerollbees")
+	atlasBindSwitch(atlasCard_combat, "Kill Gold Cogmowers", "rbc.goldcogmowers")
+	atlasBindSwitch(atlasCard_combat, "Auto Homepage", "rbc.homepage")
+	atlasBindSwitch(atlasCard_combat, "Choose Highest Cog Quest", "rbc.highestcog")
+	atlasBindSwitch(atlasCard_combat, "Allow Convert For Cogs", "rbc.cogconvert")
+	atlasBindSwitch(atlasCard_combat, "Reroll If Hive Color Not Met", "rbc.rerollquests")
+	atlasBindSwitch(atlasCard_combat, "Buy Cog Upgrades", "rbc.cogupgrades")
+	atlasBindSwitch(atlasCard_combat, "Auto Buy Upgrades", "rbc.upgradesenabled")
+	atlasBindSwitch(atlasCard_combat, "Reroll After Buying", "rbc.rerollupgrades")
+	atlasBindSwitch(atlasCard_combat, "Auto Equip Mask", "rbc.mask")
+	atlasBindSwitch(atlasCard_combat, "Auto Equip Tool", "rbc.tool")
+	atlasBindSwitch(atlasCard_combat, "Send Balloon Pollen", "webhook.balloon")
+	atlasBindSwitch(atlasCard_combat, "Send Nectars", "webhook.nectars")
+	atlasBindSwitch(atlasCard_combat, "Send Planters", "webhook.planters")
+	atlasBindSwitch(atlasCard_combat, "Send Console", "webhook.console")
+	atlasBindSwitch(atlasCard_combat, "Send Digital Bee Drives", "webhook.drives")
+	atlasBindSwitch(atlasCard_combat, "Send Dapper Bear Shop", "webhook.dappershop")
+	atlasBindSwitch(atlasCard_combat, "Send Disconnect", "webhook.disconnect")
+	atlasBindSwitch(atlasCard_combat, "Natro Macro Branding", "webhook.natro")
+end
+do
+	local atlasCard_amulets = select(2, makeCard(ATLAS_COLUMNS.farm, "Atlas Amulets", true, 14))
+	atlasBindSwitch(atlasCard_amulets, "Auto King Beetle Amulet", "amulet.kb")
+	atlasBindSwitch(atlasCard_amulets, "Auto Keep Old", "amulet.kb2")
+	atlasBindSwitch(atlasCard_amulets, "Auto Ant Amulet", "amulet.ant")
+	atlasBindSwitch(atlasCard_amulets, "Auto Shell Amulet", "amulet.snail")
+	atlasBindSwitch(atlasCard_amulets, "Auto Stick Bug Amulet", "amulet.sb")
+	atlasBindSwitch(atlasCard_amulets, "Auto Cog Amulet", "amulet.rbc")
+end
 Logger.info("[niro-x] Hub initialized for " .. LocalPlayer.Name)
 print("[niro-x] Loaded UI successfully into " .. tostring(ScreenGui.Parent))
 
