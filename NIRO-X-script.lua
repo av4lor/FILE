@@ -9929,8 +9929,8 @@ local function buildPriorityList(parent, listRef, filterText)
 			bindTheme(no, "TextColor3", "mu")
 			local nm = Utils.new("TextLabel", { Position = UDim2.fromOffset(24, 2), Size = UDim2.new(1, -78, 0, 22), BackgroundTransparency = 1, Font = Enum.Font.Gotham, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, Text = name, TextTruncate = Enum.TextTruncate.AtEnd }, row)
 			bindTheme(nm, "TextColor3", "tx")
-			local up = Utils.new("TextButton", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -26, 0.5, 1), Size = UDim2.fromOffset(22, 20), Font = Enum.Font.GothamBold, TextSize = 11, Text = "↑", AutoButtonColor = false }, row)
-			local dn = Utils.new("TextButton", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 1), Size = UDim2.fromOffset(22, 20), Font = Enum.Font.GothamBold, TextSize = 11, Text = "↓", AutoButtonColor = false }, row)
+			local up = Utils.new("TextButton", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -26, 0.5, 1), Size = UDim2.fromOffset(22, 20), Font = Enum.Font.GothamBold, TextSize = 11, Text = "^", AutoButtonColor = false }, row)
+			local dn = Utils.new("TextButton", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 1), Size = UDim2.fromOffset(22, 20), Font = Enum.Font.GothamBold, TextSize = 11, Text = "v", AutoButtonColor = false }, row)
 			bindTheme(up, "BackgroundColor3", "c4")
 			bindTheme(up, "TextColor3", "tx")
 			bindTheme(dn, "BackgroundColor3", "c4")
@@ -10040,7 +10040,7 @@ local function makeMultiSelect(parent, title, items, isOnFn, setOnFn)
 			if on then sel = sel + 1 end
 			local btn = optBtns[idx]
 			if btn then
-				btn.Text = "   " .. (on and "✓  " or "   ") .. it
+				btn.Text = "   " .. (on and "+  " or "   ") .. it
 				btn.TextColor3 = on and accentColor() or Utils.hex(UI.theme.tx)
 			end
 		end
@@ -10521,7 +10521,7 @@ do
 			if on then selected = selected + 1 end
 			local btn = rareOptBtns[idx]
 			if btn then
-				btn.Text = "   " .. (on and "✓  " or "   ") .. item
+				btn.Text = "   " .. (on and "+  " or "   ") .. item
 				btn.TextColor3 = on and accentColor() or Utils.hex(UI.theme.tx)
 			end
 		end
@@ -10800,7 +10800,7 @@ local function makePlanterMultiDD(parent, title, items, isOnFn, setOnFn)
 			if on then sel = sel + 1 end
 			local btn = optBtns[idx]
 			if btn then
-				btn.Text = "   " .. (on and "✓  " or "   ") .. it
+				btn.Text = "   " .. (on and "+  " or "   ") .. it
 				btn.TextColor3 = on and accentColor() or Utils.hex(UI.theme.tx)
 			end
 		end
@@ -10956,7 +10956,7 @@ do
 		return Utils.new("TextLabel", props, parent)
 	end
 	label(modal, { Position = UDim2.fromOffset(36, 18), Size = UDim2.fromOffset(300, 48), Text = "Theme", TextSize = 34, Font = Enum.Font.GothamBold, TextColor3 = Color3.new(1, 1, 1), TextXAlignment = Enum.TextXAlignment.Left })
-	local close = Utils.new("TextButton", { Position = UDim2.new(1, -66, 0, 24), Size = UDim2.fromOffset(36, 36), BackgroundTransparency = 1, Text = "✕", TextSize = 20, TextColor3 = Color3.fromRGB(150, 150, 155), Font = Enum.Font.GothamBold, ZIndex = 302 }, modal)
+	local close = Utils.new("TextButton", { Position = UDim2.new(1, -66, 0, 24), Size = UDim2.fromOffset(36, 36), BackgroundTransparency = 1, Text = "X", TextSize = 20, TextColor3 = Color3.fromRGB(150, 150, 155), Font = Enum.Font.GothamBold, ZIndex = 302 }, modal)
 	local cards, chips = {}, {}
 	local function refresh()
 		for _, c in ipairs(cards) do
@@ -10981,10 +10981,10 @@ do
 			local preview = Utils.new("Frame", { Size = UDim2.new(1, -4, 0, 122), Position = UDim2.fromOffset(2, 2), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, ZIndex = 302 }, card)
 			Utils.corner(preview, 14)
 			Utils.new("UIGradient", { Rotation = 25, Color = ColorSequence.new(Utils.hex(th.bg0), Utils.hex(th.c4)) }, preview)
-			label(preview, { Position = UDim2.fromOffset(78, 20), Size = UDim2.fromOffset(92, 92), Text = "★", TextSize = 90, TextColor3 = Utils.hex(th.am2), ZIndex = 303 })
-			label(preview, { Position = UDim2.fromOffset(73, 15), Size = UDim2.fromOffset(92, 92), Text = "★", TextSize = 90, TextColor3 = Utils.hex(th.am), ZIndex = 304 })
+			label(preview, { Position = UDim2.fromOffset(78, 20), Size = UDim2.fromOffset(92, 92), Text = "*", TextSize = 90, TextColor3 = Utils.hex(th.am2), ZIndex = 303 })
+			label(preview, { Position = UDim2.fromOffset(73, 15), Size = UDim2.fromOffset(92, 92), Text = "*", TextSize = 90, TextColor3 = Utils.hex(th.am), ZIndex = 304 })
 			label(card, { Position = UDim2.fromOffset(16, 136), Size = UDim2.fromOffset(120, 30), Text = th.name, TextSize = 18, TextColor3 = Color3.new(1, 1, 1), TextXAlignment = Enum.TextXAlignment.Left })
-			local check = label(card, { Position = UDim2.new(1, -38, 0, 136), Size = UDim2.fromOffset(24, 30), Text = "✓", TextSize = 18, TextColor3 = Color3.new(1, 1, 1), Visible = false })
+			local check = label(card, { Position = UDim2.new(1, -38, 0, 136), Size = UDim2.fromOffset(24, 30), Text = "+", TextSize = 18, TextColor3 = Color3.new(1, 1, 1), Visible = false })
 			table.insert(cards, { index = index, stroke = stroke, check = check })
 			card.MouseButton1Click:Connect(function()
 				Config.themeIndex = index
@@ -11030,8 +11030,8 @@ do
 		bindTheme(b, "TextColor3", "tx")
 		return b
 	end
-	local pageButton = topButton(UDim2.new(0, 160, 0.5, 0), UDim2.fromOffset(150, 30), "|   Home  ⌄")
-	local themeTop = topButton(UDim2.new(1, -396, 0.5, 0), UDim2.fromOffset(80, 30), "◐ Theme")
+	local pageButton = topButton(UDim2.new(0, 160, 0.5, 0), UDim2.fromOffset(150, 30), "|   Home  v")
+	local themeTop = topButton(UDim2.new(1, -396, 0.5, 0), UDim2.fromOffset(80, 30), "Theme")
 	themeTop.MouseButton1Click:Connect(toggle)
 
 	NavLine.Visible = false
@@ -11052,7 +11052,7 @@ do
 			item.MouseButton1Click:Connect(function()
 				UI.NavFrame.Visible = false
 				task.defer(function()
-					pageButton.Text = "|   " .. tostring(PageNames[UI.activePage] or "Menu") .. "  ⌄"
+					pageButton.Text = "|   " .. tostring(PageNames[UI.activePage] or "Menu") .. "  v"
 				end)
 			end)
 		end
@@ -76947,11 +76947,11 @@ which bees and get all 3 targets if
 					task.wait(5)
 
 					while task.wait(1) do
-						commandoLabel.Text = "Commando Chick: " .. (mobCooldown(monsterSpawners["Commando Chick"], true) or "✅")
-						crabLabel.Text = "Coconut Crab: " .. (mobCooldown(monsterSpawners.CoconutCrab, true) or "✅")
-						tunnelBearLabel.Text = "Tunnel Bear: " .. (mobCooldown(monsterSpawners.TunnelBear, true) or "✅")
-						kingBeetleLabel.Text = "King Beetle: " .. (mobCooldown(monsterSpawners["King Beetle Cave"], true) or "✅")
-						snailLabel.Text = "Stump Snail: " .. (mobCooldown(monsterSpawners.StumpSnail, true) or "✅")
+						commandoLabel.Text = "Commando Chick: " .. (mobCooldown(monsterSpawners["Commando Chick"], true) or "OK")
+						crabLabel.Text = "Coconut Crab: " .. (mobCooldown(monsterSpawners.CoconutCrab, true) or "OK")
+						tunnelBearLabel.Text = "Tunnel Bear: " .. (mobCooldown(monsterSpawners.TunnelBear, true) or "OK")
+						kingBeetleLabel.Text = "King Beetle: " .. (mobCooldown(monsterSpawners["King Beetle Cave"], true) or "OK")
+						snailLabel.Text = "Stump Snail: " .. (mobCooldown(monsterSpawners.StumpSnail, true) or "OK")
 					end
 				end)
 
@@ -77970,7 +77970,7 @@ which bees and get all 3 targets if
 								originalUpdateAppearance(row)
 
 								if not (not row.Gui or not row.Gui.Parent or not row.File) then
-									row.Gui.TypeName.Text = row.File:GetTypeDef().DisplayName .. " [⭐" .. math.round(row.File.Q * 5 * 100) / 100 .. "]"
+									row.Gui.TypeName.Text = row.File:GetTypeDef().DisplayName .. " [Q " .. math.round(row.File.Q * 5 * 100) / 100 .. "]"
 								end
 							end))
 
