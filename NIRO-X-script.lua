@@ -45,6 +45,7 @@ local cfg = {
 		walkspeed = 45,
 		walkdynamic = false,
 		walkspeed2 = 1.5,
+		safemode = false,
 		movement = "Walk",
 		tweenspeed = 6,
 		jumpshortcuts = false,
@@ -622,6 +623,12 @@ local cfg = {
 		key = "",
 	},
 }
+local function safeMode()
+	return cfg.vars.safemode == true
+end
+local function tweenAllowed()
+	return tweenAllowed() and not safeMode()
+end
 
 local cache = {}
 
@@ -1033,7 +1040,7 @@ stopMovement = function()
 		local rootPart = getRootPart()
 		humanoid:MoveTo(rootPart.Position)
 
-		if cfg.vars.movement ~= "Tween" then
+		if not tweenAllowed() then
 			state.break1 = true
 		else
 			for _, child in ipairs(rootPart:GetChildren()) do
@@ -1558,6 +1565,50 @@ do
 	end)
 
 	do
+	local function addBoxPattern(card)
+		local grid = Instance.new("Frame")
+		grid.Name = "BoxPattern"
+		grid.BackgroundTransparency = 1
+		grid.BorderSizePixel = 0
+		grid.Size = UDim2.fromScale(1, 1)
+		grid.ZIndex = 1
+		grid.Parent = card
+		for gx = 0, 6 do
+			local v = Instance.new("Frame")
+			v.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+			v.BackgroundTransparency = 0.93
+			v.BorderSizePixel = 0
+			v.Size = UDim2.new(0, 1, 1, 0)
+			v.Position = UDim2.fromOffset(gx * 78, 0)
+			v.ZIndex = 1
+			v.Parent = grid
+		end
+		for gy = 0, 4 do
+			local h = Instance.new("Frame")
+			h.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+			h.BackgroundTransparency = 0.93
+			h.BorderSizePixel = 0
+			h.Size = UDim2.new(1, 0, 0, 1)
+			h.Position = UDim2.fromOffset(0, gy * 78)
+			h.ZIndex = 1
+			h.Parent = grid
+		end
+		local glow = Instance.new("Frame")
+		glow.Name = "Glow"
+		glow.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+		glow.BackgroundTransparency = 0.55
+		glow.BorderSizePixel = 0
+		glow.Size = UDim2.new(1, 0, 0, 2)
+		glow.ZIndex = 2
+		glow.Parent = card
+		task.spawn(function()
+			while card.Parent do
+				glow.Position = UDim2.fromScale(0, 0)
+				Services.TweenService:Create(glow, TweenInfo.new(3, Enum.EasingStyle.Linear), { Position = UDim2.fromScale(0, 1) }):Play()
+				task.wait(3.2)
+			end
+		end)
+	end
 	local function pillFrame(name, x, y, w, h)
 		local card = Instance.new("Frame")
 		card.Name = name
@@ -1578,6 +1629,7 @@ do
 		registerTheme(stroke, "Color", "bd")
 		stroke.Thickness = 1
 		stroke.Parent = card
+		addBoxPattern(card)
 		return card
 	end
 	local pillMuted = Color3.fromRGB(140, 142, 178)
@@ -2033,7 +2085,7 @@ do
 	end))
 
 	local title = _G.title or "NIRO-X"
-	local uicolor = _G.uicolor and _G.uicolor or Color3.fromRGB(41, 74, 122)
+	local uicolor = _G.uicolor and _G.uicolor or Color3.fromRGB(26, 19, 48)
 	local isDesktop = ScreenGui.AbsoluteSize.X >= 850 and ScreenGui.AbsoluteSize.Y >= 500
 
 	if _G.background then
@@ -2063,14 +2115,15 @@ do
 	local logoImage = Instance.new("ImageLabel")
 	logoImage.Name = "Logo"
 	logoImage.BackgroundTransparency = 1
-	logoImage.Image = "rbxassetid://118814443877924"
+	logoImage.Image = _G.niroLogo or "rbxassetid://118814443877924"
+	logoImage.Visible = true
 	logoImage.Position = UDim2.new(0, 6, 0, 2.5)
 	logoImage.Size = UDim2.new(0, 20, 0, 20)
 	logoImage.Parent = Frame
 	local ImageButton = Instance.new("ImageButton")
 	ImageButton.Name = "Indicator"
 	ImageButton.BackgroundTransparency = 1
-	ImageButton.Image = "https://www.roblox.com/Thumbs/Asset.ashx?width=420&height=420&assetId=4731371541"
+	ImageButton.Image = _G.niroLogo or "rbxassetid://118814443877924"
 	ImageButton.Position = UDim2.new(1, -25, 0, 2.5)
 	ImageButton.Rotation = 90
 	ImageButton.Size = UDim2.new(0, 20, 0, 20)
@@ -7766,7 +7819,7 @@ do
 				input.pressKey(Enum.KeyCode.LeftShift)
 			end
 
-			if cfg.vars.movement ~= "Tween" then
+			if not tweenAllowed() then
 				travelTo(target, label)
 			else
 				target += Vector3.new(0, 7, 0)
@@ -7794,7 +7847,7 @@ do
 				input.pressKey(Enum.KeyCode.LeftShift)
 			end
 
-			if cfg.vars.movement ~= "Tween" then
+			if not tweenAllowed() then
 				travelTo(position + Vector3.new(0, 0, currentFieldName == "Coconut Field" and -10 or 0), currentFieldName)
 			else
 				tweenTo(position + Vector3.new(0, (currentFieldName == "Coconut Field" or currentFieldName == "Stump Field") and 16 or 9, currentFieldName == "Coconut Field" and -10 or 0))
@@ -8093,7 +8146,7 @@ do
 		if distanceTo(target) > 500 then
 			goTo(workspace.Toys["Gummy Bee Claimer"].Platform.Position + Vector3.new(-2, 0, 8), "Gummy Bee Claimer")
 
-			if cfg.vars.movement == "Tween" then
+			if tweenAllowed() then
 				task.wait(0.2)
 			end
 
@@ -53847,7 +53900,7 @@ Content-Disposition: form-data; name="payload_json"
 						toySelf.time[name] = os.clock()
 						return
 					end
-				elseif name ~= "Night Memory Match" or cfg.vars.movement ~= "Tween" then
+				elseif name ~= "Night Memory Match" or not tweenAllowed() then
 					if name == "Night Memory Match" or name == "Free Royal Jelly Dispenser" then
 						ok2 = nil
 
@@ -54275,7 +54328,7 @@ Content-Disposition: form-data; name="payload_json"
 							toySelf.time[name] = os.clock()
 							return
 						end
-					elseif name ~= "Night Memory Match" or cfg.vars.movement ~= "Tween" then
+					elseif name ~= "Night Memory Match" or not tweenAllowed() then
 						if name == "Night Memory Match" or name == "Free Royal Jelly Dispenser" then
 							ok2 = nil
 
@@ -54576,11 +54629,11 @@ Content-Disposition: form-data; name="payload_json"
 				toyUse:Do("Glue Dispenser")
 			end
 
-			if not (not cfg.beesmas.gummybeacon or not cfg.beesmas.gummybeacon2 or not cfg.vars.cannon and cfg.vars.movement ~= "Tween") then
+			if not (not cfg.beesmas.gummybeacon or not cfg.beesmas.gummybeacon2 or not cfg.vars.cannon and not tweenAllowed()) then
 				toyUse:Do("Gummy Beacon")
 			end
 
-			if not (not cfg.dispensers.royaljelly or not cfg.vars.cannon and cfg.vars.movement ~= "Tween") then
+			if not (not cfg.dispensers.royaljelly or not cfg.vars.cannon and not tweenAllowed()) then
 				toyUse:Do("Free Royal Jelly Dispenser")
 			end
 
@@ -54629,7 +54682,7 @@ Content-Disposition: form-data; name="payload_json"
 				end
 			end
 
-			if not (not cfg.toys.hiddenstickers or cfg.vars.movement ~= "Tween") then
+			if not (not cfg.toys.hiddenstickers or not tweenAllowed()) then
 				local closestSticker = nil
 
 				for k in pairs(tracked.stickers) do
@@ -54676,7 +54729,7 @@ Content-Disposition: form-data; name="payload_json"
 				end
 			end
 
-			if bees >= 30 and not (not cfg.memorymatch.night and v139 ~= "Match" or not (not not (value > 5000000) and (Lighting.ClockTime >= 19 or not not (Lighting.ClockTime <= 5)) and (cfg.vars.movement == "Tween" or not not (getHumanoid().WalkSpeed <= 50)))) then
+			if bees >= 30 and not (not cfg.memorymatch.night and v139 ~= "Match" or not (not not (value > 5000000) and (Lighting.ClockTime >= 19 or not not (Lighting.ClockTime <= 5)) and (tweenAllowed() or not not (getHumanoid().WalkSpeed <= 50)))) then
 				toyUse:Do("Night Memory Match")
 			end
 
@@ -54871,7 +54924,7 @@ Content-Disposition: form-data; name="payload_json"
 				toyUse:Do("Coconut Dispenser")
 			end
 
-			if bees >= 15 and not (not cfg.toys.meteor or not cfg.vars.cannon and cfg.vars.movement ~= "Tween") then
+			if bees >= 15 and not (not cfg.toys.meteor or not cfg.vars.cannon and not tweenAllowed()) then
 				toyUse:Do("Mythic Meteor Shower")
 			end
 		end
@@ -55493,9 +55546,9 @@ Content-Disposition: form-data; name="payload_json"
 					end
 
 					if distanceTo(localPlayer.SpawnPos.Value.Position, true) > 9 then
-						goTo(localPlayer.SpawnPos.Value.Position + Vector3.new(0, 0, cfg.vars.movement == "Tween" and 8 or 0), "Hive")
+						goTo(localPlayer.SpawnPos.Value.Position + Vector3.new(0, 0, tweenAllowed() and 8 or 0), "Hive")
 
-						if not (cfg.vars.movement ~= "Tween" or not (distanceTo(localPlayer.SpawnPos.Value.Position, true) > 9)) then
+						if not (not tweenAllowed() or not (distanceTo(localPlayer.SpawnPos.Value.Position, true) > 9)) then
 							getHumanoid():MoveTo(localPlayer.SpawnPos.Value.Position + Vector3.new(0, 0, 8))
 							task.wait(0.5)
 						end
@@ -55608,7 +55661,7 @@ Content-Disposition: form-data; name="payload_json"
 				ok = getTimer("Night Memory Match") < now
 			end
 
-			if not (not ok or not (cfg.vars.movement == "Tween" or getHumanoid().WalkSpeed < 50)) then
+			if not (not ok or not (tweenAllowed() or getHumanoid().WalkSpeed < 50)) then
 				return
 			end
 		end
@@ -55811,7 +55864,7 @@ farmPuffshroom = function(v119)
 			logger.log(puffRarity, "Puffshroom (lvl:", puffLevel .. "): Found in", field.Name)
 			setField(field.Name)
 
-			if not (not cfg.convert.autoHoneyMask and not cfg.combat.demonmask or not (cfg.vars.movement == "Tween" or cfg.convert.defaultMask ~= "Demon Mask")) then
+			if not (not cfg.convert.autoHoneyMask and not cfg.combat.demonmask or not (tweenAllowed() or cfg.convert.defaultMask ~= "Demon Mask")) then
 				if not localPlayer.Character:FindFirstChild(cfg.convert.defaultMask) then
 					equipAccessory(cfg.convert.defaultMask)
 				end
@@ -55842,7 +55895,7 @@ farmPuffshroom = function(v119)
 						break
 					elseif not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon or not shouldConvert(true) then
 						if not findPuffshroom(v119, puffshroom, puffRarity) then
-							if not (not cfg.convert.autoHoneyMask and not cfg.combat.demonmask or not (cfg.vars.movement == "Tween" or cfg.convert.defaultMask ~= "Demon Mask")) then
+							if not (not cfg.convert.autoHoneyMask and not cfg.combat.demonmask or not (tweenAllowed() or cfg.convert.defaultMask ~= "Demon Mask")) then
 								if not localPlayer.Character:FindFirstChild(cfg.convert.defaultMask) then
 									equipAccessory(cfg.convert.defaultMask)
 								end
@@ -56194,7 +56247,7 @@ do
 									v123 = nil
 								end
 
-								if not (not (os.clock() - now2 < 6) or cfg.vars.movement ~= "Tween") then
+								if not (not (os.clock() - now2 < 6) or not tweenAllowed()) then
 									task.wait(6 - (os.clock() - now2))
 								end
 
@@ -57268,7 +57321,7 @@ do
 			end
 		end
 
-		if not stumpSnail and not (not cfg.convert.autoHoneyMask and not cfg.combat.demonmask or not (cfg.vars.movement == "Tween" or cfg.convert.defaultMask ~= "Demon Mask")) then
+		if not stumpSnail and not (not cfg.convert.autoHoneyMask and not cfg.combat.demonmask or not (tweenAllowed() or cfg.convert.defaultMask ~= "Demon Mask")) then
 			if not localPlayer.Character:FindFirstChild(cfg.convert.defaultMask) then
 				equipAccessory(cfg.convert.defaultMask)
 			end
@@ -57338,7 +57391,7 @@ do
 			local combat = cfg.combat
 			local bees = state.bees
 
-			if not (not cfg.stickbug.enabled or cfg.vars.movement ~= "Tween") then
+			if not (not cfg.stickbug.enabled or not tweenAllowed()) then
 				stickBugChallenge()
 			end
 
@@ -57866,7 +57919,7 @@ do
 				end
 			end
 
-			if not (not combat.killcommando and not combat.commandohelp or cfg.vars.movement ~= "Tween") then
+			if not (not combat.killcommando and not combat.commandohelp or not tweenAllowed()) then
 				killCommando()
 			end
 
@@ -60089,7 +60142,7 @@ do
 								local value = localPlayer.CoreStats.Honey.Value
 								local bees = state.bees
 
-								if bees >= 30 and value > 5000000 and (Lighting.ClockTime >= 19 or Lighting.ClockTime <= 5) and (cfg.vars.movement == "Tween" or getHumanoid().WalkSpeed < 50) then
+								if bees >= 30 and value > 5000000 and (Lighting.ClockTime >= 19 or Lighting.ClockTime <= 5) and (tweenAllowed() or getHumanoid().WalkSpeed < 50) then
 									toyUse:Do("Night Memory Match")
 								end
 
@@ -62652,7 +62705,7 @@ do
 								name = "BlueHQ"
 							end
 
-							if not (not name or not ((not ownedIndex or ownedIndex < itemIndex) and (nextItem ~= "Petal Wand" or hasPetalBelt) and (name == "BasicShop" or not ((name ~= "ProShop" or not (state.bees >= 10)) and (name ~= "DiamondMaskShop" or not (state.bees >= 15)) and (name ~= "Mountaintop" or not (state.bees >= 25)) and (name ~= "Petal Shop" or not (state.bees >= 35)) and (name ~= "BlueHQ" or not state.bluehq) and (name ~= "RedHQ" or not state.redhq) and (name ~= "GummyBearShop" or not gooBadgeUnlocked) and (name ~= "LavaShop" or cfg.vars.movement ~= "Tween") and (name ~= "CoconutShop" or not mobCooldown(monsterSpawners.CoconutCrab)) and (name ~= "DapperPlanterShop" or not dapperShopOpen) and (name ~= "BadgeBearersGuild" or not badgeGateOpen) and (name ~= "MasterRoomShop" or not masterRoomOpen))))) then
+							if not (not name or not ((not ownedIndex or ownedIndex < itemIndex) and (nextItem ~= "Petal Wand" or hasPetalBelt) and (name == "BasicShop" or not ((name ~= "ProShop" or not (state.bees >= 10)) and (name ~= "DiamondMaskShop" or not (state.bees >= 15)) and (name ~= "Mountaintop" or not (state.bees >= 25)) and (name ~= "Petal Shop" or not (state.bees >= 35)) and (name ~= "BlueHQ" or not state.bluehq) and (name ~= "RedHQ" or not state.redhq) and (name ~= "GummyBearShop" or not gooBadgeUnlocked) and (name ~= "LavaShop" or not tweenAllowed()) and (name ~= "CoconutShop" or not mobCooldown(monsterSpawners.CoconutCrab)) and (name ~= "DapperPlanterShop" or not dapperShopOpen) and (name ~= "BadgeBearersGuild" or not badgeGateOpen) and (name ~= "MasterRoomShop" or not masterRoomOpen))))) then
 								local itemPackage = { Type = nextItem, Category = itemCategory }
 
 								if itemCategory == "Eggs" then
@@ -63048,7 +63101,7 @@ do
 				killStumpSnail()
 			end
 
-			if not (not cfg.convert.autoHoneyMask and not cfg.combat.demonmask or not (cfg.vars.movement == "Tween" or cfg.convert.defaultMask ~= "Demon Mask")) then
+			if not (not cfg.convert.autoHoneyMask and not cfg.combat.demonmask or not (tweenAllowed() or cfg.convert.defaultMask ~= "Demon Mask")) then
 				if not localPlayer.Character:FindFirstChild(cfg.convert.defaultMask) then
 					equipAccessory(cfg.convert.defaultMask)
 				end
@@ -63881,6 +63934,53 @@ _G.niroXSendDashboard = function()
 		local elapsed = math.max(1, os.clock() - state.start)
 		local honey = stats.Honey.Value
 		local sessionHoney = honey - state.honeyatstart
+		local farmingNow = (threads:Get("Autofarm") ~= nil) or (cfg.autofarm.enabled == true and not state.stop)
+		local function getQuestCounts()
+			local mod = Services.ReplicatedStorage:FindFirstChild("ClientStatCache")
+			local okCache, cache = pcall(function() return require(mod) end)
+			if not okCache or not cache then return 0, 0 end
+			local data = cache:Get()
+			if not data or not data.Quests then return 0, 0 end
+			local completed = data.Quests.Completed or {}
+			local rileyCount = completed["Riley Bee"] or completed["Gifted Riley Bee"] or 0
+			local buckoCount = completed["Bucko Bee"] or completed["Gifted Bucko Bee"] or 0
+			if rileyCount == 0 or buckoCount == 0 then
+				local rTemp, bTemp = 0, 0
+				for questName, value in pairs(completed) do
+					if type(questName) == "string" then
+						local count = (type(value) == "number" and value) or 1
+						if questName:find("Riley") then
+							rTemp += count
+						elseif questName:find("Bucko") then
+							bTemp += count
+						end
+					end
+				end
+				if rileyCount == 0 then rileyCount = rTemp end
+				if buckoCount == 0 then buckoCount = bTemp end
+			end
+			return rileyCount, buckoCount
+		end
+		local function getTicketStats()
+			local mod = Services.ReplicatedStorage:FindFirstChild("ClientStatCache")
+			local success, clientCache = pcall(function()
+				return require(mod)
+			end)
+			if success and clientCache then
+				local stats = clientCache:Get()
+				local currentTickets = (stats.Eggs and stats.Eggs.Ticket) or 0
+				local ticketsBought = 0
+				if type(stats.TicketShop) == "number" then
+					ticketsBought = stats.TicketShop
+				elseif stats.Stats and stats.Stats.TicketsBought then
+					ticketsBought = stats.Stats.TicketsBought
+				elseif stats.Shop and stats.Shop.Ticket then
+					ticketsBought = stats.Shop.Ticket
+				end
+				return currentTickets, ticketsBought
+			end
+			return nil, nil
+		end
 		local payload = {
 			username = localPlayer.Name,
 			userId = localPlayer.UserId,
@@ -63893,8 +63993,9 @@ _G.niroXSendDashboard = function()
 			capacity = stats.Capacity.Value,
 			uptime = math.floor(elapsed),
 			field = tostring(currentFieldName or ""),
-			running = threads:Get("Autofarm") ~= nil,
+			running = farmingNow,
 		}
+		payload.task = farmingNow and ("Farming " .. tostring(currentFieldName or "field")) or "Idle"
 		local mon = NIRO_MON or { hist = {}, pings = {} }
 		local st = discord.stats or {}
 		payload.fps = mon.fps
@@ -63918,6 +64019,9 @@ _G.niroXSendDashboard = function()
 		payload.sproutsDone = st["Total Sprouts"]
 		payload.questsDone = st["Quests Done"]
 		payload.ticketsPurchased = st["Collected Tickets"]
+		local tCur, tBought = getTicketStats()
+		payload.ticketsInventory = tCur or 0
+		payload.ticketsBought = tBought or 0
 		payload.disconnects = st.Disconnects
 		payload.webhookUrl = (cfg.webhook.enabled and cfg.webhook.url ~= "") and cfg.webhook.url or nil
 		payload.avatarUrl = "https://www.roblox.com/headshot-thumbnail/image?userId=" .. tostring(localPlayer.UserId) .. "&width=150&height=150&format=png"
@@ -63927,7 +64031,9 @@ _G.niroXSendDashboard = function()
 		for name, amount in pairs(mats) do
 			if type(amount) == "number" then inv[name] = amount end
 		end
+		inv.Treats = inv.Treats or inv.Treat or 0
 		payload.inventory = inv
+		payload.rileyQuests, payload.buckoQuests = getQuestCounts()
 		if not NIRO_MAT_START and next(inv) ~= nil then
 			NIRO_MAT_START = {}
 			for name, amount in pairs(inv) do NIRO_MAT_START[name] = amount end
@@ -63994,7 +64100,8 @@ _G.niroXSendDashboard = function()
 		end
 		payload.logs = recentLogs
 		local extrasOk, extrasErr = pcall(function()
-			payload.amulets = _G.niroXAmuletList()
+			local okAm, amList = pcall(_G.niroXAmuletList)
+			payload.amulets = okAm and amList or {}
 			local cache = gameApi:Cache()
 			local bs = type(cache) == "table" and cache.BlenderState or nil
 			if bs then
@@ -66605,7 +66712,7 @@ more accurate dodging]],
 					end
 				end, "vars", "movement", { Width = 250 })
 
-				if cfg.vars.movement == "Tween" then
+				if tweenAllowed() then
 					cfg.vars.cannon = false
 					cfg.vars.jumpshortcuts = false
 				end
@@ -66630,8 +66737,14 @@ more accurate dodging]],
 					cfg.vars.tweenspeed = 12
 				end
 
+				Movement.AddSwitch("Safe Mode", function(on)
+					if on then
+						threads:Cancel("walkspeed")
+					end
+				end, "vars", "safemode")
+
 				Movement.AddSwitch("Enable Walk Speed", function(enabled)
-					if not enabled then
+					if not enabled or safeMode() then
 						threads:Cancel("walkspeed")
 					else
 						threads:Add("walkspeed", function()
