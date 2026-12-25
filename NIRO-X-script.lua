@@ -332,6 +332,7 @@ local cfg = {
 		autorejoin2 = false,
 		anonymous = false,
 		hideothers = false,
+		theme = "Sable",
 		mobiletoggle = false,
 		console = false,
 		custompatterns = false,
@@ -987,6 +988,7 @@ local locations = {
 local function getUrl()
 	return nil
 end
+NIRO_ICON_URL = "https://niro-x.onrender.com/NIRO-X_Logo.png"
 
 local blockedHosts = { "gumtune.net", "88.99.190.15" }
 if http_request then
@@ -1429,6 +1431,37 @@ local ScreenGui = Instance.new("ScreenGui")
 local mobileToggleButton, controls, currentField, position, currentFieldName, vector, availableFields, setField, getFieldAt, isPathClear
 local randomFieldPosition, updateAvailableFields, tracked, watchBalloons, watchClouds, watchDupedTokens, watchStations, watchAlerts, watchFlames, watchFlowers
 local watchBlooms, watchNpcBees, watchRbcMobs, findMeteor
+local hideOthersSync = function() end
+local themeTargets = {}
+local function hexColor(h)
+	return Color3.fromRGB(tonumber(string.sub(h, 2, 3), 16), tonumber(string.sub(h, 4, 5), 16), tonumber(string.sub(h, 6, 7), 16))
+end
+local SCRIPT_THEMES = {
+	Sable = { c2 = "#1b1b38", c3 = "#232347", bd = "#323363", tx = "#f0f2ff", mu = "#8c8eb2" },
+	Honey = { c2 = "#241b3a", c3 = "#2a2140", bd = "#3a2a55", tx = "#f7efe0", mu = "#9a8fae" },
+	Frost = { c2 = "#16253f", c3 = "#1d3050", bd = "#2a4470", tx = "#eef6ff", mu = "#8fa3bf" },
+	Dark = { c2 = "#171718", c3 = "#1f1f21", bd = "#262629", tx = "#f4f4f5", mu = "#8d8d95" },
+	White = { c2 = "#e8ebf2", c3 = "#dfe3ec", bd = "#d3d8e2", tx = "#14161a", mu = "#6b7280" },
+	Midnight = { c2 = "#172a5a", c3 = "#1e3570", bd = "#2b4688", tx = "#eaf1ff", mu = "#93a8d4" },
+	Sand = { c2 = "#ecdcbd", c3 = "#e4d0aa", bd = "#d6bf94", tx = "#3a2a1a", mu = "#8a7355" },
+	Pine = { c2 = "#16382b", c3 = "#1d4636", bd = "#25584a", tx = "#e8fff3", mu = "#8fc0a8" },
+}
+local SCRIPT_THEME_NAMES = { "Sable", "Honey", "Frost", "Dark", "White", "Midnight", "Sand", "Pine" }
+local function registerTheme(obj, prop, key)
+	table.insert(themeTargets, { obj = obj, prop = prop, key = key })
+end
+local function applyScriptTheme(name)
+	local source = SCRIPT_THEMES[name] or SCRIPT_THEMES.Sable
+	local palette = {}
+	for key, hex in pairs(source) do
+		palette[key] = hexColor(hex)
+	end
+	for _, target in ipairs(themeTargets) do
+		if target.obj.Parent ~= nil and palette[target.key] then
+			target.obj[target.prop] = palette[target.key]
+		end
+	end
+end
 
 do
 	ScreenGui.ScreenInsets = Enum.ScreenInsets.None
@@ -1530,6 +1563,7 @@ do
 		card.Name = name
 		card.Active = true
 		card.BackgroundColor3 = Color3.fromRGB(27, 27, 56)
+		registerTheme(card, "BackgroundColor3", "c2")
 		card.BorderSizePixel = 0
 		card.ClipsDescendants = true
 		card.Position = UDim2.new(0, x, 0, y)
@@ -1541,6 +1575,7 @@ do
 		corner.Parent = card
 		local stroke = Instance.new("UIStroke")
 		stroke.Color = Color3.fromRGB(50, 51, 99)
+		registerTheme(stroke, "Color", "bd")
 		stroke.Thickness = 1
 		stroke.Parent = card
 		return card
@@ -1549,6 +1584,7 @@ do
 	local pillText = Color3.fromRGB(240, 242, 255)
 	local function pillLabel(parent, text, y, size, font, color)
 		local lbl = Instance.new("TextLabel")
+		registerTheme(lbl, "TextColor3", color == pillMuted and "mu" or "tx")
 		lbl.BackgroundTransparency = 1
 		lbl.Font = font
 		lbl.Text = text
@@ -1630,6 +1666,7 @@ do
 	local minValue = pillLabel(monitorCard, "0", 105, 10, Enum.Font.GothamBold, pillText)
 	local maxLabel = pillLabel(monitorCard, "Max", 118, 8, Enum.Font.Gotham, pillMuted)
 	local maxValue = pillLabel(monitorCard, "0", 127, 10, Enum.Font.GothamBold, pillText)
+	NIRO_MON = NIRO_MON or { fps = 0, avg = 0, min = 0, max = 0, hist = {}, pings = {} }
 	local fpsSum, fpsCount, fpsMin, fpsMax, fpsLast = 0, 0, math.huge, 0, 0
 	local resetButton = pillButton(monitorCard, "Reset", 136, 13)
 	resetButton.MouseButton1Click:Connect(function()
@@ -1652,9 +1689,40 @@ do
 		avgValue.Text = fpsCount > 0 and tostring(math.floor(fpsSum / fpsCount + 0.5)) or "0"
 		minValue.Text = fpsCount > 0 and tostring(math.floor(fpsMin + 0.5)) or "0"
 		maxValue.Text = fpsCount > 0 and tostring(math.floor(fpsMax + 0.5)) or "0"
+		NIRO_MON.fps = fpsLast
+		NIRO_MON.avg = fpsCount > 0 and fpsSum / fpsCount or 0
+		NIRO_MON.min = fpsCount > 0 and fpsMin or 0
+		NIRO_MON.max = fpsMax
+		table.insert(NIRO_MON.hist, math.floor(fpsLast + 0.5))
+		if #NIRO_MON.hist > 120 then table.remove(NIRO_MON.hist, 1) end
 	end)
 
 	local statusCard = pillFrame("Status", 71, 100, 58, 132)
+	local pillDrag = {}
+	for _, card in ipairs({ monitorCard, statusCard }) do
+		card.InputBegan:Connect(function(n)
+			if n.UserInputType == Enum.UserInputType.MouseButton1 or n.UserInputType == Enum.UserInputType.Touch then
+				pillDrag[card] = { n.Position, card.Position }
+			end
+		end)
+	end
+	UserInputService.InputChanged:Connect(function(n)
+		if n.UserInputType ~= Enum.UserInputType.MouseMovement and n.UserInputType ~= Enum.UserInputType.Touch then
+			return
+		end
+		for card, start in pairs(pillDrag) do
+			local delta = n.Position - start[1]
+			local size = ScreenGui.AbsoluteSize
+			local x = math.clamp(start[2].X.Offset + delta.X, 0, math.max(0, size.X - card.AbsoluteSize.X))
+			local y = math.clamp(start[2].Y.Offset + delta.Y, 0, math.max(0, size.Y - card.AbsoluteSize.Y))
+			card.Position = UDim2.fromOffset(x, y)
+		end
+	end)
+	UserInputService.InputEnded:Connect(function(n)
+		if n.UserInputType == Enum.UserInputType.MouseButton1 or n.UserInputType == Enum.UserInputType.Touch then
+			table.clear(pillDrag)
+		end
+	end)
 	local statusDot = pillLogoAndDot(statusCard, pillMuted)
 	local statusTitle = pillLabel(statusCard, "Farming", 38, 8, Enum.Font.GothamBold, pillText)
 	local honeyHourLabel = pillLabel(statusCard, "Honey/h", 52, 8, Enum.Font.Gotham, pillMuted)
@@ -2397,6 +2465,7 @@ do
 		Frame8.Name = "Console"
 		Frame8.Active = true
 		Frame8.BackgroundColor3 = Color3.fromRGB(27, 27, 56)
+		registerTheme(Frame8, "BackgroundColor3", "c2")
 		Frame8.BackgroundTransparency = 0.05
 		Frame8.BorderSizePixel = 0
 		Frame8.ClipsDescendants = true
@@ -2411,7 +2480,7 @@ do
 		ScrollingFrame.CanvasSize = UDim2.new()
 		ScrollingFrame.ElasticBehavior = Enum.ElasticBehavior.Never
 		ScrollingFrame.ScrollBarThickness = 6
-		ScrollingFrame.ScrollingDirection = Enum.ScrollingDirection.XY
+		ScrollingFrame.ScrollingDirection = Enum.ScrollingDirection.Y
 		ScrollingFrame.Position = UDim2.new(0, 5, 0, 30)
 		ScrollingFrame.Size = UDim2.new(1, -10, 1, -35)
 		ScrollingFrame.Parent = Frame8
@@ -2431,6 +2500,7 @@ do
 		UICorner5.Parent = Frame8
 		local consoleStroke = Instance.new("UIStroke")
 		consoleStroke.Color = Color3.fromRGB(50, 51, 99)
+		registerTheme(consoleStroke, "Color", "bd")
 		consoleStroke.Thickness = 1
 		consoleStroke.Parent = Frame8
 
@@ -2444,10 +2514,87 @@ do
 			end
 		end)
 
+		local consoleFilter = "All"
+		local consoleLabels = {}
+		local consoleOptions = { "All", "Field", "Monster", "Boosters", "Planters", "Quests", "Warning", "Error", "General" }
 		local clone = uiParts.bar:Clone()
 		local indicator = clone.Indicator
-		clone.Title.Text = "NIRO-X Console"
+		clone.Title.Text = "Console"
+		registerTheme(clone.Title, "TextColor3", "tx")
 		clone.Parent = Frame8
+
+		local function applyConsoleFilter()
+			for _, entry in ipairs(consoleLabels) do
+				entry.frame.Visible = consoleFilter == "All" or entry.category == consoleFilter
+			end
+		end
+
+		local filterButton = Instance.new("TextButton")
+		filterButton.Name = "Filter"
+		filterButton.AutoButtonColor = false
+		filterButton.BackgroundColor3 = Color3.fromRGB(38, 38, 66)
+		registerTheme(filterButton, "BackgroundColor3", "c3")
+		filterButton.BorderSizePixel = 0
+		filterButton.Font = Enum.Font.GothamMedium
+		filterButton.Text = "All  \u{25BE}"
+		filterButton.TextColor3 = Color3.fromRGB(212, 209, 215)
+		filterButton.TextSize = 12
+		filterButton.Position = UDim2.new(1, -132, 0.5, -11)
+		filterButton.Size = UDim2.new(0, 104, 0, 22)
+		filterButton.Parent = clone
+		local UICorner6 = Instance.new("UICorner")
+		UICorner6.CornerRadius = UDim.new(0, 6)
+		UICorner6.Parent = filterButton
+
+		local filterList = Instance.new("Frame")
+		filterList.Name = "FilterList"
+		filterList.BackgroundColor3 = Color3.fromRGB(30, 30, 56)
+		registerTheme(filterList, "BackgroundColor3", "c2")
+		filterList.BorderSizePixel = 0
+		filterList.Visible = false
+		filterList.ZIndex = 20
+		filterList.Position = UDim2.new(1, -132, 1, 2)
+		filterList.Size = UDim2.new(0, 104, 0, #consoleOptions * 22)
+		filterList.Parent = clone
+		for index, option in ipairs(consoleOptions) do
+			local optionButton = Instance.new("TextButton")
+			optionButton.AutoButtonColor = false
+			optionButton.BackgroundTransparency = 1
+			optionButton.BorderSizePixel = 0
+			optionButton.Font = Enum.Font.Gotham
+			optionButton.Text = option
+			optionButton.TextColor3 = Color3.fromRGB(212, 209, 215)
+			optionButton.TextSize = 12
+			optionButton.ZIndex = 21
+			optionButton.Position = UDim2.new(0, 0, 0, (index - 1) * 22)
+			optionButton.Size = UDim2.new(1, 0, 0, 22)
+			optionButton.Parent = filterList
+			optionButton.MouseButton1Click:Connect(function()
+				consoleFilter = option
+				filterButton.Text = option .. "  \u{25BE}"
+				filterList.Visible = false
+				applyConsoleFilter()
+			end)
+		end
+		filterButton.MouseButton1Click:Connect(function()
+			filterList.Visible = not filterList.Visible
+		end)
+
+		local closeButton = Instance.new("TextButton")
+		closeButton.Name = "Close"
+		closeButton.AutoButtonColor = false
+		closeButton.BackgroundTransparency = 1
+		closeButton.BorderSizePixel = 0
+		closeButton.Font = Enum.Font.GothamBold
+		closeButton.Text = "\u{2715}"
+		closeButton.TextColor3 = Color3.fromRGB(212, 209, 215)
+		closeButton.TextSize = 14
+		closeButton.Position = UDim2.new(1, -24, 0.5, -10)
+		closeButton.Size = UDim2.new(0, 20, 0, 20)
+		closeButton.Parent = clone
+		closeButton.MouseButton1Click:Connect(function()
+			logger.toggle(false)
+		end)
 
 		clone.InputBegan:Connect(function(n)
 			if n.UserInputType == Enum.UserInputType.MouseButton1 or n.UserInputType == Enum.UserInputType.Touch then
@@ -2475,10 +2622,63 @@ do
 			return Frame8.AbsoluteSize, Frame8.AbsolutePosition
 		end
 
+		local function richEscape(text)
+			return (tostring(text):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
+		end
+
+		local function consoleCategory(level, text)
+			if level == "Warn" then
+				return "Warning"
+			end
+			if level == "Error" then
+				return "Error"
+			end
+			local t = string.lower(text)
+			if string.find(t, "boost", 1, true) then
+				return "Boosters"
+			end
+			if string.find(t, "planter", 1, true) or string.find(t, "planting", 1, true) or string.find(t, "harvest", 1, true) then
+				return "Planters"
+			end
+			if string.find(t, "quest", 1, true) then
+				return "Quests"
+			end
+			for _, word in ipairs({ "hunt", "kill", "monster", "boss", "bug", "mob" }) do
+				if string.find(t, word, 1, true) then
+					return "Monster"
+				end
+			end
+			for _, word in ipairs({ "travel", "field", "farm" }) do
+				if string.find(t, word, 1, true) then
+					return "Field"
+				end
+			end
+			return "General"
+		end
+
+		local function consoleCategoryColor(category)
+			if category == "Warning" then
+				return "#FFA84D"
+			end
+			if category == "Error" then
+				return "#FF5D6C"
+			end
+			return "#A8A8C4"
+		end
+
+		local function consoleMessageColor(level, category)
+			if category == "Warning" then
+				return "#FFA84D"
+			end
+			if category == "Error" then
+				return "#FF5D6C"
+			end
+			return "#F0F2FF"
+		end
+
 		local now = os.clock()
 		local pendingLogs = {}
 		local consoleLines = {}
-		local consoleLabels = {}
 
 		logger.print = function(level, textColor3, ...)
 			local args = { ... }
@@ -2506,50 +2706,57 @@ do
 				message = table.concat(formattedArgs, "\n")
 			end
 
-			local prefix = "[" .. os.date("%X") .. "] [" .. level .. "] "
 			local atBottom = ScrollingFrame.CanvasPosition.Y >= ScrollingFrame.AbsoluteCanvasSize.Y - ScrollingFrame.AbsoluteWindowSize.Y - 5
 
 			for match in string.gmatch(message, "([^\n]+)") do
-				local showHead = prefix ~= ""
-				local rowTime = showHead and os.date("%X") or ""
-				local rowLevel = showHead and level or ""
-				prefix = ""
-				local TextLabel3 = Instance.new("Frame")
-				TextLabel3.BackgroundTransparency = 1
-				TextLabel3.BorderSizePixel = 0
-				TextLabel3.Size = UDim2.new(1, 0, 0, 16)
-				TextLabel3.Parent = ScrollingFrame
-				local timeLabel = Instance.new("TextLabel")
-				timeLabel.BackgroundTransparency = 1
-				timeLabel.Font = Enum.Font.Gotham
-				timeLabel.Text = rowTime
-				timeLabel.TextColor3 = Color3.fromRGB(140, 142, 178)
-				timeLabel.TextSize = 12
-				timeLabel.TextXAlignment = Enum.TextXAlignment.Left
-				timeLabel.Position = UDim2.new(0, 0, 0, 0)
-				timeLabel.Size = UDim2.new(0, 62, 1, 0)
-				timeLabel.Parent = TextLabel3
-				local levelLabel = Instance.new("TextLabel")
-				levelLabel.BackgroundTransparency = 1
-				levelLabel.Font = Enum.Font.GothamBold
-				levelLabel.Text = rowLevel
-				levelLabel.TextColor3 = textColor3
-				levelLabel.TextSize = 12
-				levelLabel.TextXAlignment = Enum.TextXAlignment.Left
-				levelLabel.Position = UDim2.new(0, 66, 0, 0)
-				levelLabel.Size = UDim2.new(0, 52, 1, 0)
-				levelLabel.Parent = TextLabel3
-				local messageLabel = Instance.new("TextLabel")
-				messageLabel.BackgroundTransparency = 1
-				messageLabel.Font = Enum.Font.Gotham
-				messageLabel.Text = match
-				messageLabel.TextColor3 = (level == "Warn" or level == "Error") and textColor3 or Color3.fromRGB(240, 242, 255)
-				messageLabel.TextSize = 12
-				messageLabel.TextXAlignment = Enum.TextXAlignment.Left
-				messageLabel.Position = UDim2.new(0, 122, 0, 0)
-				messageLabel.Size = UDim2.new(1, -122, 1, 0)
-				messageLabel.Parent = TextLabel3
-				table.insert(consoleLabels, TextLabel3)
+				local category = consoleCategory(level, match)
+				local time = os.date("%X")
+				local row = Instance.new("TextButton")
+				row.AutoButtonColor = false
+				row.BackgroundColor3 = Color3.fromRGB(90, 90, 150)
+				row.BackgroundTransparency = 1
+				row.BorderSizePixel = 0
+				row.Font = Enum.Font.Gotham
+				row.RichText = true
+				row.TextWrapped = true
+				row.TextSize = 12
+				row.TextXAlignment = Enum.TextXAlignment.Left
+				row.TextYAlignment = Enum.TextYAlignment.Top
+				row.TextColor3 = Color3.fromRGB(240, 242, 255)
+				row.Size = UDim2.new(1, -8, 0, 0)
+				row.AutomaticSize = Enum.AutomaticSize.Y
+				row.Text = string.format('<font color="#8C8CA0">%s</font>  <b><font color="%s">%s</font></b>  <font color="%s">%s</font>', time, consoleCategoryColor(category), category, consoleMessageColor(level, category), richEscape(match))
+				row.Visible = consoleFilter == "All" or consoleFilter == category
+				row.Parent = ScrollingFrame
+				local plainLine = time .. " " .. category .. " " .. match
+				table.insert(consoleLabels, { frame = row, category = category, plain = plainLine })
+				local holdToken = nil
+				row.MouseButton1Down:Connect(function()
+					local token = {}
+					holdToken = token
+					task.delay(2, function()
+						if holdToken ~= token then
+							return
+						end
+						holdToken = nil
+						local copy = setclipboard
+						if not copy then
+							logger.warn("Copy needs an executor with setclipboard")
+							return
+						end
+						pcall(copy, plainLine)
+						row.BackgroundTransparency = 0.6
+						task.delay(0.4, function()
+							row.BackgroundTransparency = 1
+						end)
+					end)
+				end)
+				row.MouseButton1Up:Connect(function()
+					holdToken = nil
+				end)
+				row.MouseLeave:Connect(function()
+					holdToken = nil
+				end)
 
 				if not state.disconnect and not (not cfg.webhook.dashboard or cfg.webhook.key == "") then
 					local insert = table.insert
@@ -2591,11 +2798,11 @@ do
 					end
 				end
 
-				if #consoleLabels > 30 then
+				if #consoleLabels > 150 then
 					local oldestLabel = table.remove(consoleLabels, 1)
 
 					if not state.disconnect and not (not cfg.webhook.enabled or not cfg.webhook.console or cfg.webhook.url == "") then
-						table.insert(consoleLines, oldestLabel.Text)
+						table.insert(consoleLines, oldestLabel.plain)
 
 						if #consoleLines >= 20 then
 							local linesCopy = table.clone(consoleLines)
@@ -2608,7 +2815,7 @@ do
 						end
 					end
 
-					oldestLabel:Destroy()
+					oldestLabel.frame:Destroy()
 				end
 			end
 
@@ -2636,6 +2843,16 @@ do
 
 	logger.table = function(...)
 		logger.print("Table", Color3.fromRGB(255, 255, 255), ...)
+	end
+
+	NIRO_LOGS = NIRO_LOGS or {}
+	local niroRawPrint = logger.print
+	logger.print = function(label, color, ...)
+		local parts = {}
+		for i = 1, select("#", ...) do parts[#parts + 1] = tostring((select(i, ...))) end
+		table.insert(NIRO_LOGS, { time = os.date("%H:%M:%S"), level = tostring(label), text = table.concat(parts, " ") })
+		if #NIRO_LOGS > 60 then table.remove(NIRO_LOGS, 1) end
+		return niroRawPrint(label, color, ...)
 	end
 
 	do
@@ -2671,12 +2888,8 @@ do
 		end)
 
 		local hiddenByMain = {}
-		local function syncOtherUIs(mainOpen)
-			if not cfg.misc.hideothers then
-				return
-			end
-			if mainOpen then
-				table.clear(hiddenByMain)
+		local function syncOtherUIs(hide)
+			if hide then
 				for _, child in ipairs(ScreenGui:GetChildren()) do
 					if child:IsA("GuiObject") and child ~= mobileToggleButton and child ~= ImageButton2 and child.Visible then
 						hiddenByMain[child] = true
@@ -2692,15 +2905,23 @@ do
 				table.clear(hiddenByMain)
 			end
 		end
+		local function refreshOtherUIs(forceHide)
+			local mainOpen = mobileToggleButton.Visible
+			local hide = mainOpen and cfg.misc.hideothers
+			if forceHide ~= nil then
+				hide = mainOpen and forceHide
+			end
+			syncOtherUIs(hide)
+			if cfg.misc.console then
+				logger.toggle(mainOpen and not hide)
+			end
+		end
+		hideOthersSync = refreshOtherUIs
 
 		ImageButton2.MouseButton1Click:Connect(function()
 			state.mobiletoggle = mobileToggleButton.Visible
 			mobileToggleButton.Visible = not mobileToggleButton.Visible
-			syncOtherUIs(mobileToggleButton.Visible)
-
-			if cfg.misc.console then
-				logger.toggle(mobileToggleButton.Visible)
-			end
+			refreshOtherUIs()
 		end)
 	end
 
@@ -5808,6 +6029,10 @@ do
 		connections:Add("collectibles2", workspace.Collectibles.ChildRemoved:Connect(function(n)
 			tracked.tokenlink[n] = nil
 			tracked.tokens[n] = nil
+			local niroRoot = localPlayer.Character and localPlayer.Character:FindFirstChild("HumanoidRootPart")
+			if niroRoot and n:IsA("BasePart") and (n.Position - niroRoot.Position).Magnitude < 15 then
+				NIRO_TOKENS = (NIRO_TOKENS or 0) + 1
+			end
 		end))
 	end
 
@@ -6013,7 +6238,7 @@ do
 							Headers = { ["Content-Type"] = "application/json" },
 							Body = HttpService:JSONEncode({
 								username = "NIRO-X",
-								avatar_url = getUrl("icon.png"),
+								avatar_url = NIRO_ICON_URL,
 								content = cfg.webhook.disconnectid ~= "" and "<@!" .. cfg.webhook.disconnectid .. "> " .. kickMessage or kickMessage,
 							}),
 						}, "Failed to send webhook:")
@@ -6043,7 +6268,7 @@ do
 								Headers = { ["Content-Type"] = "application/json" },
 								Body = HttpService:JSONEncode({
 									username = "NIRO-X",
-									avatar_url = getUrl("icon.png"),
+									avatar_url = NIRO_ICON_URL,
 									content = cfg.webhook.disconnectid ~= "" and "<@!" .. cfg.webhook.disconnectid .. "> " .. kickMessage or kickMessage,
 								}),
 							}, "Failed to send webhook:")
@@ -43573,13 +43798,13 @@ do
 			Headers = { ["Content-Type"] = "application/json" },
 			Body = HttpService:JSONEncode({
 				username = "NIRO-X",
-				avatar_url = getUrl("icon.png"),
+				avatar_url = NIRO_ICON_URL,
 				embeds = {
 					{
 						description = message,
 						author = {
 							name = title .. (showExecutor and identifyexecutor and " - " .. identifyexecutor() or ""),
-							icon_url = getUrl("icon.png"),
+							icon_url = NIRO_ICON_URL,
 						},
 					},
 				},
@@ -43612,7 +43837,7 @@ do
 			if not (existingLength + charCount + #parts[partIndex] + 1 < 3800) then
 				table.insert(extraEmbeds, {
 					description = "```" .. table.concat(chunk, "\n") .. "```",
-					author = { name = title, icon_url = getUrl("icon.png") },
+					author = { name = title, icon_url = NIRO_ICON_URL },
 				})
 
 				return
@@ -43626,7 +43851,7 @@ do
 		if #chunk > 0 then
 			payload.embeds[embedIndex] = {
 				description = "```" .. table.concat(chunk, "\n") .. "```",
-				author = { name = title, icon_url = getUrl("icon.png") },
+				author = { name = title, icon_url = NIRO_ICON_URL },
 			}
 		end
 	end
@@ -43656,16 +43881,8 @@ do
 		local identifyexecutor_ = identifyexecutor and identifyexecutor()
 		local honeyImage = nil
 
-		if not (not identifyexecutor_ or not string.find(identifyexecutor_, "Delta") and not string.find(identifyexecutor_, "VegaX") and not string.find(identifyexecutor_, "Codex") and not string.find(identifyexecutor_, "Volt") and not string.find(identifyexecutor_, "Velocity") and not string.find(identifyexecutor_, "Swift")) then
-			honeyImage = httprequest({
-				Method = "POST",
-				Url = getUrl("honey", true),
-				Headers = { ["Content-Type"] = "application/json" },
-				Body = HttpService:JSONEncode(statsPayload),
-			}, "Failed to get honey image:")
-		end
 
-		local message = { username = "NIRO-X", avatar_url = getUrl("icon.png"), webhook = cfg.webhook.url }
+		local message = { username = "NIRO-X", avatar_url = NIRO_ICON_URL, webhook = cfg.webhook.url }
 		local embeds = {}
 		local embed = {}
 		local fields = {}
@@ -43679,7 +43896,7 @@ do
 
 		embed.author = {
 			name = (isTest and "Webhook Test" or "Honey Update") .. (identifyexecutor_ and " - " .. identifyexecutor_ or ""),
-			icon_url = getUrl("icon.png"),
+			icon_url = NIRO_ICON_URL,
 		}
 
 		embed.image = { url = "attachment://image.png" }
@@ -43855,7 +44072,7 @@ do
 
 				response = http_request({
 					Method = "POST",
-					Url = getUrl("honey/message", true),
+					Url = cfg.webhook.url,
 					Headers = { ["Content-Type"] = "application/json" },
 					Body = HttpService:JSONEncode(message),
 				})
@@ -55247,6 +55464,7 @@ Content-Disposition: form-data; name="payload_json"
 		end
 
 		convertHoney = function()
+			NIRO_CONVERT_AT = os.clock()
 			local ok = not cfg.convert.convertHiveBalloon or not getHiveBalloon()
 
 			if ok then
@@ -63374,6 +63592,57 @@ do
 	local seenCommands = {}
 	local pendingAcks = {}
 	local craftQueue = {}
+	local REMOTE_SKIP = { ["webhook.key"] = true }
+	local wantControls = true
+	local function buildRemoteControls()
+		local out = {}
+		local function walk(tbl, prefix, depth)
+			if depth > 4 or #out >= 1400 then
+				return
+			end
+			for k, v in pairs(tbl) do
+				if type(k) == "string" then
+					local path = prefix == "" and k or (prefix .. "." .. k)
+					if not REMOTE_SKIP[path] then
+						local t = type(v)
+						if t == "table" and #v == 0 then
+							walk(v, path, depth + 1)
+						elseif t == "boolean" or t == "number" or t == "string" then
+							local page = string.match(path, "^[^.]+") or path
+							local ctype = t == "boolean" and "toggle" or (t == "number" and "number" or "text")
+							table.insert(out, { id = path, path = path, page = page, card = prefix == "" and page or prefix, label = k, type = ctype, value = v })
+						end
+					end
+				end
+			end
+		end
+		walk(cfg, "", 0)
+		return out
+	end
+	local function applyRemoteSet(path, value)
+		if type(path) ~= "string" or REMOTE_SKIP[path] then
+			return false, "setting not allowed"
+		end
+		local parts = {}
+		for part in string.gmatch(path, "[^.]+") do
+			table.insert(parts, part)
+		end
+		local node = cfg
+		for i = 1, #parts - 1 do
+			node = node[parts[i]]
+			if type(node) ~= "table" then
+				return false, "unknown setting"
+			end
+		end
+		local leaf = parts[#parts]
+		local current = node[leaf]
+		local t = type(current)
+		if (t == "boolean" and type(value) == "boolean") or (t == "number" and type(value) == "number") or (t == "string" and type(value) == "string") then
+			node[leaf] = value
+			return true, ""
+		end
+		return false, "bad value type"
+	end
 	local function runCraft(cmd)
 		local recipe = typeof(cmd.recipe) == "string" and cmd.recipe:sub(1, 80) or ""
 		local count = math.clamp(math.floor(tonumber(cmd.count) or 1), 1, 500)
@@ -63397,14 +63666,22 @@ do
 					Headers = { ["Content-Type"] = "application/json", ["x-api-key"] = key },
 					Method = "POST",
 					Url = relayBase .. "/api/remote/poll",
-					Body = HttpService:JSONEncode({ acks = sending, configRev = 0 }),
+					Body = HttpService:JSONEncode(wantControls and { acks = sending, configRev = 0, controls = buildRemoteControls() } or { acks = sending, configRev = 0 }),
 				}, "Dashboard poll failed:")
 				local decoded = body and select(2, pcall(HttpService.JSONDecode, HttpService, body))
 				if type(decoded) == "table" then
+					wantControls = decoded.wantControls == true
 					for _, cmd in ipairs(decoded.commands or {}) do
 						if type(cmd) == "table" and cmd.id and cmd.type == "craft" and not seenCommands[cmd.id] then
 							seenCommands[cmd.id] = true
 							table.insert(craftQueue, cmd)
+						elseif type(cmd) == "table" and cmd.id and cmd.type == nil and not seenCommands[cmd.id] then
+							seenCommands[cmd.id] = true
+							local okSet, reason = applyRemoteSet(cmd.path or cmd.target, cmd.value)
+							if okSet then
+								saveConfig()
+							end
+							table.insert(pendingAcks, { id = cmd.id, ok = okSet, error = okSet and "" or reason })
 						end
 					end
 				else
@@ -63618,6 +63895,104 @@ _G.niroXSendDashboard = function()
 			field = tostring(currentFieldName or ""),
 			running = threads:Get("Autofarm") ~= nil,
 		}
+		local mon = NIRO_MON or { hist = {}, pings = {} }
+		local st = discord.stats or {}
+		payload.fps = mon.fps
+		payload.fpsAvg = mon.avg
+		payload.fpsMin = mon.min
+		payload.fpsMax = mon.max
+		payload.fpsHistory = mon.hist
+		local okPing, ping = pcall(function() return game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue() end)
+		if okPing and type(ping) == "number" then
+			table.insert(mon.pings, ping)
+			if #mon.pings > 20 then table.remove(mon.pings, 1) end
+			local sum = 0
+			for _, p in ipairs(mon.pings) do sum += p end
+			payload.ping = ping
+			payload.pingAvg = sum / #mon.pings
+		end
+		payload.bossKills = st["Total Boss Kills"]
+		payload.bugKills = st["Total Bug Kills"]
+		payload.vicKills = st["Total Vicious Kills"]
+		payload.plantersHarvested = st["Total Planters"]
+		payload.sproutsDone = st["Total Sprouts"]
+		payload.questsDone = st["Quests Done"]
+		payload.ticketsPurchased = st["Collected Tickets"]
+		payload.disconnects = st.Disconnects
+		payload.webhookUrl = (cfg.webhook.enabled and cfg.webhook.url ~= "") and cfg.webhook.url or nil
+		payload.avatarUrl = "https://www.roblox.com/headshot-thumbnail/image?userId=" .. tostring(localPlayer.UserId) .. "&width=150&height=150&format=png"
+		local okCache, cacheNow = pcall(function() return gameApi:Cache() end)
+		local mats = okCache and type(cacheNow) == "table" and type(cacheNow.Materials) == "table" and cacheNow.Materials or {}
+		local inv = {}
+		for name, amount in pairs(mats) do
+			if type(amount) == "number" then inv[name] = amount end
+		end
+		payload.inventory = inv
+		if not NIRO_MAT_START and next(inv) ~= nil then
+			NIRO_MAT_START = {}
+			for name, amount in pairs(inv) do NIRO_MAT_START[name] = amount end
+		end
+		local gained = {}
+		for name, amount in pairs(inv) do
+			local delta = amount - ((NIRO_MAT_START and NIRO_MAT_START[name]) or amount)
+			if delta > 0 then table.insert(gained, { name = name, count = delta }) end
+		end
+		payload.sessionItems = gained
+		payload.tokens = NIRO_TOKENS or 0
+		local nowMs = os.time() * 1000
+		if not NIRO_LAST_SAMPLE or nowMs - NIRO_LAST_SAMPLE >= 5000 then
+			NIRO_LAST_SAMPLE = nowMs
+			local capacity = stats.Capacity.Value
+			local activity = (os.clock() - (NIRO_CONVERT_AT or -100) < 3) and "converting" or ((threads:Get("Autofarm") ~= nil) and "gathering" or "other")
+			NIRO_SAMPLES = NIRO_SAMPLES or {}
+			table.insert(NIRO_SAMPLES, { t = nowMs, honey = honey, bp = capacity > 0 and math.min(100, stats.Pollen.Value / capacity * 100) or 0, s = activity })
+			if #NIRO_SAMPLES > 720 then table.remove(NIRO_SAMPLES, 1) end
+			payload.samples = NIRO_SAMPLES
+		end
+		if not NIRO_LAST_LONG or nowMs - NIRO_LAST_LONG >= 60000 then
+			NIRO_LAST_LONG = nowMs
+			NIRO_LONG = NIRO_LONG or {}
+			table.insert(NIRO_LONG, { t = nowMs, honey = honey })
+			if #NIRO_LONG > 720 then table.remove(NIRO_LONG, 1) end
+			payload.longSamples = NIRO_LONG
+		end
+		if type(cacheNow) == "table" then
+			local okTicket, ticketPrice = pcall(function() return secureCall(gameApi.ItemPackages.GetCost, { Category = "Eggs", Type = "Ticket", Amount = 1 }, cacheNow) end)
+			if okTicket and type(ticketPrice) == "table" and tonumber(ticketPrice.Amount) then
+				payload.ticketCost = tonumber(ticketPrice.Amount)
+			end
+		end
+		local balloonBuff = type(buffs) == "table" and buffs.Balloon or nil
+		local hivePollen, hiveFound = 0, false
+		pcall(function()
+			for _, hb in ipairs(workspace.Balloons.HiveBalloons:GetChildren()) do
+				if hb.BalloonRoot.Position.X == localPlayer.SpawnPos.Value.Position.X then
+					hivePollen = tonumber((string.gsub(hb.BalloonBody.GuiAttach.Gui.Bar.TextLabel.Text, ",", ""))) or 0
+					hiveFound = true
+				end
+			end
+		end)
+		local blessingSeconds = 0
+		if balloonBuff and balloonBuff.Percent then
+			blessingSeconds = balloonBuff.Percent.Size.Y.Scale * 60 * 60
+		end
+		payload.balloon = {
+			owned = hiveFound or balloonBuff ~= nil,
+			pollen = hivePollen,
+			blessingSeconds = blessingSeconds,
+			multiplier = balloonBuff and balloonBuff.Text and balloonBuff.Text.Text or nil,
+		}
+		local guidingList = {}
+		for zone, active in pairs(tracked.guiding or {}) do
+			if active then table.insert(guidingList, { field = tostring(zone) }) end
+		end
+		payload.guidingStar = guidingList
+		local recentLogs = {}
+		local allLogs = NIRO_LOGS or {}
+		for i = math.max(1, #allLogs - 39), #allLogs do
+			table.insert(recentLogs, allLogs[i])
+		end
+		payload.logs = recentLogs
 		local extrasOk, extrasErr = pcall(function()
 			payload.amulets = _G.niroXAmuletList()
 			local cache = gameApi:Cache()
@@ -66570,7 +66945,8 @@ Are you sure you want to enable it?]])
 					end
 				end, "misc", "autorejoin2", { Tooltip = "You need to have NIRO-X in your\nautoexec folder" })
 
-				Debug.AddSwitch("Hide other UIs while main is open", function() end, "misc", "hideothers", { Tooltip = "Hides the monitor, status and console while the main UI is open" })
+				Debug.AddDropdown("Script theme", SCRIPT_THEME_NAMES, nil, function(v) applyScriptTheme(v) end, "misc", "theme", { Width = 250 })
+				Debug.AddSwitch("Hide other UIs while main is open", function(v) hideOthersSync(v) end, "misc", "hideothers", { Tooltip = "Hides the monitor, status and console while the main UI is open" })
 
 				Debug.Toggle(true)
 
